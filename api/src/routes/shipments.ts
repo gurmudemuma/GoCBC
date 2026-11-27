@@ -14,6 +14,7 @@ import { dedupeById, isValidShipment } from '../utils/dataFilters';
 import { statusManager } from '../utils/statusManager';
 import { authMiddleware, requireRole } from '../middleware/auth';
 import { fetchLedgerShipmentMap, healShipmentRow, flagShipmentPhantom } from '../utils/healLedger';
+import { CacheInvalidation } from '../services/blockchainCacheService';
 
 const router = express.Router();
 
@@ -46,7 +47,15 @@ const postgresDb = DatabaseService.getInstance();
 // Delegates to the shared ShipmentService.mirrorShipmentStatus (O-1) so
 // every route file mirrors through the same helper.
 async function mirrorShipmentStatusPG(shipmentID: string, status: string): Promise<void> {
-  await shipmentService.mirrorShipmentStatus(shipmentID, status);
+  try {
+    await shipmentService.mirrorShipmentStatus(shipmentID, status);
+  } catch (error: any) {
+    // The ledger is authoritative; a failed PostgreSQL mirror must not
+    // turn an already-committed lifecycle transition into an HTTP failure.
+    logger.warn(`[SHIPPING] Could not mirror shipment ${shipmentID} status ${status}: ${error?.message || error}`);
+  } finally {
+    CacheInvalidation.shipment(shipmentID);
+  }
 }
 
 
@@ -291,9 +300,44 @@ router.post('/',
         }
       }
 
-      // DUPLICATE PREVENTION: Check if shipment already exists for this contract
+      // DUPLICATE PREVENTION: Check if shipment already exists for this contract.
+      // If a previous request committed CreateShipment but failed before the
+      // PostgreSQL mirror insert, allow the same shipment ID to repair that
+      // mirror after validating the stored ledger data below.
+      let existingLedgerShipment: any = null;
       try {
-        logger.info(`[SHIPMENT] Checking for existing shipments on contract ${contractID}...`);
+        const existingByID = await fabricService.queryChaincode('ReadShipment', [shipmentID]);
+        if (existingByID.success && existingByID.data) {
+          existingLedgerShipment = existingByID.data;
+          const { DatabaseService } = await import('../services/databaseService');
+          const existingPostgresShipment = await DatabaseService.getInstance().get(
+            'SELECT shipment_id FROM shipments WHERE shipment_id = $1',
+            [shipmentID]
+          );
+          if (existingPostgresShipment) {
+            return res.status(400).json({
+              success: false,
+              error: {
+                code: 'DUPLICATE_SHIPMENT',
+                message: `Shipment ${shipmentID} already exists for contract ${contractID}`,
+                existingShipmentId: shipmentID,
+              },
+              timestamp: new Date().toISOString(),
+            });
+          }
+          logger.warn(`[SHIPMENT] ReadShipment found ${shipmentID} on Fabric without a PostgreSQL mirror; checking it for safe recovery`);
+        }
+      } catch (readByIDError: any) {
+        // A missing shipment is the normal path for a new create. The
+        // contract-wide query below still prevents a second shipment.
+        logger.debug(`[SHIPMENT] No existing ledger shipment found by ID ${shipmentID}: ${readByIDError.message}`);
+      }
+
+      try {
+        if (existingLedgerShipment) {
+          logger.info(`[SHIPMENT] Direct ledger lookup found the shipment ${shipmentID}; skip contract-wide duplicate query`);
+        } else {
+          logger.info(`[SHIPMENT] Checking for existing shipments on contract ${contractID}...`);
         
         let existingShipmentsResult;
         try {
@@ -311,22 +355,49 @@ router.post('/',
         if (existingShipmentsResult.success) {
           if (existingShipmentsResult.data && Array.isArray(existingShipmentsResult.data) && existingShipmentsResult.data.length > 0) {
             const existingShipments = existingShipmentsResult.data;
-            logger.warn(`[SHIPMENT] Duplicate prevention: Shipment already exists for contract ${contractID}`);
-            return res.status(400).json({
-              success: false,
-              error: {
-                code: 'DUPLICATE_SHIPMENT',
-                message: `A shipment already exists for contract ${contractID}`,
-                existingShipmentId: existingShipments[0].ShipmentID || existingShipments[0].shipmentID,
-              },
-              timestamp: new Date().toISOString(),
-            });
+            existingLedgerShipment = existingShipments.find((shipment: any) =>
+              String(shipment.ShipmentID || shipment.shipmentID || shipment.shipmentId || '') === String(shipmentID)
+            ) || null;
+
+            if (existingLedgerShipment) {
+              const { DatabaseService } = await import('../services/databaseService');
+              const existingPostgresShipment = await DatabaseService.getInstance().get(
+                'SELECT shipment_id FROM shipments WHERE shipment_id = $1',
+                [shipmentID]
+              );
+              if (existingPostgresShipment) {
+                logger.warn(`[SHIPMENT] Duplicate prevention: Shipment ${shipmentID} already exists in Fabric and PostgreSQL`);
+                return res.status(400).json({
+                  success: false,
+                  error: {
+                    code: 'DUPLICATE_SHIPMENT',
+                    message: `Shipment ${shipmentID} already exists for contract ${contractID}`,
+                    existingShipmentId: shipmentID,
+                  },
+                  timestamp: new Date().toISOString(),
+                });
+              }
+              logger.warn(`[SHIPMENT] Recovering missing PostgreSQL mirror for ledger shipment ${shipmentID}`);
+            } else {
+              const firstExistingID = existingShipments[0].ShipmentID || existingShipments[0].shipmentID || existingShipments[0].shipmentId;
+              logger.warn(`[SHIPMENT] Duplicate prevention: Shipment already exists for contract ${contractID}`);
+              return res.status(400).json({
+                success: false,
+                error: {
+                  code: 'DUPLICATE_SHIPMENT',
+                  message: `A shipment already exists for contract ${contractID}`,
+                  existingShipmentId: firstExistingID,
+                },
+                timestamp: new Date().toISOString(),
+              });
+            }
           } else {
             logger.info(`[SHIPMENT] No existing shipments found for contract ${contractID}`);
           }
         } else {
           logger.error(`[SHIPMENT] Failed to query existing shipments: ${existingShipmentsResult.error}`);
           // Continue with shipment creation - duplicate check is best-effort
+        }
         }
       } catch (dupCheckError) {
         logger.error('[SHIPMENT] Error during duplicate check:', dupCheckError);
@@ -407,6 +478,73 @@ router.post('/',
         });
       }
 
+      const getShipmentLedgerMismatches = (ledgerShipment: any): string[] => {
+        const value = (...keys: string[]) => {
+          for (const key of keys) {
+            if (ledgerShipment?.[key] !== undefined && ledgerShipment?.[key] !== null) {
+              return ledgerShipment[key];
+            }
+          }
+          return undefined;
+        };
+        const fields: Array<[string, unknown, unknown]> = [
+          ['contractId', value('contractId', 'ContractID'), contractID],
+          ['exporterId', value('exporterId', 'ExporterID'), finalExporterID],
+          ['buyerId', value('buyerId', 'BuyerID'), finalBuyerID],
+          ['origin', value('origin', 'Origin'), origin],
+          ['quantity', Number(value('quantity', 'Quantity')), Number(finalQuantity)],
+          ['grade', value('grade', 'Grade'), finalGrade],
+          ['icoNumber', value('icoNumber', 'ICONumber'), icoNumber],
+          ['ecxLotNumber', value('ecxLotNumber', 'ECXLotNumber'), ecxLotNumber || ''],
+          ['channel', value('channel', 'Channel'), channel],
+          ['forexRate', Number(value('forexRate', 'ForexRate')), Number(forexRate)],
+          ['valueUsd', Number(value('valueUsd', 'ValueUSD')), Number(finalValueUSD)],
+          ['eudrCompliant', Boolean(value('eudrCompliant', 'EUDRCompliant')), Boolean(eudrCompliant)],
+        ];
+        return fields
+          .filter(([, actual, expected]) => actual !== expected)
+          .map(([field, actual, expected]) => String(field) + ': ledger=' + String(actual) + ', request=' + String(expected));
+      };
+
+      if (existingLedgerShipment) {
+        const ledgerValue = (...keys: string[]) => {
+          for (const key of keys) {
+            if (existingLedgerShipment[key] !== undefined && existingLedgerShipment[key] !== null) {
+              return existingLedgerShipment[key];
+            }
+          }
+          return undefined;
+        };
+        const expectedLedgerFields: Array<[string, unknown, unknown]> = [
+          ['contractId', ledgerValue('contractId', 'ContractID'), contractID],
+          ['exporterId', ledgerValue('exporterId', 'ExporterID'), finalExporterID],
+          ['buyerId', ledgerValue('buyerId', 'BuyerID'), finalBuyerID],
+          ['origin', ledgerValue('origin', 'Origin'), origin],
+          ['quantity', Number(ledgerValue('quantity', 'Quantity')), Number(finalQuantity)],
+          ['grade', ledgerValue('grade', 'Grade'), finalGrade],
+          ['icoNumber', ledgerValue('icoNumber', 'ICONumber'), icoNumber],
+          ['ecxLotNumber', ledgerValue('ecxLotNumber', 'ECXLotNumber'), ecxLotNumber || ''],
+          ['channel', ledgerValue('channel', 'Channel'), channel],
+          ['forexRate', Number(ledgerValue('forexRate', 'ForexRate')), Number(forexRate)],
+          ['valueUsd', Number(ledgerValue('valueUsd', 'ValueUSD')), Number(finalValueUSD)],
+          ['eudrCompliant', Boolean(ledgerValue('eudrCompliant', 'EUDRCompliant')), Boolean(eudrCompliant)],
+        ];
+        const mismatches = expectedLedgerFields
+          .filter(([, actual, expected]) => actual !== expected)
+          .map(([field, actual, expected]) => `${field}: ledger=${actual}, request=${expected}`);
+        if (mismatches.length > 0) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'SHIPMENT_ID_CONFLICT',
+              message: `Shipment ${shipmentID} already exists on Fabric with different data`,
+              details: mismatches,
+            },
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
+
       // ✅ DOCUMENT VERIFICATION: Quality documents can be uploaded after shipment creation
       // Extract document IDs from request body (sent from frontend)
       let documentIDs: string[] = [];
@@ -431,8 +569,13 @@ router.post('/',
         // exist". CreateShipment replicates through the orderer to all peers.
         // Its LC gate (LC must be FOREX_ALLOCATED) is satisfied now that
         // forex confirm/allocate run on-chain.
-        logger.info(`[SHIPMENT] Creating shipment ${shipmentID} on-chain via CreateShipment`);
-        const chainResult = await fabricService.invokeChaincode('CreateShipment', [
+        if (existingLedgerShipment) {
+          result = { success: true, txId: null };
+          blockchainWriteSuccessful = true;
+          logger.info(`[SHIPMENT] Reusing verified ledger shipment ${shipmentID} to repair its PostgreSQL mirror`);
+        } else {
+          logger.info(`[SHIPMENT] Creating shipment ${shipmentID} on-chain via CreateShipment`);
+          const chainResult = await fabricService.invokeChaincode('CreateShipment', [
           shipmentID,
           contractID,
           finalExporterID,
@@ -447,14 +590,43 @@ router.post('/',
           String(finalValueUSD),
           String(eudrCompliant),
           JSON.stringify(documentIDs),
-        ]);
-        if (!chainResult.success) {
-          throw new Error(chainResult.error || 'CreateShipment failed');
+          ]);
+          if (!chainResult.success) {
+            throw new Error(chainResult.error || 'CreateShipment failed');
+          }
+          blockchainWriteSuccessful = true;
+          result = { success: true, txId: chainResult.txId };
+          logger.info(`✅ [SHIPMENT] Shipment ${shipmentID} created on-chain (tx ${chainResult.txId})`);
         }
-        blockchainWriteSuccessful = true;
-        result = { success: true, txId: chainResult.txId };
-        logger.info(`✅ [SHIPMENT] Shipment ${shipmentID} created on-chain (tx ${chainResult.txId})`);
       } catch (chainErr: any) {
+        if (String(chainErr.message || '').includes('shipment ' + shipmentID + ' already exists')) {
+          try {
+            const ledgerRead = await fabricService.queryChaincode('ReadShipment', [shipmentID]);
+            if (ledgerRead.success && ledgerRead.data) {
+              const mismatches = getShipmentLedgerMismatches(ledgerRead.data);
+              if (mismatches.length === 0) {
+                existingLedgerShipment = ledgerRead.data;
+                blockchainWriteSuccessful = true;
+                result = { success: true, txId: null };
+                logger.warn('[SHIPMENT] Fabric confirmed ' + shipmentID + ' already committed with matching fields; repairing PostgreSQL mirror');
+              } else {
+                return res.status(409).json({
+                  success: false,
+                  error: {
+                    code: 'SHIPMENT_ID_CONFLICT',
+                    message: 'Shipment ' + shipmentID + ' already exists on Fabric with different data',
+                    details: mismatches,
+                  },
+                  timestamp: new Date().toISOString(),
+                });
+              }
+            }
+          } catch (recoveryReadError: any) {
+            logger.error('[SHIPMENT] Could not verify already-committed shipment ' + shipmentID + ': ' + recoveryReadError.message);
+          }
+        }
+
+        if (!blockchainWriteSuccessful) {
         // Fail honestly: do NOT record a Postgres/CouchDB-only phantom
         // shipment. The old direct-CouchDB write left the shipment on one
         // peer only, which broke every downstream chaincode step.
@@ -467,6 +639,7 @@ router.post('/',
           },
           timestamp: new Date().toISOString(),
         });
+        }
       }
 
       // ✅ FIX: Always save to PostgreSQL regardless of blockchain status
@@ -533,8 +706,12 @@ router.post('/',
         return res.status(500).json({
           success: false,
           error: {
-            code: 'DATABASE_ERROR',
-            message: 'Failed to save shipment to database'
+            code: blockchainWriteSuccessful ? 'SHIPMENT_DATABASE_SYNC_FAILED' : 'DATABASE_ERROR',
+            message: blockchainWriteSuccessful
+              ? 'Shipment is on Fabric, but its PostgreSQL mirror could not be saved. Retry the same shipment request to resume synchronization.'
+              : 'Failed to save shipment to database',
+            shipmentID: blockchainWriteSuccessful ? shipmentID : undefined,
+            retryable: blockchainWriteSuccessful,
           },
           timestamp: new Date().toISOString(),
         });
@@ -2564,6 +2741,32 @@ router.post('/:shipmentID/port/arrive',
       logger.info(`[SHIPPING] Recording port arrival for shipment: ${shipmentID}`);
 
       await fabricService.connectAsOrg('ShippingMSP');
+
+      // Check the authoritative ledger state before invoking the transition.
+      // Portal lists can briefly show a stale PostgreSQL status; reconcile it
+      // and return the actual state instead of exposing a generic 400.
+      let shipmentState: any;
+      try {
+        shipmentState = await fabricService.queryChaincode('ReadShipment', [shipmentID]);
+      } catch (error: any) {
+        // The chaincode transaction below still enforces its status guard;
+        // let it provide the authoritative failure if this preflight read fails.
+        logger.warn(`[SHIPPING] Could not pre-check port arrival status for ${shipmentID}: ${error?.message || error}`);
+      }
+      if (shipmentState?.success && shipmentState.data) {
+        const ledgerStatus = String(shipmentState.data.Status || shipmentState.data.status || '').toUpperCase();
+        if (ledgerStatus && ledgerStatus !== 'LAND_TRANSPORT') {
+          await mirrorShipmentStatusPG(shipmentID, ledgerStatus);
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'INVALID_SHIPMENT_STATUS',
+              message: `Shipment is currently ${ledgerStatus}; port arrival requires LAND_TRANSPORT. The shipment status has been refreshed.`,
+            },
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
 
       const result = await fabricService.invokeChaincode('ArriveAtPort', [
         shipmentID,

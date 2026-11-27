@@ -86,7 +86,7 @@ router.patch('/:contractId',
   [
     param('contractId').notEmpty().withMessage('Contract ID is required'),
     body('buyerID').optional().notEmpty(),
-    body('buyerName').optional().notEmpty(),
+    body('buyerName').optional({ values: 'falsy' }).isString(),
     body('buyerCountry').optional().notEmpty(),
     body('buyerBank').optional().notEmpty(),
     body('exporterBank').optional().notEmpty(),
@@ -109,7 +109,7 @@ router.patch('/:contractId',
     body('incoterm').optional().isString(),
     body('specialInstructions').optional().isString(),
     // LEG 1 (F3): buyer contact fields (PG columns via migration 073).
-    body('buyerEmail').optional().isEmail().withMessage('Buyer email must be a valid email address'),
+    body('buyerEmail').optional({ values: 'falsy' }).isEmail().withMessage('Buyer email must be a valid email address'),
     body('buyerPhone').optional({ values: 'falsy' }).customSanitizer(phoneSanitizer).custom(phoneValidator),
     body('documents').optional().isArray(),
   ],
@@ -162,26 +162,26 @@ router.patch('/:contractId',
       
       // Merge existing contract data with updates (only update provided fields)
       const updatedData = {
-        buyerID: req.body.buyerID || existingContract.buyer_id,
-        buyerName: req.body.buyerName || existingContract.buyer_name,
-        buyerCountry: req.body.buyerCountry || existingContract.buyer_country,
-        buyerBank: req.body.buyerBank || existingContract.buyer_bank,
-        exporterBank: req.body.exporterBank || existingContract.exporter_bank,
-        coffeeType: req.body.coffeeType || existingContract.coffee_type,
+        buyerID: req.body.buyerID !== undefined ? req.body.buyerID : existingContract.buyer_id,
+        buyerName: req.body.buyerName !== undefined ? req.body.buyerName : existingContract.buyer_name,
+        buyerCountry: req.body.buyerCountry !== undefined ? req.body.buyerCountry : existingContract.buyer_country,
+        buyerBank: req.body.buyerBank !== undefined ? req.body.buyerBank : existingContract.buyer_bank,
+        exporterBank: req.body.exporterBank !== undefined ? req.body.exporterBank : existingContract.exporter_bank,
+        coffeeType: req.body.coffeeType !== undefined ? req.body.coffeeType : existingContract.coffee_type,
         quantity: req.body.quantity !== undefined ? parseFloat(req.body.quantity) : existingContract.quantity,
         pricePerKg: req.body.pricePerKg !== undefined ? parseFloat(req.body.pricePerKg) : existingContract.price_per_kg,
-        currency: req.body.currency || existingContract.currency,
-        paymentMethod: req.body.paymentMethod || existingContract.payment_method,
-        eudrRequired: req.body.eudrRequired !== undefined ? Boolean(req.body.eudrRequired) : existingContract.eudr_required,
+        currency: req.body.currency !== undefined ? req.body.currency : existingContract.currency,
+        paymentMethod: req.body.paymentMethod !== undefined ? req.body.paymentMethod : existingContract.payment_method,
+        eudrRequired: req.body.eudrRequired !== undefined ? (req.body.eudrRequired === true || req.body.eudrRequired === 'true' || req.body.eudrRequired === 1 || req.body.eudrRequired === '1') : existingContract.eudr_required,
         buyerEmail: req.body.buyerEmail !== undefined ? req.body.buyerEmail : existingContract.buyer_email,
         buyerPhone: req.body.buyerPhone !== undefined ? req.body.buyerPhone : existingContract.buyer_phone,
-        organicCertified: req.body.organicCertified !== undefined ? Boolean(req.body.organicCertified) : existingContract.organic_certified,
-        fairTradeCertified: req.body.fairTradeCertified !== undefined ? Boolean(req.body.fairTradeCertified) : existingContract.fair_trade_certified,
-        portOfLoading: req.body.portOfLoading || existingContract.port_of_loading,
-        portOfDestination: req.body.portOfDestination || existingContract.port_of_destination,
-        deliveryDate: req.body.deliveryDate || existingContract.delivery_date,
-        incoterm: req.body.incoterm || existingContract.incoterm,
-        specialInstructions: req.body.specialInstructions || existingContract.special_instructions,
+        organicCertified: req.body.organicCertified !== undefined ? (req.body.organicCertified === true || req.body.organicCertified === 'true' || req.body.organicCertified === 1 || req.body.organicCertified === '1') : existingContract.organic_certified,
+        fairTradeCertified: req.body.fairTradeCertified !== undefined ? (req.body.fairTradeCertified === true || req.body.fairTradeCertified === 'true' || req.body.fairTradeCertified === 1 || req.body.fairTradeCertified === '1') : existingContract.fair_trade_certified,
+        portOfLoading: req.body.portOfLoading !== undefined ? req.body.portOfLoading : existingContract.port_of_loading,
+        portOfDestination: req.body.portOfDestination !== undefined ? req.body.portOfDestination : existingContract.port_of_destination,
+        deliveryDate: req.body.deliveryDate !== undefined ? req.body.deliveryDate : existingContract.delivery_date,
+        incoterm: req.body.incoterm !== undefined ? req.body.incoterm : existingContract.incoterm,
+        specialInstructions: req.body.specialInstructions !== undefined ? req.body.specialInstructions : existingContract.special_instructions,
       };
       
       // Handle document updates if provided
@@ -291,37 +291,43 @@ router.patch('/:contractId',
       const values: any[] = [];
       let paramIndex = 1;
       
-      // Core fields that always exist
-      const fieldsToUpdate = [
-        { db: 'buyer_id', data: updatedData.buyerID },
-        { db: 'buyer_country', data: updatedData.buyerCountry },
-        { db: 'buyer_bank', data: updatedData.buyerBank },
-        { db: 'exporter_bank', data: updatedData.exporterBank },
-        { db: 'coffee_type', data: updatedData.coffeeType },
-        { db: 'quantity', data: updatedData.quantity },
-        { db: 'price_per_kg', data: updatedData.pricePerKg },
-        { db: 'total_value', data: totalValue },
-        { db: 'currency', data: updatedData.currency },
-        { db: 'payment_method', data: updatedData.paymentMethod },
-        { db: 'eudr_required', data: updatedData.eudrRequired },
+      // Apply only fields explicitly supplied by the caller. PATCH used to
+      // write every merged field, which could overwrite newer database data
+      // with stale values when an editor submitted only one changed field.
+      const coreFields: Array<{ key: string; db: string; data: any }> = [
+        { key: 'buyerID', db: 'buyer_id', data: updatedData.buyerID },
+        { key: 'buyerCountry', db: 'buyer_country', data: updatedData.buyerCountry },
+        { key: 'buyerBank', db: 'buyer_bank', data: updatedData.buyerBank },
+        { key: 'exporterBank', db: 'exporter_bank', data: updatedData.exporterBank },
+        { key: 'coffeeType', db: 'coffee_type', data: updatedData.coffeeType },
+        { key: 'quantity', db: 'quantity', data: updatedData.quantity },
+        { key: 'pricePerKg', db: 'price_per_kg', data: updatedData.pricePerKg },
+        { key: 'currency', db: 'currency', data: updatedData.currency },
+        { key: 'paymentMethod', db: 'payment_method', data: updatedData.paymentMethod },
+        { key: 'eudrRequired', db: 'eudr_required', data: updatedData.eudrRequired },
       ];
       
       // Optional fields that may not exist in older schemas
-      const optionalFields = [
-        { db: 'buyer_name', data: updatedData.buyerName },
-        { db: 'buyer_email', data: updatedData.buyerEmail },
-        { db: 'buyer_phone', data: updatedData.buyerPhone },
-        { db: 'organic_certified', data: updatedData.organicCertified },
-        { db: 'fair_trade_certified', data: updatedData.fairTradeCertified },
-        { db: 'port_of_loading', data: updatedData.portOfLoading },
-        { db: 'port_of_destination', data: updatedData.portOfDestination },
-        { db: 'delivery_date', data: updatedData.deliveryDate },
-        { db: 'incoterm', data: updatedData.incoterm },
-        { db: 'special_instructions', data: updatedData.specialInstructions },
+      const optionalFields: Array<{ key: string; db: string; data: any }> = [
+        { key: 'buyerName', db: 'buyer_name', data: updatedData.buyerName },
+        { key: 'buyerEmail', db: 'buyer_email', data: updatedData.buyerEmail },
+        { key: 'buyerPhone', db: 'buyer_phone', data: updatedData.buyerPhone },
+        { key: 'organicCertified', db: 'organic_certified', data: updatedData.organicCertified },
+        { key: 'fairTradeCertified', db: 'fair_trade_certified', data: updatedData.fairTradeCertified },
+        { key: 'portOfLoading', db: 'port_of_loading', data: updatedData.portOfLoading },
+        { key: 'portOfDestination', db: 'port_of_destination', data: updatedData.portOfDestination },
+        { key: 'deliveryDate', db: 'delivery_date', data: updatedData.deliveryDate },
+        { key: 'incoterm', db: 'incoterm', data: updatedData.incoterm },
+        { key: 'specialInstructions', db: 'special_instructions', data: updatedData.specialInstructions },
       ];
-      
-      // Add all fields to update
-      [...fieldsToUpdate, ...optionalFields].forEach(field => {
+
+      const fieldsToUpdate = [...coreFields, ...optionalFields]
+        .filter(field => req.body[field.key] !== undefined);
+      if (req.body.quantity !== undefined || req.body.pricePerKg !== undefined) {
+        fieldsToUpdate.push({ key: 'totalValue', db: 'total_value', data: totalValue });
+      }
+
+      fieldsToUpdate.forEach(field => {
         updates.push(`${field.db} = $${paramIndex}`);
         values.push(field.data);
         paramIndex++;
@@ -352,7 +358,11 @@ router.patch('/:contractId',
           const coreValues: any[] = [];
           let coreIndex = 1;
           
-          fieldsToUpdate.forEach(field => {
+          const coreFieldsToUpdate = coreFields.filter(field => req.body[field.key] !== undefined);
+          if (req.body.quantity !== undefined || req.body.pricePerKg !== undefined) {
+            coreFieldsToUpdate.push({ key: 'totalValue', db: 'total_value', data: totalValue });
+          }
+          coreFieldsToUpdate.forEach(field => {
             coreUpdates.push(`${field.db} = $${coreIndex}`);
             coreValues.push(field.data);
             coreIndex++;
@@ -1288,30 +1298,39 @@ router.get('/:contractID',
       const { contractID } = req.params;
       const { blockchainCache, CacheKeys } = await import('../services/blockchainCacheService');
       
-      // ✅ OPTIMIZATION: Try cache first, then blockchain, then PostgreSQL
+      // Edit forms can request a fresh ledger read to avoid opening with a
+      // five-minute cached contract snapshot. Normal reads keep the cache path.
       let blockchainData = null;
       let source = 'cache';
+      const forceFresh = String(req.query.fresh || '').toLowerCase() === 'true';
 
       try {
-        // Label the source honestly: peek() reports a fresh cached
-        // entry before get() runs, so a cache hit is `source:"cache"`
-        // and only a real ledger fetch is `source:"blockchain"`. The
-        // old code overwrote the label with "blockchain" unconditionally,
-        // so stale cached reads claimed to be live ledger data.
-        const servedFromCache = blockchainCache.peek(CacheKeys.contract(contractID));
-        blockchainData = await blockchainCache.get(
-          CacheKeys.contract(contractID),
-          async () => {
-            const result = await fabricService.getSalesContract(contractID);
-            if (result.success) {
-              return result.data;
-            }
-            throw new Error('Contract not found on blockchain');
-          },
-          5 * 60 * 1000 // 5 minute cache
-        );
+        if (forceFresh) {
+          const result = await fabricService.getSalesContract(contractID);
+          if (!result.success) throw new Error('Contract not found on blockchain');
+          blockchainData = result.data;
+          source = 'blockchain';
+        } else {
+          // Label the source honestly: peek() reports a fresh cached
+          // entry before get() runs, so a cache hit is `source:"cache"`
+          // and only a real ledger fetch is `source:"blockchain"`. The
+          // old code overwrote the label with "blockchain" unconditionally,
+          // so stale cached reads claimed to be live ledger data.
+          const servedFromCache = blockchainCache.peek(CacheKeys.contract(contractID));
+          blockchainData = await blockchainCache.get(
+            CacheKeys.contract(contractID),
+            async () => {
+              const result = await fabricService.getSalesContract(contractID);
+              if (result.success) {
+                return result.data;
+              }
+              throw new Error('Contract not found on blockchain');
+            },
+            5 * 60 * 1000 // 5 minute cache
+          );
 
-        source = servedFromCache ? 'cache' : 'blockchain';
+          source = servedFromCache ? 'cache' : 'blockchain';
+        }
       } catch (blockchainError: any) {
         logger.warn(`Blockchain query failed for contract ${contractID}, falling back to PostgreSQL: ${blockchainError.message}`);
       }
@@ -1356,6 +1375,50 @@ router.get('/:contractID',
         // keep `contractStatus` for existing readers.
         if ((blockchainData as any).status === undefined || (blockchainData as any).status === null) {
           (blockchainData as any).status = (blockchainData as any).contractStatus || (blockchainData as any).Status || null;
+        }
+
+        // Prefer ledger values, but fill fields absent from older ledger
+        // records from PostgreSQL so edit forms load the saved values.
+        try {
+          const { DatabaseService: ContractMirrorDatabase } = await import('../services/databaseService');
+          const mirror = await ContractMirrorDatabase.getInstance().get(
+            'SELECT * FROM contracts WHERE contract_id = $1', [contractID]
+          );
+          if (mirror) {
+            const mirrorFields: Record<string, any> = {
+              buyerName: mirror.buyer_name,
+              buyerId: mirror.buyer_id,
+              buyerCountry: mirror.buyer_country,
+              buyerBank: mirror.buyer_bank,
+              exporterBank: mirror.exporter_bank,
+              buyerEmail: mirror.buyer_email,
+              buyerPhone: mirror.buyer_phone,
+              coffeeType: mirror.coffee_type,
+              quantity: mirror.quantity,
+              pricePerKg: mirror.price_per_kg,
+              totalValue: mirror.total_value,
+              currency: mirror.currency,
+              paymentMethod: mirror.payment_method,
+              eudrRequired: mirror.eudr_required,
+              organicCertified: mirror.organic_certified,
+              fairTradeCertified: mirror.fair_trade_certified,
+              portOfLoading: mirror.port_of_loading,
+              portOfDestination: mirror.port_of_destination,
+              deliveryDate: mirror.delivery_date instanceof Date
+                ? `${mirror.delivery_date.getFullYear()}-${String(mirror.delivery_date.getMonth() + 1).padStart(2, '0')}-${String(mirror.delivery_date.getDate()).padStart(2, '0')}`
+                : String(mirror.delivery_date || '').slice(0, 10),
+              incoterm: mirror.incoterm,
+              specialInstructions: mirror.special_instructions,
+            };
+            for (const [field, value] of Object.entries(mirrorFields)) {
+              const ledgerValue = (blockchainData as any)[field];
+              if ((ledgerValue === undefined || ledgerValue === null || ledgerValue === '') && value !== undefined && value !== null) {
+                (blockchainData as any)[field] = value;
+              }
+            }
+          }
+        } catch (mirrorError: any) {
+          logger.warn(`Could not supplement contract ${contractID} from the database mirror: ${mirrorError.message}`);
         }
         // ✅ FETCH LINKED DOCUMENTS
         try {

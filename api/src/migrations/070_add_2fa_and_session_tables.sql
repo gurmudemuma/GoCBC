@@ -290,7 +290,11 @@ SELECT
     ) FILTER (WHERE us.session_id IS NOT NULL) as sessions
 FROM users u
 LEFT JOIN user_sessions us ON u.id = us.user_id AND us.is_active = true
-WHERE u.status = 'active'
+WHERE COALESCE(
+    to_jsonb(u)->>'status',
+    CASE WHEN COALESCE((to_jsonb(u)->>'is_active')::BOOLEAN, true)
+         THEN 'active' ELSE 'inactive' END
+) = 'active'
 GROUP BY u.id, u.username, u.email, u.role;
 
 GRANT SELECT ON user_active_sessions_summary TO gocbc_app;
@@ -317,7 +321,11 @@ SELECT
     END as status
 FROM users u
 LEFT JOIN user_2fa_settings s ON u.id = s.user_id
-WHERE u.status = 'active';
+WHERE COALESCE(
+    to_jsonb(u)->>'status',
+    CASE WHEN COALESCE((to_jsonb(u)->>'is_active')::BOOLEAN, true)
+         THEN 'active' ELSE 'inactive' END
+) = 'active';
 
 GRANT SELECT ON user_2fa_status_summary TO gocbc_app;
 

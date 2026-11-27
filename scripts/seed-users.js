@@ -1,133 +1,199 @@
 #!/usr/bin/env node
-// Seed test users for CECBS
+// Idempotently seed the supported CECBS development login accounts.
 
 const path = require('path');
-const { Client } = require(path.join(__dirname, '../api/node_modules/pg'));
-const bcrypt = require(path.join(__dirname, '../api/node_modules/bcrypt'));
 
-const connectionConfig = {
-  host: 'localhost',
-  port: 5432,
-  database: 'cecbs',
-  user: 'cecbs',
-  password: 'cecbs123',
-};
+const apiModules = path.join(__dirname, '../api/node_modules');
+require(path.join(apiModules, 'dotenv')).config({
+  path: path.join(__dirname, '../api/.env'),
+  override: false,
+});
+
+const { Client } = require(path.join(apiModules, 'pg'));
+
+// bcrypt's native binding may not be installed on every developer machine.
+// bcryptjs uses the same bcrypt hash format and keeps this script portable.
+let bcrypt;
+try {
+  bcrypt = require(path.join(apiModules, 'bcrypt'));
+} catch {
+  bcrypt = require(path.join(apiModules, 'bcryptjs'));
+}
+
+const DEFAULT_DATABASE_URL = 'postgresql://cecbs:cecbs123@localhost:5432/cecbs';
+
+// Seed the roles supported by the API and UI. Buyer accounts are intentionally
+// omitted because the application does not define a BUYER role or portal.
+const users = [
+  {
+    username: 'admin',
+    password: 'admin123',
+    email: 'admin@cecbs.et',
+    fullName: 'System Administrator',
+    organization: 'ADMIN',
+    role: 'ADMIN',
+  },
+  {
+    username: 'ecta_admin',
+    password: 'password123',
+    email: 'admin@ecta.gov.et',
+    fullName: 'ECTA Administrator',
+    organization: 'ECTA',
+    role: 'ECTA',
+  },
+  {
+    username: 'ecx_admin',
+    password: 'password123',
+    email: 'admin@ecx.com.et',
+    fullName: 'ECX Administrator',
+    organization: 'ECX',
+    role: 'ECX',
+  },
+  {
+    username: 'nbe_admin',
+    password: 'password123',
+    email: 'admin@nbe.gov.et',
+    fullName: 'NBE Administrator',
+    organization: 'NBE',
+    role: 'NBE',
+  },
+  {
+    username: 'bank_admin',
+    password: 'password123',
+    email: 'admin@cbe.com.et',
+    fullName: 'CBE Administrator',
+    organization: 'BANKS',
+    role: 'BANKS',
+  },
+  {
+    username: 'customs_admin',
+    password: 'password123',
+    email: 'admin@customs.gov.et',
+    fullName: 'Customs Administrator',
+    organization: 'CUSTOMS',
+    role: 'CUSTOMS',
+  },
+  {
+    username: 'shipping_admin',
+    password: 'password123',
+    email: 'admin@shipping.com.et',
+    fullName: 'Shipping Administrator',
+    organization: 'SHIPPING',
+    role: 'SHIPPING',
+  },
+  {
+    // This is the exporter login used by the quick-start and portal guides.
+    username: 'EXP1087072',
+    password: 'password123',
+    email: 'test@exporter.com',
+    fullName: 'Test Coffee Exporter Ltd',
+    phone: '+251-911-123456',
+    organization: 'EXPORTER',
+    role: 'EXPORTER',
+    exporterId: 'EXP1087072',
+    ectaLicense: 'ECTA/LIC/2024/001',
+  },
+];
 
 async function seedUsers() {
-  const client = new Client(connectionConfig);
-  
+  const client = new Client({
+    connectionString: process.env.DATABASE_URL || DEFAULT_DATABASE_URL,
+    connectionTimeoutMillis: 5000,
+  });
+
+  let transactionStarted = false;
   try {
     await client.connect();
-    console.log('✅ Connected to PostgreSQL');
+    console.log('Connected to PostgreSQL.');
 
-    // Generate password hashes
-    console.log('🔐 Generating password hashes...');
-    const adminHash = await bcrypt.hash('admin123', 10);
-    const passwordHash = await bcrypt.hash('password123', 10);
-    
-    console.log('👤 Creating users...');
+    await client.query('BEGIN');
+    transactionStarted = true;
 
-    // 1. System Admin (password: admin123)
-    await client.query(`
-      INSERT INTO users (username, password_hash, email, full_name, organization, role, status, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-      ON CONFLICT (username) DO UPDATE 
-      SET password_hash = EXCLUDED.password_hash,
-          email = EXCLUDED.email,
-          organization = EXCLUDED.organization,
-          role = EXCLUDED.role,
-          status = EXCLUDED.status
-    `, ['admin', adminHash, 'admin@cecbs.et', 'System Administrator', 'ADMIN', 'ADMIN', 'active']);
-    console.log('✅ Created: admin / admin123');
+    const hashes = new Map();
+    for (const user of users) {
+      if (!hashes.has(user.password)) {
+        hashes.set(user.password, await bcrypt.hash(user.password, 10));
+      }
+    }
 
-    // 2. ECTA Admin (password: password123)
-    await client.query(`
-      INSERT INTO users (username, password_hash, email, full_name, organization, role, status, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-      ON CONFLICT (username) DO UPDATE 
-      SET password_hash = EXCLUDED.password_hash
-    `, ['ecta_admin', passwordHash, 'admin@ecta.gov.et', 'ECTA Administrator', 'ECTA', 'ECTA', 'active']);
-    console.log('✅ Created: ecta_admin / password123');
+    const values = [];
+    const tuples = users.map((user) => {
+      const row = [
+        user.username,
+        hashes.get(user.password),
+        user.email,
+        user.fullName,
+        user.phone || null,
+        user.organization,
+        user.role,
+        user.exporterId || null,
+        user.ectaLicense || null,
+        'active',
+        true,
+      ];
+      const placeholders = row.map((value) => {
+        values.push(value);
+        return `$${values.length}`;
+      });
+      return `(${placeholders.join(', ')}, NOW())`;
+    });
 
-    // 3. ECX Admin (password: password123)
-    await client.query(`
-      INSERT INTO users (username, password_hash, email, full_name, organization, role, status, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-      ON CONFLICT (username) DO UPDATE 
-      SET password_hash = EXCLUDED.password_hash
-    `, ['ecx_admin', passwordHash, 'admin@ecx.com.et', 'ECX Administrator', 'ECX', 'ECX', 'active']);
-    console.log('✅ Created: ecx_admin / password123');
+    const inserted = await client.query(
+      `INSERT INTO users (
+         username, password_hash, email, full_name, phone, organization, role,
+         exporter_id, ecta_license, status, is_active, created_at
+       ) VALUES ${tuples.join(', ')}
+       ON CONFLICT DO NOTHING
+       RETURNING username`,
+      values
+    );
 
-    // 4. NBE Admin (password: password123)
-    await client.query(`
-      INSERT INTO users (username, password_hash, email, full_name, organization, role, status, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-      ON CONFLICT (username) DO UPDATE 
-      SET password_hash = EXCLUDED.password_hash
-    `, ['nbe_admin', passwordHash, 'admin@nbe.gov.et', 'NBE Administrator', 'NBE', 'NBE', 'active']);
-    console.log('✅ Created: nbe_admin / password123');
+    const usernames = users.map((user) => user.username);
+    const existing = await client.query(
+      `SELECT username, role, organization, status
+       FROM users
+       WHERE username = ANY($1::text[])
+       ORDER BY username`,
+      [usernames]
+    );
 
-    // 5. Bank Admin (password: password123)
-    await client.query(`
-      INSERT INTO users (username, password_hash, email, full_name, organization, role, status, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-      ON CONFLICT (username) DO UPDATE 
-      SET password_hash = EXCLUDED.password_hash
-    `, ['bank_admin', passwordHash, 'admin@cbe.com.et', 'CBE Administrator', 'BANKS', 'BANKS', 'active']);
-    console.log('✅ Created: bank_admin / password123');
+    const foundUsernames = new Set(existing.rows.map((user) => user.username));
+    const missing = usernames.filter((username) => !foundUsernames.has(username));
+    if (missing.length > 0) {
+      throw new Error(
+        `Could not create ${missing.join(', ')}. Check whether one of their email addresses is already used by another account.`
+      );
+    }
 
-    // 6. Customs Admin (password: password123)
-    await client.query(`
-      INSERT INTO users (username, password_hash, email, full_name, organization, role, status, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-      ON CONFLICT (username) DO UPDATE 
-      SET password_hash = EXCLUDED.password_hash
-    `, ['customs_admin', passwordHash, 'admin@customs.gov.et', 'Customs Administrator', 'CUSTOMS', 'CUSTOMS', 'active']);
-    console.log('✅ Created: customs_admin / password123');
+    await client.query('COMMIT');
+    transactionStarted = false;
 
-    // 7. Shipping Admin (password: password123)
-    await client.query(`
-      INSERT INTO users (username, password_hash, email, full_name, organization, role, status, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-      ON CONFLICT (username) DO UPDATE 
-      SET password_hash = EXCLUDED.password_hash
-    `, ['shipping_admin', passwordHash, 'admin@shipping.com.et', 'Shipping Administrator', 'SHIPPING', 'SHIPPING', 'active']);
-    console.log('✅ Created: shipping_admin / password123');
-
-    // 8. Test Exporter (password: password123)
-    await client.query(`
-      INSERT INTO users (username, password_hash, email, full_name, phone, organization, role, exporter_id, ecta_license, status, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
-      ON CONFLICT (username) DO UPDATE 
-      SET password_hash = EXCLUDED.password_hash
-    `, ['exporter1', passwordHash, 'exporter@test.com', 'Test Exporter Company', '+251911234567', 'EXPORTER', 'EXPORTER', 'EXP001', 'LIC001', 'active']);
-    console.log('✅ Created: exporter1 / password123');
-
-    // Verify users created
-    const result = await client.query('SELECT username, role, organization, status FROM users ORDER BY username');
-    console.log('\n📋 All Users:');
-    console.table(result.rows);
-
-    console.log('\n✅ User seeding complete!');
-    console.log('\n🔑 Login Credentials:');
-    console.log('   System Admin:  admin / admin123');
-    console.log('   ECTA:          ecta_admin / password123');
-    console.log('   ECX:           ecx_admin / password123');
-    console.log('   NBE:           nbe_admin / password123');
-    console.log('   Bank:          bank_admin / password123');
-    console.log('   Customs:       customs_admin / password123');
-    console.log('   Shipping:      shipping_admin / password123');
-    console.log('   Exporter:      exporter1 / password123');
-
+    const insertedUsernames = new Set(inserted.rows.map((user) => user.username));
+    console.log(
+      `Seed complete: ${inserted.rows.length} created, ${existing.rows.length - inserted.rows.length} already present.`
+    );
+    console.table(
+      existing.rows.map((user) => ({
+        username: user.username,
+        role: user.role,
+        organization: user.organization,
+        status: user.status,
+        result: insertedUsernames.has(user.username) ? 'created' : 'kept existing account',
+      }))
+    );
+    if (inserted.rows.length > 0) {
+      console.log('New accounts use password123, except admin which uses admin123.');
+    }
+    console.log('Existing accounts and passwords were left unchanged.');
   } catch (error) {
-    console.error('❌ Error seeding users:', error.message);
-    throw error;
+    if (transactionStarted) {
+      await client.query('ROLLBACK').catch(() => {});
+    }
+    console.error(`User seeding failed: ${error.message}`);
+    process.exitCode = 1;
   } finally {
-    await client.end();
+    await client.end().catch(() => {});
   }
 }
 
-seedUsers().catch(err => {
-  console.error('Fatal error:', err);
-  process.exit(1);
-});
+seedUsers();

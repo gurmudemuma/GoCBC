@@ -255,6 +255,7 @@ Approve a sales contract
 
 #### `POST /shipments`
 Create a new shipment
+The placeholder below must be replaced with a numeric exchange rate currently approved for the transaction; it is not a current market quote.
 ```json
 {
   "shipmentID": "SHIPMENT2026001",
@@ -266,7 +267,7 @@ Create a new shipment
   "icoNumber": "ICO-ETH-2026-001",
   "ecxLotNumber": "ECX-YRG-2026-001",
   "channel": "direct",
-  "forexRate": 57.25,
+  "forexRate": "CURRENT_APPROVED_RATE",
   "valueUSD": 18500,
   "eudrCompliant": true
 }

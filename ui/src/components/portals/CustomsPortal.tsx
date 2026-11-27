@@ -75,7 +75,6 @@ import {
   getPortalBrand,
   StatusChip,
 } from '@/components/shared/portal';
-import { CustomsInspection } from './CustomsInspection';
 import { extractTxId, shortTxId } from '@/utils/txId';
 import PhoneInput from '@/components/common/PhoneInput';
 import { validatePhoneNumber } from '@/utils/fieldValidation';
@@ -165,6 +164,78 @@ const CustomsPortal: React.FC = () => {
   const [newDeclarationDialogOpen, setNewDeclarationDialogOpen] = useState(false);
   const [customsDocUploadOpen, setCustomsDocUploadOpen] = useState(false);
   const [customsDocuments, setCustomsDocuments] = useState<any[]>([]);
+  const [customsDocumentsLoading, setCustomsDocumentsLoading] = useState(false);
+  const customsDocumentsRequestRef = useRef(0);
+
+  const loadCustomsDocumentsForShipment = async (shipmentId: string, contractId?: string) => {
+    const requestId = ++customsDocumentsRequestRef.current;
+    const normalizedShipmentId = String(shipmentId || '').trim();
+    if (!normalizedShipmentId) {
+      setCustomsDocuments([]);
+      setCustomsDocumentsLoading(false);
+      return;
+    }
+
+    const token = localStorage.getItem('authToken');
+    if (!token) return;
+
+    setCustomsDocuments([]);
+    setCustomsDocumentsLoading(true);
+    const sources = [
+      { entityType: 'SHIPMENT', entityId: normalizedShipmentId },
+      // Read documents uploaded by the earlier customs form, which used the
+      // shipment ID as a CUSTOMS_DECLARATION entity ID before a declaration existed.
+      { entityType: 'CUSTOMS_DECLARATION', entityId: normalizedShipmentId },
+      ...(contractId ? [{ entityType: 'CONTRACT', entityId: contractId }] : []),
+    ];
+
+    try {
+      const results = await Promise.all(sources.map(async ({ entityType, entityId }) => {
+        try {
+          const response = await apiFetch(`/documents/entity/${entityType}/${encodeURIComponent(entityId)}`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (!response.ok) return [];
+          const result = await response.json();
+          if (!result.success || !result.data) return [];
+          if (Array.isArray(result.data)) return result.data;
+          if (Array.isArray(result.data.documents)) return result.data.documents;
+          return [];
+        } catch (error) {
+          console.warn(`[CUSTOMS] Could not fetch ${entityType} documents for ${entityId}:`, error);
+          return [];
+        }
+      }));
+
+      if (requestId !== customsDocumentsRequestRef.current) return;
+      const relevantTypes = new Set([
+        'EXPORT_PERMIT', 'PHYTOSANITARY_CERTIFICATE', 'CERTIFICATE_OF_ORIGIN', 'ICO_CERTIFICATE',
+        'COMMERCIAL_INVOICE', 'PACKING_LIST', 'BILL_OF_LADING', 'INSURANCE_CERTIFICATE', 'EUDR_STATEMENT',
+      ]);
+      const documents = results.flat().flatMap((document: any) => {
+        const documentType = String(
+          document.documentType || document.document_type || document.category || document.documentCategory || ''
+        ).trim().toUpperCase().replace(/[\s-]+/g, '_');
+        if (!relevantTypes.has(documentType)) return [];
+        const name = document.fileName || document.file_name || document.name || 'Uploaded document';
+        const documentId = document.documentId || document.documentID || document.document_id;
+        return [{
+          ...document,
+          localId: documentId || `${documentType}:${name}`,
+          documentId,
+          documentType,
+          name,
+          size: Number(document.size ?? document.fileSize ?? document.file_size ?? 0),
+          status: 'success',
+        }];
+      });
+      const uniqueDocuments = Array.from(new Map(documents.map((document: any) => [document.documentId || document.localId, document])).values());
+      setCustomsDocuments(uniqueDocuments);
+      console.log(`[CUSTOMS] Loaded ${uniqueDocuments.length} existing export documents for shipment ${normalizedShipmentId}`);
+    } finally {
+      if (requestId === customsDocumentsRequestRef.current) setCustomsDocumentsLoading(false);
+    }
+  };
   
   // Border crossing stats for dynamic KPIs
   const [borderCrossingStats, setBorderCrossingStats] = useState({ total: 0, active: 0, cleared: 0 });
@@ -667,8 +738,9 @@ Once fixed, refresh this page and try creating the declaration again.`;
           console.warn('[CUSTOMS] ⚠️ No contract ID found on shipment');
         }
         
-        // Check if declaration already exists (only if NOT skipping validation)
-        if (!skipValidation) {
+        // Always check for an existing declaration. `skipValidation` only
+        // skips the quality/permit prerequisites for the permit-ready
+        // shortcut; it must never bypass duplicate protection.
         console.log('[CUSTOMS] 🔍 Checking for existing declarations...');
         try {
           const existingDeclResponse = await apiFetch('/customs/declarations', {
@@ -676,16 +748,19 @@ Once fixed, refresh this page and try creating the declaration again.`;
           });
           const existingDeclResult = await existingDeclResponse.json();
           
-          if (existingDeclResult.success && existingDeclResult.data) {
-            const existingDecl = existingDeclResult.data.find((d: any) => {
+          const existingDeclarations = Array.isArray(existingDeclResult.data)
+            ? existingDeclResult.data
+            : (Array.isArray(existingDeclResult.data?.declarations) ? existingDeclResult.data.declarations : []);
+          if (existingDeclResult.success && existingDeclarations.length > 0) {
+            const existingDecl = existingDeclarations.find((d: any) => {
               const declShipmentId = d.ShipmentID || d.shipmentId || d.shipmentID || d.shipment_id || '';
-              return declShipmentId === shipmentId;
+              return normalizeShipmentId(declShipmentId) === normalizeShipmentId(shipmentId);
             });
             
             if (existingDecl) {
               const declId = existingDecl.DeclarationID || existingDecl.declarationId || existingDecl.declarationID || existingDecl.declaration_id || '';
               const declStatus = (existingDecl.DeclarationStatus || existingDecl.status || existingDecl.Status || '').toString().toUpperCase();
-              // A REJECTED declaration is terminal and must not block
+              // A REJECTED/CANCELLED declaration is terminal and must not block
               // re-submission: the detail view says "Corrections required
               // before resubmission", and the API DECLARATION_EXISTS guard
               // admits a re-submit when every prior declaration is
@@ -695,16 +770,18 @@ Once fixed, refresh this page and try creating the declaration again.`;
               // DECLARATION_ID_REUSED — reusing the same CD-<shipmentId>
               // id can never succeed. Remember the rejected declaration
               // so the submit step generates CD-<shipmentId>-R<ts>.
-              if (declStatus === 'REJECTED') {
-                console.log('[CUSTOMS] ⚠️ Previous declaration was REJECTED:', declId, '— allowing re-submission with corrections under a new declaration ID.');
+              if (['REJECTED', 'CANCELLED'].includes(declStatus)) {
+                console.log('[CUSTOMS] ⚠️ Previous declaration was terminal:', declId, declStatus, '— allowing re-submission with a new declaration ID.');
                 setResubmittingDeclarationId(declId);
               } else {
                 console.log('[CUSTOMS] ⚠️ Declaration already exists:', declId, 'Status:', declStatus);
-                showError(
-                  'Declaration Already Exists',
-                  `Declaration ID: ${declId}\nStatus: ${declStatus}\n\nThis shipment already has a customs declaration.`,
-                  'You can view or modify the existing declaration instead of creating a new one.'
-                );
+                setNewDeclarationDialogOpen(false);
+                setSelectedDeclaration(existingDecl as CustomsDeclaration);
+                setSnackbar({
+                  open: true,
+                  message: `Shipment already has declaration ${declId} (${declStatus}). Opened the existing declaration.`,
+                  severity: 'info',
+                });
                 setIsLoadingShipmentData(false);
                 return;
               }
@@ -714,7 +791,6 @@ Once fixed, refresh this page and try creating the declaration again.`;
         } catch (err) {
           console.warn('[CUSTOMS] Could not check for existing declarations:', err);
         }
-        } // End check for existing declarations
         
         // Calculate or extract customs value
         console.log('[CUSTOMS] 💰 Step 5: Calculating customs value...');
@@ -766,6 +842,7 @@ Once fixed, refresh this page and try creating the declaration again.`;
         
         // Update form state
         setNewDeclarationForm(extractedData);
+        void loadCustomsDocumentsForShipment(shipmentId, contractId);
         
         // Show appropriate alert only if not skipping validation
         if (!skipValidation) {
@@ -1222,33 +1299,6 @@ Once fixed, refresh this page and try creating the declaration again.`;
     } catch (error) {
       console.error('[CUSTOMS] Failed to load users:', error);
     }
-  };
-
-  // Handler for creating declaration from ECTA permit
-  const handleCreateDeclarationFromPermit = async (shipmentId: string, inspectionId: string) => {
-    console.log('[CUSTOMS] Creating declaration from permit:', { shipmentId, inspectionId });
-    
-    // Since this shipment is coming from the permit-ready list, we KNOW it has:
-    // 1. Quality inspection completed
-    // 2. Inspection approved by ECTA
-    // 3. Export permit issued
-    // So we can skip the validation checks and directly open the form
-    
-    // Open the new declaration dialog first
-    setNewDeclarationDialogOpen(true);
-    
-    // Auto-populate form with shipment ID
-    setNewDeclarationForm({
-      ...newDeclarationForm,
-      shipmentId,
-    });
-    
-    // Small delay to ensure dialog is fully rendered before auto-filling
-    setTimeout(() => {
-      // Trigger auto-mapping WITHOUT showing validation alerts
-      // Pass a flag to skip validation since we already know this is permit-ready
-      handleShipmentIdChange(shipmentId, true);
-    }, 100);
   };
 
   // Load border crossing stats for dynamic KPIs
@@ -1944,6 +1994,36 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
         
         console.log('[CUSTOMS] ✅ Declaration submitted, switched to Submitted tab');
       } else {
+        if (result.error?.code === 'DECLARATION_EXISTS') {
+          setNewDeclarationDialogOpen(false);
+          setSnackbar({
+            open: true,
+            message: result.error.message || 'This shipment already has a customs declaration. Open the existing declaration to continue.',
+            severity: 'info',
+          });
+          try {
+            const declarationsResponse = await apiFetch('/customs/declarations', {
+              headers: { 'Authorization': `Bearer ${token}` },
+            });
+            const declarationsResult = await declarationsResponse.json();
+            const declarationRows = Array.isArray(declarationsResult.data)
+              ? declarationsResult.data
+              : (Array.isArray(declarationsResult.data?.declarations) ? declarationsResult.data.declarations : []);
+            const existingDeclaration = declarationRows.find((declaration: any) =>
+              normalizeShipmentId(declaration.shipmentId || declaration.shipmentID || declaration.shipment_id || '') ===
+              normalizeShipmentId(newDeclarationForm.shipmentId)
+            );
+            if (existingDeclaration) {
+              setSelectedDeclaration(existingDeclaration as CustomsDeclaration);
+            } else {
+              setTabValue(0);
+            }
+          } catch {
+            setTabValue(0);
+          }
+          await loadData();
+          return;
+        }
         setSnackbar({
           open: true,
           message: `Failed to submit declaration: ${result.error?.message || 'Unknown error'}`,
@@ -2413,14 +2493,10 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
           </Grid>
         ))}
       </Grid>
-      {/* New declaration entry point — previously the dialog existed but
-          nothing ever opened it (only the dead CustomsInspection's
-          onCreateDeclaration prop called setNewDeclarationDialogOpen). */}
-      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 3 }}>
-        <PrimaryButton brand="CUSTOMS" startIcon={<Add />} onClick={() => setNewDeclarationDialogOpen(true)}>
-          Submit New Declaration
-        </PrimaryButton>
-      </Box>
+      <Alert severity="info" sx={{ mb: 3 }}>
+        Exporters submit customs declarations from the Exporter Portal after ECTA issues the export permit.
+        This portal is for customs officers to review submitted declarations and manage clearance.
+      </Alert>
       {/* Tabs - Customs Workflow (Banks/ECTA Portal Style) */}
       <PortalCard brand="CUSTOMS" noPadding>
         <PortalTabBar
@@ -2445,15 +2521,6 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
               <strong>Action Required:</strong> Schedule inspections for SUBMITTED declarations
             </Typography>
           </Alert>
-
-          {/* Permit-ready inspections (ECTA-approved, export permit issued)
-              that do not have a declaration yet — creating one from here
-              opens the new-declaration dialog prefilled for that shipment.
-              Previously imported but never rendered, which also made the
-              "Submit New Declaration" dialog unreachable except via this list. */}
-          <Box sx={{ mb: 3 }}>
-            <CustomsInspection onCreateDeclaration={handleCreateDeclarationFromPermit} />
-          </Box>
 
           <Box sx={{ height: 600, width: '100%' }}>
             <PortalDataGrid brand="CUSTOMS"
@@ -3956,7 +4023,11 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
       <PortalDialog
         brand="CUSTOMS"
         open={newDeclarationDialogOpen}
-        onClose={() => setNewDeclarationDialogOpen(false)}
+        onClose={() => {
+          customsDocumentsRequestRef.current++;
+          setCustomsDocumentsLoading(false);
+          setNewDeclarationDialogOpen(false);
+        }}
         maxWidth="md"
         title="Submit New Customs Declaration"
         icon={<Add />}
@@ -4161,11 +4232,27 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
                   All documents must be uploaded before customs can clear the shipment for export.
                 </Typography>
               </Alert>
+              {customsDocumentsLoading && (
+                <Alert severity="info" sx={{ mb: 2 }}>Checking documents already uploaded for this shipment and contract…</Alert>
+              )}
+              {!customsDocumentsLoading && customsDocuments.length > 0 && (
+                <Alert severity="success" sx={{ mb: 2 }}>
+                  <Typography variant="body2" fontWeight={600} gutterBottom>
+                    Found {customsDocuments.length} existing export document(s)
+                  </Typography>
+                  {customsDocuments.map((document) => (
+                    <Typography key={document.localId} variant="caption" display="block">
+                      {String(document.documentType || '').replace(/_/g, ' ')} — {document.name || document.file_name || 'Uploaded document'}
+                    </Typography>
+                  ))}
+                </Alert>
+              )}
               <Button
                 variant="outlined"
                 startIcon={<Upload />}
                 onClick={() => setCustomsDocUploadOpen(true)}
                 fullWidth
+                disabled={!newDeclarationForm.shipmentId}
               >
                 Upload Export Documents ({customsDocuments.length})
               </Button>
@@ -4284,11 +4371,17 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
       {/* Document Upload Dialog */}
       <DocumentUploadDialog
         open={customsDocUploadOpen}
-        entityType="CUSTOMS_DECLARATION"
-        entityId={selectedDeclaration?.shipmentId || newDeclarationForm.shipmentId || undefined}
+        entityType="SHIPMENT"
+        entityId={newDeclarationForm.shipmentId || undefined}
         onClose={() => setCustomsDocUploadOpen(false)}
         onUploadComplete={(docs) => {
-          setCustomsDocuments(prev => [...prev, ...docs]);
+          const uploaded = docs.map((document: any) => ({
+            ...document,
+            localId: document.documentId || document.localId,
+            documentType: document.documentType || document.category,
+            name: document.file?.name || document.name,
+          }));
+          setCustomsDocuments(prev => Array.from(new Map([...prev, ...uploaded].map((document: any) => [document.documentId || document.localId, document])).values()));
           setCustomsDocUploadOpen(false);
         }}
       />

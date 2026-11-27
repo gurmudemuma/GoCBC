@@ -65,11 +65,12 @@ const PAYMENT_METHODS = [
       'LC Requested',           // Step 0 - Exporter submits LC request
       'Approve Request',        // Step 1 - BANK ACTION: Review and approve
       'Issue LC',               // Step 2 - BANK ACTION: Issue LC (MT700)
-      'Awaiting Shipment',      // Step 3 - Exporter ships goods
-      'Verify Documents',       // Step 4 - BANK ACTION: Examine shipping docs
-      'Release Payment'         // Step 5 - BANK ACTION: SWIFT MT103 payment
+      'Forex Allocation',       // Step 3 - Bank allocates against the issued LC
+      'Awaiting Shipment',      // Step 4 - Exporter ships goods after forex allocation
+      'Verify Documents',       // Step 5 - BANK ACTION: Examine shipping docs
+      'Release Payment'         // Step 6 - BANK ACTION: SWIFT MT103 payment
     ],
-    bankActions: [1, 2, 4, 5], // Steps where bank takes action (forex allocation is separate)
+    bankActions: [1, 2, 5, 6], // Forex allocation remains in the separate Forex & Settlements tab
     color: CBE_COLORS.purple,
     recommended: true,
   },
@@ -114,6 +115,7 @@ interface UnifiedPaymentWorkflowProps {
   pendingDocuments: any[];
   selectedPaymentMethod: string;
   forexAllocations: any[]; // Add forex data to cross-reference
+  examinableLCIds?: string[];
   onCreatePayment: (method: string, data: any) => void;
   onProcessStep: (paymentId: string, step: string) => void;
   onViewDetails: (payment: any) => void;
@@ -132,6 +134,7 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
   pendingDocuments,
   selectedPaymentMethod,
   forexAllocations,
+  examinableLCIds = [],
   onCreatePayment,
   onProcessStep,
   onViewDetails,
@@ -230,9 +233,8 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
         // while the tab's own KPI counted all of them and the ?tab=10
         // notice claimed "All letters of credit are listed on the
         // Payment Methods tab". The exclusions were load-bearing for
-        // nothing: the step buttons are status-gated (ISSUED shows an
-        // "Awaiting: Awaiting Shipment" chip, FOREX_ALLOCATED offers
-        // Verify Documents), and forex work itself still lives on tab 1.
+        // nothing: LC and forex statuses are shown from their ledger-backed
+        // records, while forex actions themselves live on tab 1.
         const existingLCs = safeLetterOfCredits
           .filter(lc => {
             devLog(`[PAYMENT METHODS] Including LC ${lc.lcId}, status: ${lc.status}`);
@@ -241,15 +243,38 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
           .map(lc => {
           // Find the contract this LC is linked to
           const linkedContract = contracts.find(c => c.contractId === lc.contractId);
+          const lcId = String(lc.lcId || lc.LCID || lc.lc_id || '');
+          const contractId = String(lc.contractId || lc.ContractID || lc.contract_id || '');
+          const linkedForex = safeForexAllocations.filter((forex) => {
+            const forexLcId = String(forex.lcId || forex.LCID || forex.lc_id || '');
+            const forexContractId = String(forex.contractId || forex.ContractID || forex.contract_id || '');
+            return (forexLcId && forexLcId === lcId)
+              || (!forexLcId && contractId && forexContractId === contractId);
+          });
+          const forexStatusCounts = linkedForex.reduce<Record<string, number>>((counts, forex) => {
+            const status = String(forex.status || forex.Status || '').toUpperCase();
+            if (status) counts[status] = (counts[status] || 0) + 1;
+            return counts;
+          }, {});
+          const allocatedAmount = linkedForex
+            .filter((forex) => ['ALLOCATED', 'UTILIZED'].includes(String(forex.status || forex.Status || '').toUpperCase()))
+            .reduce((sum, forex) => sum + (Number(forex.allocatedAmount || forex.AllocatedAmount) || 0), 0);
+          const lcAmount = Number(lc.amount || lc.Amount) || 0;
+          const isFullyAllocated = lcAmount > 0 && allocatedAmount >= lcAmount - 0.01;
+          const effectiveForexStatusCounts = isFullyAllocated
+            ? [{ status: linkedForex.some((forex) => String(forex.status || forex.Status || '').toUpperCase() === 'UTILIZED') ? 'UTILIZED' : 'ALLOCATED', count: 1 }]
+            : Object.entries(forexStatusCounts).map(([status, count]) => ({ status, count }));
           
           return {
             ...lc,
-            id: lc.lcId,
+            id: lcId,
             amount: lc.amount,
             currency: lc.currency,
             exporter: lc.exporterId,
             buyerName: lc.buyerName || linkedContract?.buyerName || '', // ✅ ADD BUYER NAME
             status: lc.status,
+            forexStatusCounts: effectiveForexStatusCounts,
+            canExamineDocuments: examinableLCIds.includes(lcId),
             currentStep: getCurrentStep(lc.status, 'LC'),
             isContract: false, // This is an LC, not a contract
             contractData: linkedContract, // Link to contract for buyer info
@@ -339,14 +364,14 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
       LC: {
         'REQUESTED': 0,           // LC Requested - shows "Approve Request" button (step 1)
         'APPROVED': 1,            // LC Approved - shows "Issue LC" button (step 2)
-        'ISSUED': 2,              // LC Issued (MT700 sent) - forex allocated, awaiting documents
+        'ISSUED': 2,              // LC issued; next step is forex allocation
         'AMENDED': 2,             // LC Amended - back to issued state
-        'FOREX_ALLOCATED': 3,     // Forex allocated - awaiting document examination
-        'UTILIZED': 4,            // Documents verified, LC can be used for payment
-        'PAYMENT_RELEASED': 5,    // Payment released - awaiting settlement
-        'EXPIRED': 5,             // LC expired (terminal)
-        'SETTLED': 5,             // Payment complete
-        'REJECTED': 5,            // LC rejected (terminal)
+        'FOREX_ALLOCATED': 4,     // Forex allocated; exporter can prepare shipment
+        'UTILIZED': 5,            // Shipping documents examined; ready for payment release
+        'PAYMENT_RELEASED': 6,    // Payment released - awaiting settlement
+        'EXPIRED': 6,             // LC expired (terminal)
+        'SETTLED': 6,             // Payment complete
+        'REJECTED': 6,            // LC rejected (terminal)
       },
       CAD: {
         'PENDING': 0,
@@ -583,6 +608,15 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
                   .slice(currentPage * rowsPerPage, (currentPage + 1) * rowsPerPage)
                   .map((payment) => {
                   const progress = (payment.currentStep / (selectedMethodConfig?.steps.length || 1)) * 100;
+                  const forexStatusSummary = (payment.forexStatusCounts || [])
+                    .map((entry: { status: string; count: number }) => `${entry.status}${entry.count > 1 ? ` (${entry.count} requests)` : ''}`)
+                    .join(', ');
+                  const actualStatusLabel = selectedPaymentMethod === 'LC' && !payment.isContract
+                    ? forexStatusSummary ? `Forex ${forexStatusSummary}` : `LC ${payment.status}`
+                    : payment.status;
+                  const nextStep = selectedMethodConfig?.steps[payment.currentStep + 1] || '';
+                  const waitingForExporterSubmission = selectedPaymentMethod === 'LC' &&
+                    nextStep === 'Verify Documents' && !payment.canExamineDocuments;
                   
                   return (
                     <TableRow 
@@ -652,13 +686,12 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
                       </TableCell>
                       <TableCell>
                         <Chip
-                          label={payment.status}
+                          label={actualStatusLabel}
                           size="small"
+                          variant={forexStatusSummary && selectedPaymentMethod === 'LC' ? 'outlined' : 'filled'}
                           sx={{
-                            bgcolor: payment.status.includes('SETTLED') ? 
-                              CBE_COLORS.golden : CBE_COLORS.purple,
-                            color: payment.status.includes('SETTLED') ? 
-                              CBE_COLORS.black : CBE_COLORS.white,
+                            bgcolor: payment.status.includes('SETTLED') ? CBE_COLORS.golden : undefined,
+                            color: payment.status.includes('SETTLED') ? CBE_COLORS.black : undefined,
                             fontWeight: 700,
                           }}
                         />
@@ -734,7 +767,8 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
                           {!payment.isContract && 
                            payment.currentStep < (selectedMethodConfig?.steps.length || 0) - 1 && 
                            payment.status !== 'SETTLED' &&
-                           selectedMethodConfig?.bankActions?.includes(payment.currentStep + 1) && (
+                           selectedMethodConfig?.bankActions?.includes(payment.currentStep + 1) &&
+                           !waitingForExporterSubmission && (
                             <Button
                               size="small"
                               variant="contained"
@@ -753,8 +787,15 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
                               {selectedMethodConfig?.steps[payment.currentStep + 1] || 'Next Action'}
                             </Button>
                           )}
+                          {waitingForExporterSubmission && (
+                            <Chip
+                              label="Awaiting exporter submission"
+                              size="small"
+                              sx={{ bgcolor: '#f5f5f5', color: CBE_COLORS.gray, fontWeight: 600 }}
+                            />
+                          )}
                           {/* Show info if next step is not a bank action */}
-                          {!payment.isContract &&
+                          {selectedPaymentMethod !== 'LC' && !payment.isContract &&
                            payment.currentStep < (selectedMethodConfig?.steps.length || 0) - 1 && 
                            payment.status !== 'SETTLED' &&
                            !selectedMethodConfig?.bankActions?.includes(payment.currentStep + 1) && (

@@ -32,7 +32,8 @@ import { AnimatedButton, StatusChip, StatusType } from '@/components/modern';
 import { NotificationDialog } from '@/components/common/NotificationDialog';
 import { useNotification } from '@/hooks/useNotification';
 import api from '@/utils/api';
-import { apiFetch, getAuthHeaders } from '@/config/api.config';
+import { apiFetch } from '@/config/api.config';
+import { usePortalLiveRefresh, type LiveNotificationRow } from '@/utils/useLiveNotifications';
 
 
 interface QualityInspection {
@@ -49,7 +50,9 @@ interface QualityInspection {
   exportPermitNo?: string;
   requestDate?: string;
   approvalDate?: string;
+  inspectionDate?: string;
   classification?: string;
+  grade?: string;
   qualityGrade?: string;
   cuppingGrade?: string;
   totalScore?: number;
@@ -249,6 +252,14 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
     }
   };
 
+  // A permit-ready item may become stale when the permit workflow
+  // auto-submits its customs declaration. Refresh this queue on that
+  // event so the same shipment cannot be offered for manual submission.
+  usePortalLiveRefresh({
+    refetch: () => { void loadInspections(); },
+    isRelevant: (row: LiveNotificationRow) => ['customs_submitted', 'permit_issued'].includes(row.type),
+  });
+
   const getInspectionId = (inspection: QualityInspection) => {
     return inspection.inspectionId || (inspection as any).inspection_id || '';
   };
@@ -270,6 +281,37 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
     return inspection.certificationNumber || (inspection as any).certification_number || inspection.certificateNo || 'N/A';
   };
 
+  const getCupQualityScores = (inspection: QualityInspection): Record<string, unknown> => {
+    const row = inspection as any;
+    const value = row.cupQualityScores ?? row.cup_quality_scores ?? row.cupQuality ?? row.cup_quality;
+    if (value && typeof value === 'object') return value;
+    if (typeof value === 'string') {
+      try {
+        const parsed = JSON.parse(value);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      } catch {
+        return {};
+      }
+    }
+    return {};
+  };
+
+  const getTotalScore = (inspection: QualityInspection): number | null => {
+    const row = inspection as any;
+    const directScore = row.totalScore ?? row.total_score ?? row.TotalScore;
+    if (directScore !== undefined && directScore !== null && directScore !== '' && Number.isFinite(Number(directScore))) {
+      return Number(directScore);
+    }
+
+    const scores = getCupQualityScores(inspection);
+    const scoreFields = ['fragrance', 'flavor', 'aftertaste', 'acidity', 'body', 'balance', 'uniformity', 'cleanCup', 'sweetness', 'overall'];
+    const values = scoreFields.map((field) => scores[field] ?? scores[field.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)]);
+    if (values.every((value) => value !== undefined && value !== null && value !== '' && Number.isFinite(Number(value)))) {
+      return values.reduce<number>((sum, value) => sum + Number(value), 0);
+    }
+    return null;
+  };
+
   const getExportPermitNo = (inspection: QualityInspection) => {
     if (inspection.exportPermitNo) return inspection.exportPermitNo;
     // See the permit-ready filter: the issue-permit route records the
@@ -279,34 +321,62 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
   };
 
   const getInspectorName = (inspection: QualityInspection) => {
-    return inspection.inspectorName || 'N/A';
+    return inspection.inspectorName || (inspection as any).inspector_name || 'N/A';
   };
 
   const getRequestDate = (inspection: QualityInspection) => {
-    const date = inspection.createdAt;
+    const row = inspection as any;
+    const date = inspection.inspectionDate || row.inspection_date || inspection.createdAt || row.created_at;
     if (!date) return 'N/A';
-    try {
-      return new Date(date).toLocaleDateString('en-US', { 
+    const parsedDate = new Date(date);
+    if (!Number.isFinite(parsedDate.getTime())) return String(date);
+    return parsedDate.toLocaleDateString('en-US', {
         year: 'numeric', 
         month: 'short', 
         day: 'numeric' 
       });
-    } catch {
-      return date;
-    }
   };
 
   const getClassification = (inspection: QualityInspection) => {
-    // Use grade column since classification doesn't exist in the database
-    return inspection.classification || (inspection as any).grade || 'N/A';
+    const row = inspection as any;
+    const isRecordedValue = (value: unknown) => {
+      const text = String(value ?? '').trim();
+      return text !== '' && !/^(N\/?A|NOT AVAILABLE|NULL|UNDEFINED)$/i.test(text);
+    };
+    const classification = [inspection.classification, row.classification].find(isRecordedValue);
+    if (classification !== undefined) return String(classification).trim();
+    const remarks = String(inspection.remarks || row.remarks || '');
+    const match = remarks.match(/(?:^|\n)\s*-?\s*Classification:\s*([^\r\n]+)/i);
+    // Older inspection rows have no separate classification column. The
+    // quality workflow records the grade in that slot when classification
+    // was not supplied, so retain that fallback for those historical rows.
+    if (match && isRecordedValue(match[1])) return match[1].trim();
+    const grade = [row.grade, inspection.qualityGrade, row.quality_grade].find(isRecordedValue);
+    return grade === undefined ? 'N/A' : String(grade).trim();
   };
 
   const getQualityGrade = (inspection: QualityInspection) => {
-    return inspection.qualityGrade || 'N/A';
+    const row = inspection as any;
+    return inspection.qualityGrade || row.quality_grade || row.grade || 'N/A';
   };
 
   const getCuppingGrade = (inspection: QualityInspection) => {
-    return inspection.cuppingGrade || 'N/A';
+    const row = inspection as any;
+    const savedGrade = inspection.cuppingGrade || row.cupping_grade;
+    if (savedGrade) return savedGrade;
+
+    const totalScore = getTotalScore(inspection);
+    if (totalScore === null) return 'N/A';
+    if (totalScore >= 90) return 'Specialty (90+)';
+    if (totalScore >= 85) return 'Premium (85-89)';
+    if (totalScore >= 80) return 'Q-Grade (80-84)';
+    if (totalScore >= 75) return 'Exchange Grade (75-79)';
+    return 'Below Standard (<75)';
+  };
+
+  const openInspectionDetails = (inspection: QualityInspection) => {
+    setSelectedInspection(inspection);
+    setDetailsDialogOpen(true);
   };
 
   return (
@@ -392,10 +462,7 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
                       <AnimatedButton
                         size="small"
                         startIcon={<Visibility />}
-                        onClick={() => {
-                          setSelectedInspection(inspection);
-                          setDetailsDialogOpen(true);
-                        }}
+                        onClick={() => openInspectionDetails(inspection)}
                       >
                         View
                       </AnimatedButton>
@@ -502,7 +569,7 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
                 <TextField
                   fullWidth
                   label="Total Score"
-                  value={selectedInspection.totalScore ? selectedInspection.totalScore.toFixed(1) : 'N/A'}
+                  value={getTotalScore(selectedInspection)?.toFixed(1) ?? 'N/A'}
                   InputProps={{ readOnly: true }}
                 />
               </Grid>

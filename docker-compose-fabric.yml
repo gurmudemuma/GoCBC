@@ -18,6 +18,7 @@ volumes:
   couchdb.shipping-data:
   postgres-data:
   redis-data:
+  cecbs-api-node-modules:
 
 services:
   # Orderer
@@ -459,7 +460,7 @@ services:
     image: coffee-chaincode:1
     environment:
       - CHAINCODE_SERVER_ADDRESS=0.0.0.0:9999
-      - CORE_CHAINCODE_ID_NAME=coffee:34530a7fcb2a72d6b3b4f5b731963ffd63c0d4c545541aa45bda1d329548abad
+      - CORE_CHAINCODE_ID_NAME=coffee:0d90cf40a47e1127ecaae71c2b00a181f797ba5e8341af64a30c6bb80f20bb77
       - CHAINCODE_TLS_DISABLED=true
       - CHAINCODE_TLS_CERT_FILE=/certs/tls/server.crt
       - CHAINCODE_TLS_KEY_FILE=/certs/tls/server.key
@@ -512,9 +513,14 @@ services:
     container_name: cecbs-api
     image: node:20-alpine
     working_dir: /app
-    command: sh -c "npm install && npm run dev"
+    command: sh /app/docker-dev-entrypoint.sh
     volumes:
       - ./api:/app
+      - type: volume
+        source: cecbs-api-node-modules
+        target: /app/node_modules
+        volume:
+          nocopy: true
       - ./blockchain:/blockchain
     ports:
       - "3001:3001"

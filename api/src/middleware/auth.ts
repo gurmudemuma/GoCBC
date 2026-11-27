@@ -241,7 +241,10 @@ export const authMiddleware = async (
 
     const decoded = jwt.verify(token, jwtSecret) as any;
     const rawOrg = decoded.organization || decoded.org || '';
-    const role = decoded.role || 'EXPORTER';
+    // Roles can be stored with different casing by seed scripts and
+    // legacy databases (for example "admin"). Normalize at the auth
+    // boundary so all role guards and route-level checks use one form.
+    const role = String(decoded.role || 'EXPORTER').toUpperCase();
 
     // Token revocation: a token whose jti is in revoked_tokens (written
     // by /auth/logout and by /auth/refresh rotation) is dead even

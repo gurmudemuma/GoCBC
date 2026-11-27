@@ -85,6 +85,7 @@ import { DocumentUploadDialog } from './DocumentUploadDialog';
 import { DocumentValidationDialog } from './DocumentValidationDialog';
 import ForexAllocationDialog from './ForexAllocationDialog';
 import SwiftComposeDialog from './SwiftComposeDialog';
+import ServiceChargesPanel from './ServiceChargesPanel';
 
 // Modern Components
 import {
@@ -212,6 +213,7 @@ interface ForexAllocation {
   status: string;
   expiryDate: string | null;
   isDraft?: boolean;
+  isSuperseded?: boolean;
 }
 
 // Use the organization theme for BANKS (purple/golden/black/white)
@@ -338,7 +340,36 @@ const BanksPortal: React.FC = () => {
   // "LC draft — not on ledger", but they are not API rows and must not
   // be counted as such. (2026-11-19, leftovers round: label read 413
   // against an API count of 411.)
-  const persistedForexAllocations = forexAllocations.filter((forex) => !forex.isDraft);
+  const allPersistedForexAllocations = forexAllocations.filter((forex) => !forex.isDraft);
+  const getForexBusinessKey = (forex: ForexAllocation) => {
+    const lc = letterOfCredits.find((item: any) =>
+      (forex.lcId && item.lcId === forex.lcId) ||
+      (forex.contractId && item.contractId === forex.contractId)
+    );
+    const lcId = forex.lcId || lc?.lcId;
+    return lcId ? `LC:${lcId}` : forex.contractId ? `CONTRACT:${forex.contractId}` : `FOREX:${forex.forexId}`;
+  };
+  const allocatedAmountByForexCase = new Map<string, number>();
+  for (const forex of allPersistedForexAllocations) {
+    if (['ALLOCATED', 'UTILIZED'].includes(String(forex.status || '').toUpperCase())) {
+      const key = getForexBusinessKey(forex);
+      allocatedAmountByForexCase.set(key, (allocatedAmountByForexCase.get(key) || 0) + (Number(forex.allocatedAmount) || 0));
+    }
+  }
+  const isSupersededForexRequest = (forex: ForexAllocation) => {
+    if (!['REQUESTED', 'CONFIRMED', 'APPROVED'].includes(String(forex.status || '').toUpperCase())) return false;
+    const lc = letterOfCredits.find((item: any) =>
+      (forex.lcId && item.lcId === forex.lcId) ||
+      (forex.contractId && item.contractId === forex.contractId)
+    );
+    const targetAmount = Number(lc?.amount) || Number(forex.requestedAmount) || 0;
+    return targetAmount > 0 && (allocatedAmountByForexCase.get(getForexBusinessKey(forex)) || 0) >= targetAmount - 0.01;
+  };
+  const supersededForexAllocationCount = allPersistedForexAllocations.filter(isSupersededForexRequest).length;
+  // A pending sibling row stops being actionable once the same LC's full
+  // value has already been allocated. Keep its immutable ledger record out
+  // of the active queue and active totals; no ledger history is rewritten.
+  const persistedForexAllocations = allPersistedForexAllocations.filter((forex) => !isSupersededForexRequest(forex));
   const [exportPermits, setExportPermits] = useState<any[]>([]);
   // F26: analytics summary (GET /analytics/dashboard) — the Analytics
   // tab KPI is computed from this; null until loaded.
@@ -696,6 +727,21 @@ const BanksPortal: React.FC = () => {
             icon: React.createElement(AccountBalance),
             roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'SWIFT Officer'],
             tabIndex: 4
+          },
+        ]
+      },
+      {
+        id: 'service-charges',
+        label: 'Service Charges',
+        icon: React.createElement(AttachMoney),
+        roles: ['BANKS', 'ADMIN', 'BANK_ADMIN'],
+        children: [
+          {
+            id: 'service-charges',
+            label: 'Service Charges',
+            icon: React.createElement(AttachMoney),
+            roles: ['BANKS', 'ADMIN', 'BANK_ADMIN'],
+            tabIndex: 11
           },
         ]
       },
@@ -1064,16 +1110,21 @@ const BanksPortal: React.FC = () => {
           .catch(err => { console.warn('[BANKS] Forex failed:', err); return []; }),
 
         // 4. Shipments
-        api.getShipments({ status: 'DELIVERED' })
+        // Document examination begins only after the exporter has created
+        // a shipment and submitted its LC documents. Keep the full list for
+        // that readiness check; the settlements tab still gets delivered
+        // shipments only through deliveredShipments state.
+        api.getShipments({})
           .then(result => {
             if (result.success) {
-              const delivered = (result.data || []).filter((s: any) => {
+              const allShipments = result.data || [];
+              const delivered = allShipments.filter((s: any) => {
                 const status = s.Status || s.status || '';
                 return status === 'DELIVERED';
               });
               setDeliveredShipments(delivered);
-              devLog(`[BANKS] ⚡ Shipments loaded: ${delivered.length}`);
-              return delivered;
+              devLog(`[BANKS] ⚡ Shipments loaded: ${allShipments.length} total, ${delivered.length} delivered`);
+              return allShipments;
             }
             return [];
           })
@@ -1135,8 +1186,8 @@ const BanksPortal: React.FC = () => {
       });
 
       // NOTE: deliveredShipments is intentionally NOT filtered by LC
-      // payment status here. The shipments fetch above already returns
-      // only DELIVERED shipments, and the LC Settlements tab (tab 5)
+      // payment status here. It is the DELIVERED subset of the full
+      // shipments list, and the LC Settlements tab (tab 5)
       // must list every delivered shipment so its per-card "Issue
       // Export Permit" button is reachable — filtering to
       // PAYMENT_RELEASED/SETTLED LCs emptied the list (and the permit
@@ -1153,7 +1204,7 @@ const BanksPortal: React.FC = () => {
             forexId: f.forexId || '',
             contractId: f.contractId || '',
             exporterId: f.exporterId || '',
-            lcId: f.lcId || '',
+            lcId: f.lcId || matchingLC?.lcId || '',
             buyerName: matchingLC?.buyerName || f.buyerName || '',
             buyerCountry: matchingLC?.buyerCountry || f.buyerCountry || '',
             requestedAmount: f.requestedAmount || 0,
@@ -1196,7 +1247,9 @@ const BanksPortal: React.FC = () => {
         devLog(`[BANKS] ⚡ Total forex: ${mappedForex.length}`);
       }
 
-      // Filter LCs for document examination (documents submitted, awaiting bank verification)
+      // Filter LCs for document examination. FOREX_ALLOCATED alone is not
+      // enough: the exporter must first register a shipment and submit its
+      // shipment documents to the bank (recorded on the LC ledger).
       if (lcs && lcs.length > 0) {
         const forExam = lcs.filter((lc: any) => {
           // ✅ FOREX_ALLOCATED is REQUIRED before document examination
@@ -1210,14 +1263,33 @@ const BanksPortal: React.FC = () => {
             return false;
           }
           
-          // D4 (2026-11-18, merge fix): do NOT require a DELIVERED
-          // shipment here. ExamineLCDocuments needs only FOREX_ALLOCATED
-          // on the ledger, and the examination dialog fetches the
-          // shipment's documents per LC when it opens — so gating this
-          // tab on a DELIVERED shipment hid 74% of examinable LCs (48 of
-          // 185 live) for the whole interval between shipment creation
-          // and delivery. An LC with no shipment yet simply shows no
-          // shipping documents in the dialog until one exists.
+          if (lc.status === 'FOREX_ALLOCATED') {
+            const contractId = lc.contractId || lc.contract_id;
+            const relatedShipments = (shipments || []).filter((shipment: any) =>
+              (shipment.contractId || shipment.contract_id) === contractId
+            );
+            if (relatedShipments.length === 0) {
+              devLog(`[BANKS] ⏸️ LC ${lc.lcId} waits for exporter shipment creation`);
+              return false;
+            }
+
+            const submittedIds = new Set<string>(
+              Array.isArray(lc.ledgerDocuments) ? lc.ledgerDocuments : []
+            );
+            const shipmentIds = new Set<string>(relatedShipments.map((shipment: any) =>
+              shipment.shipmentId || shipment.shipment_id
+            ).filter(Boolean));
+            const hasSubmittedShipmentDocuments = (lc.documents || []).some((document: any) =>
+              String(document.entityType || document.entity_type || '').toUpperCase() === 'SHIPMENT' &&
+              shipmentIds.has(document.entityId || document.entity_id) &&
+              submittedIds.has(document.documentId || document.document_id)
+            );
+            if (!hasSubmittedShipmentDocuments) {
+              devLog(`[BANKS] ⏸️ LC ${lc.lcId} waits for exporter to submit shipment documents`);
+              return false;
+            }
+          }
+
           devLog(`[BANKS] ✅ LC ${lc.lcId} for examination tab - status: ${lc.status}`);
           return true;
         });
@@ -2956,8 +3028,8 @@ const BanksPortal: React.FC = () => {
   // merge (leftovers round, 2026-11-19) — do not revive either. The
   // Payment Methods tab (tab 0) renders letterOfCredits directly.
   const getFilteredForex = () => {
-    let filtered = forexAllocations;
-    devLog(`[BANKS] 🔍 getFilteredForex() called with ${forexAllocations.length} total forex allocations`);
+    let filtered = forexAllocations.filter((forex) => !isSupersededForexRequest(forex));
+    devLog(`[BANKS] 🔍 getFilteredForex() called with ${filtered.length} active forex allocations`);
     
     if (searchTerm) {
       filtered = filtered.filter(forex => 
@@ -3221,11 +3293,11 @@ const BanksPortal: React.FC = () => {
               // Tab 1: Forex Allocations KPIs - Show data in table
               { 
                 icon: <CurrencyExchange />, 
-                label: 'Total Forex Requests', 
+                label: 'Active Forex Requests',
                 value: persistedForexAllocations.length,
                 color: '#FFD700',
-                subtitle: 'All Requests',
-                description: 'View every forex allocation request below.',
+                subtitle: 'Excludes fully funded duplicates',
+                description: 'Counts active forex records. Requests for an LC already fully allocated are excluded from operational counts.',
                 clickable: true,
                 selected: filterStatus === 'ALL',
                 onClick: () => {
@@ -3235,7 +3307,7 @@ const BanksPortal: React.FC = () => {
                   setAmountMax('');
                   setCurrentPage(0);
                 },
-                debug: `Ledger Forex Records: ${persistedForexAllocations.length}, Has Data: ${persistedForexAllocations.length > 0 ? 'YES' : 'NO'}`
+                debug: `Active ledger forex records: ${persistedForexAllocations.length}, superseded duplicates: ${supersededForexAllocationCount}`
               },
               { 
                 icon: <AttachMoney />, 
@@ -3816,6 +3888,9 @@ const BanksPortal: React.FC = () => {
               contracts={contracts}
               letterOfCredits={letterOfCredits}
               forexAllocations={forexAllocations}
+              examinableLCIds={lcsForExamination
+                .filter((lc: any) => lc.status === 'FOREX_ALLOCATED')
+                .map((lc: any) => lc.lcId)}
               documentaryCollections={documentaryCollections}
               advancePayments={advancePayments}
               consignments={consignments}
@@ -4325,6 +4400,11 @@ const BanksPortal: React.FC = () => {
       {/* Tab 1: Forex Allocations ONLY */}
       {activeTab === 1 && (
         <PortalCard brand="BANKS" title="Forex Allocation Management">
+          {supersededForexAllocationCount > 0 && (
+            <Alert severity="info" sx={{ mb: 2 }}>
+              {supersededForexAllocationCount} pending forex request(s) are excluded from active counts because the linked LC is already fully allocated. The original ledger records remain available in the audit trail.
+            </Alert>
+          )}
           {/* Search and Filter Controls */}
           <Box sx={{ mb: 3, display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
             <TextField
@@ -4621,7 +4701,7 @@ const BanksPortal: React.FC = () => {
               <Grid item xs={12} sm={4}>
                 <Typography variant="body2" color="black">Total Allocated</Typography>
                 <Typography variant="h6">
-                  ${forexAllocations.reduce((sum, f) => sum + (f.allocatedAmount || 0), 0).toLocaleString()}
+                  ${persistedForexAllocations.reduce((sum, f) => sum + (f.allocatedAmount || 0), 0).toLocaleString()}
                 </Typography>
               </Grid>
               <Grid item xs={12} sm={4}>
@@ -4645,6 +4725,11 @@ const BanksPortal: React.FC = () => {
       {activeTab === 9 && (
         <Box sx={{ mt: 2 }}>
           <LCDiscrepancyTab onStatsUpdate={setLcDiscrepancyStats} />
+        </Box>
+      )}
+      {activeTab === 11 && (
+        <Box sx={{ mt: 2 }}>
+          <ServiceChargesPanel portal="BANKS" />
         </Box>
       )}
 

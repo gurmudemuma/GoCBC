@@ -1,6 +1,11 @@
 // Test Suite for PaymentService - 40% NBE Retention Policy
-import { describe, it, expect, beforeEach } from 'vitest';
+import { afterAll, describe, it, expect, beforeEach } from '@jest/globals';
 import { PaymentService } from '../../src/services/paymentService';
+import { DatabaseService } from '../../src/services/databaseService';
+
+afterAll(async () => {
+  await DatabaseService.getInstance().close();
+});
 
 describe('PaymentService', () => {
   let paymentService: PaymentService;

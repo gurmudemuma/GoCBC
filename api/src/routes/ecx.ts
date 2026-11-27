@@ -10,6 +10,7 @@ import { logAuditBestEffort } from '../utils/auditBestEffort';
 import { body, param } from 'express-validator';
 import { validateRequest } from '../middleware/validation';
 import notificationService from '../services/notificationService';
+import { requireServiceCharge } from '../services/serviceChargeService';
 
 const router = express.Router();
 const fabricService = FabricService.getInstance();
@@ -293,6 +294,11 @@ router.post('/lots', authMiddleware, requireRole('ECX', 'ECX_ADMIN'),
     body('warehouseId').optional().isIn(['WH-ADDIS-01', 'WH-ADDIS-02', 'WH-DIRE-01', 'WH-AWA-01', 'WH-JIM-01']).withMessage('Warehouse must be an ECX-certified warehouse'),
   ],
   validateRequest,
+  requireServiceCharge((req) => ({
+    serviceCode: 'ECX_LOT_INTAKE',
+    referenceId: String(req.body.ecxLotNumber || ''),
+    payerId: String(req.body.exporterId || ''),
+  })),
   async (req: Request, res: Response) => {
     try {
       const { ecxLotNumber, exporterId, exporterName, warehouseId, origin, subRegion, quantity, bags, processingMethod, harvestSeason } = req.body;
@@ -398,6 +404,10 @@ router.post('/lots/:lotId/grade', authMiddleware, requireRole('ECX', 'ECX_ADMIN'
     body('gradingOfficer').notEmpty(),
   ],
   validateRequest,
+  requireServiceCharge(async (req) => {
+    const lot = await dbService.get('SELECT exporter_id FROM ecx_lots WHERE lot_id = $1', [req.params.lotId]);
+    return { serviceCode: 'ECX_GRADING', referenceId: String(req.params.lotId), payerId: lot?.exporter_id || '' };
+  }),
   async (req: Request, res: Response) => {
     try {
       const { lotId } = req.params;
@@ -531,6 +541,10 @@ router.post('/lots/:lotId/reject', authMiddleware,
 router.post('/lots/:lotId/assign', authMiddleware, requireRole('ECX', 'ECX_ADMIN'),
   [param('lotId').notEmpty(), body('contractId').notEmpty(), body('pricePerKg').isNumeric()],
   validateRequest,
+  requireServiceCharge(async (req) => {
+    const lot = await dbService.get('SELECT exporter_id FROM ecx_lots WHERE lot_id = $1', [req.params.lotId]);
+    return { serviceCode: 'ECX_CONTRACT_ASSIGNMENT', referenceId: String(req.params.lotId), payerId: lot?.exporter_id || '' };
+  }),
   async (req: Request, res: Response) => {
     try {
       const { lotId } = req.params;
@@ -579,6 +593,10 @@ router.post('/lots/:lotId/assign', authMiddleware, requireRole('ECX', 'ECX_ADMIN
 router.post('/lots/:lotId/release', authMiddleware, requireRole('ECX', 'ECX_ADMIN'),
   [param('lotId').notEmpty()],
   validateRequest,
+  requireServiceCharge(async (req) => {
+    const lot = await dbService.get('SELECT exporter_id FROM ecx_lots WHERE lot_id = $1', [req.params.lotId]);
+    return { serviceCode: 'ECX_LOT_RELEASE', referenceId: String(req.params.lotId), payerId: lot?.exporter_id || '' };
+  }),
   async (req: Request, res: Response) => {
     try {
       const { lotId } = req.params;
@@ -603,10 +621,14 @@ router.post('/lots/:lotId/release', authMiddleware, requireRole('ECX', 'ECX_ADMI
         await notificationService.emitWorkflowEvent({
           type: 'ecx_lot_released',
           title: `ECX lot ${lotId} released`,
-          message: `ECX lot ${lotId} was released.`,
+          message: `ECX lot ${lotId} was released. Open Quality Control for the next handoff; the inspection becomes actionable after the exporter registers a shipment and requests inspection.`,
           entityType: 'ecx_lot', entityId: lotId, severity: 'success',
-          roles: ['ECX'],
+          roles: ['ECX', 'ECTA'],
           actionUrl: '/portals/ecx?tab=lots',
+          actionUrls: {
+            ECX: '/portals/ecx?tab=lots',
+            ECTA: '/portals/ecta?tab=quality',
+          },
         });
         res.json({ success: true, data: { lotId }, txId: result.txId, timestamp: new Date().toISOString() });
       } else if (isPendingDeploy(result.error)) {
@@ -624,6 +646,10 @@ router.post('/lots/:lotId/release', authMiddleware, requireRole('ECX', 'ECX_ADMI
 router.post('/lots/:lotId/auto-release', authMiddleware, requireRole('ECX', 'ECX_ADMIN'),
   [param('lotId').notEmpty(), body('shipmentID').notEmpty()],
   validateRequest,
+  requireServiceCharge(async (req) => {
+    const lot = await dbService.get('SELECT exporter_id FROM ecx_lots WHERE lot_id = $1', [req.params.lotId]);
+    return { serviceCode: 'ECX_LOT_RELEASE', referenceId: String(req.params.lotId), payerId: lot?.exporter_id || '' };
+  }),
   async (req: Request, res: Response) => {
     try {
       const { lotId } = req.params;

@@ -1,5 +1,5 @@
 // Integration Test: Complete End-to-End Workflow
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll } from '@jest/globals';
 
 describe('Complete Workflow Integration Tests', () => {
   let testData: any = {};

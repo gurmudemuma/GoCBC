@@ -14,17 +14,15 @@
 #    API/UI startup stays manual — see main())
 # 4. Starts Hyperledger Fabric blockchain network (WITHOUT wiping data:
 #    volumes are preserved unless --clean is passed)
-# 5. Packages + deploys the chaincode at the CURRENT code version
-#    (deploy-chaincode.sh detects source changes and upgrades, e.g. v2.2
-#    seq 21 -> v2.3 seq 22; it also rebuilds the chaincode server image and
-#    updates its package ID in the compose file, so invocations keep working)
+# 5. Verifies and smoke-tests the committed chaincode
+#    (the deploy helper skips unchanged sources and refuses mismatches without
+#    resetting the Fabric ledger or application database volumes)
 # 6. Verifies the database is reachable (the API runs the tracked
 #    migrations itself on startup — this script does not re-apply them,
 #    and the final banner says SKIPPED when no migrations ran here)
-# 7. Sets NBE data ONLY if the API is already healthy (Phase 7 runs
-#    scripts/set-nbe-initial-data.sh and fails loudly on failure);
-#    otherwise prints the exact manual command — the API never runs it
-#    automatically, and this script never claims otherwise.
+# 7. Sets NBE data ONLY if the API is already healthy and current approved
+#    USD buying/selling rates were supplied; otherwise prints the manual
+#    steps. The API never runs NBE initialization on startup.
 # 8. Checks IPFS (reports plainly that no IPFS service is defined) and
 #    the Let's Encrypt certificate for nginx (check only — never starts
 #    or configures nginx; cert-first step is printed when missing).
@@ -62,7 +60,7 @@ BLOCKCHAIN_STARTED=false   # Phase 3: peers up AND count gate passed
 CHAINCODE_DEPLOYED=false   # Phase 5: deploy + committed check + smoke test all passed
 DATABASE_REACHABLE=false   # Phase 6: psql SELECT 1 succeeded
 DATABASE_MIGRATED=false    # Phase 6: migrations actually ran in the API container
-NBE_STATUS="not attempted" # Phase 7: applied | api-not-running | failed | script-missing
+NBE_STATUS="not attempted" # Phase 7: applied | api-not-running | rate-input-missing | failed | script-missing
 API_ALREADY_RUNNING=false  # Phase 1.5: healthy API found on 3001, left running
 UI_ALREADY_RUNNING=false   # Phase 1.5: live UI found on 3000, left running
 IPFS_STATUS="not checked"  # Phase 8 (IPFS/nginx check): no-service | healthy | unreachable
@@ -78,6 +76,8 @@ CHAINCODE_DIR="$PROJECT_ROOT/chaincodes/coffee"
 SCRIPTS_DIR="$PROJECT_ROOT/scripts"
 
 # Port definitions
+API_PORT="${API_PORT:-3001}"
+UI_PORT="${UI_PORT:-3000}"
 POSTGRES_PORT=5432
 ORDERER_PORT=7050
 PEER_ECTA_PORT=7051
@@ -329,6 +329,48 @@ check_couchdb() {
             return 0
         fi
         sleep 2
+    done
+    return 1
+}
+
+# Peer containers can report ready before the host-mounted builder directory
+# is visible through Docker Desktop. Retry the mount check briefly and verify
+# every builder script on every peer before allowing chaincode deployment.
+verify_peer_external_builders() {
+    local attempt
+    local peer
+    local all_ready
+    local -a peers=(
+        peer0.ecta.cecbs.et
+        peer0.ecx.cecbs.et
+        peer0.banks.cecbs.et
+        peer0.nbe.cecbs.et
+        peer0.customs.cecbs.et
+        peer0.shipping.cecbs.et
+    )
+
+    for attempt in $(seq 1 15); do
+        all_ready=true
+        for peer in "${peers[@]}"; do
+            if ! docker exec "$peer" sh -c '
+                for script in detect build release run; do
+                    test -x "/builders/ccaas/bin/$script" || exit 1
+                done
+            ' >/dev/null 2>&1; then
+                all_ready=false
+                break
+            fi
+        done
+        if [ "$all_ready" = true ]; then
+            return 0
+        fi
+        sleep 1
+    done
+
+    write_error "External builders unavailable or not executable after 15 seconds"
+    for peer in "${peers[@]}"; do
+        write_info "$peer /builders/ccaas/bin contents:"
+        docker exec "$peer" sh -c 'ls -la /builders/ccaas/bin 2>&1' || true
     done
     return 1
 }
@@ -916,7 +958,7 @@ start_blockchain_network() {
         
         # Verify external builders are accessible after restart
         write_step "Verifying external builders after restart..."
-        if docker exec peer0.ecta.cecbs.et test -x /builders/ccaas/bin/detect 2>/dev/null; then
+        if verify_peer_external_builders; then
             write_success "External builders are accessible in restarted containers"
         else
             write_error "External builders not accessible after restart!"
@@ -1013,11 +1055,10 @@ start_blockchain_network() {
     # continuing here used to end in "✅ Blockchain network is
     # operational" followed by a deploy failure.
     write_step "Verifying external builders in peer containers..."
-    if docker exec peer0.ecta.cecbs.et test -x /builders/ccaas/bin/detect 2>/dev/null; then
+    if verify_peer_external_builders; then
         write_success "External builders are accessible in peer containers"
     else
         write_error "External builders not accessible in peer containers!"
-        write_info "Check: docker exec peer0.ecta.cecbs.et ls -la /builders/ccaas/bin/"
         return 1
     fi
 }
@@ -1276,61 +1317,75 @@ create_channel() {
     fi
     
     write_header "Phase 4: Creating and Joining Blockchain Channel"
-    
-    # Check if channel already exists
-    write_step "Checking if channel already exists..."
-    CHANNEL_CHECK=$(docker exec peer0.ecta.cecbs.et peer channel list 2>/dev/null | grep "coffeechannel" || echo "NOT_FOUND")
-    
-    if echo "$CHANNEL_CHECK" | grep -q "coffeechannel"; then
-        write_success "Channel 'coffeechannel' already exists"
-        
-        # Verify all peers have joined
-        write_step "Verifying peer channel membership..."
-        local peers_joined=0
-        for peer in peer0.ecta.cecbs.et peer0.ecx.cecbs.et peer0.banks.cecbs.et peer0.nbe.cecbs.et peer0.customs.cecbs.et peer0.shipping.cecbs.et; do
-            if docker exec $peer peer channel list 2>/dev/null | grep -q "coffeechannel"; then
-                peers_joined=$((peers_joined + 1))
-            fi
-        done
-        
-        write_info "Peers joined to channel: $peers_joined/6"
-        
-        if [ $peers_joined -ge 6 ]; then
-            write_success "All peers are members of the channel"
-            return 0
-        else
-            write_warning "Not all peers have joined the channel, re-running channel creation..."
+
+    local channel_name="coffeechannel"
+    local peers=(
+        peer0.ecta.cecbs.et
+        peer0.ecx.cecbs.et
+        peer0.banks.cecbs.et
+        peer0.nbe.cecbs.et
+        peer0.customs.cecbs.et
+        peer0.shipping.cecbs.et
+    )
+    local peers_joined=0
+    local peer
+    local attempt
+
+    # Check every peer first. If even one already has the channel, do not
+    # recreate it from the genesis block; only join peers that are missing.
+    write_step "Checking channel membership on all peers..."
+    for peer in "${peers[@]}"; do
+        if docker exec "$peer" peer channel list 2>/dev/null | grep -Fxq "$channel_name"; then
+            peers_joined=$((peers_joined + 1))
+        fi
+    done
+    write_info "Peers joined to channel: $peers_joined/6"
+
+    if [ "$peers_joined" -ge 6 ]; then
+        write_success "All peers are members of the channel"
+        return 0
+    elif [ "$peers_joined" -gt 0 ]; then
+        if [ ! -f "$SCRIPTS_DIR/join-peers-to-channel.sh" ]; then
+            write_error "Channel exists but the peer-join script is missing"
+            return 1
+        fi
+        write_warning "Channel already exists on $peers_joined peer(s); joining only the missing peers..."
+        if ! bash "$SCRIPTS_DIR/join-peers-to-channel.sh"; then
+            write_error "Failed to join the remaining peers to the existing channel"
+            return 1
         fi
     else
-        write_info "Channel not found, creating it..."
-    fi
-    
-    # Run the channel creation script
-    if [ -f "$SCRIPTS_DIR/create-channel-docker.sh" ]; then
-        write_step "Running channel creation script..."
-        bash "$SCRIPTS_DIR/create-channel-docker.sh"
-        
-        if [ $? -eq 0 ]; then
-            write_success "Channel created and peers joined successfully"
-            
-            # Verify channel is active
-            sleep 5
-            VERIFY_CHECK=$(docker exec peer0.ecta.cecbs.et peer channel list 2>/dev/null | grep "coffeechannel" || echo "")
-            if [ -n "$VERIFY_CHECK" ]; then
-                write_success "Channel verification passed"
-            else
-                write_error "Channel creation verification failed"
-                return 1
-            fi
-        else
+        if [ ! -f "$SCRIPTS_DIR/create-channel-docker.sh" ]; then
+            write_error "Channel creation script not found: $SCRIPTS_DIR/create-channel-docker.sh"
+            return 1
+        fi
+        write_info "No peer is joined yet; creating or initializing the channel..."
+        if ! bash "$SCRIPTS_DIR/create-channel-docker.sh"; then
             write_error "Channel creation failed"
             write_info "Check: docker logs orderer.cecbs.et"
             return 1
         fi
-    else
-        write_error "Channel creation script not found: $SCRIPTS_DIR/create-channel-docker.sh"
-        return 1
     fi
+
+    # Joining can take a few seconds while each peer creates its local ledger.
+    # Verify all six memberships, not only the first peer.
+    write_step "Verifying all peer channel memberships..."
+    for attempt in $(seq 1 15); do
+        peers_joined=0
+        for peer in "${peers[@]}"; do
+            if docker exec "$peer" peer channel list 2>/dev/null | grep -Fxq "$channel_name"; then
+                peers_joined=$((peers_joined + 1))
+            fi
+        done
+        if [ "$peers_joined" -ge 6 ]; then
+            write_success "All 6 peers joined channel '$channel_name'"
+            return 0
+        fi
+        sleep 2
+    done
+
+    write_error "Only $peers_joined/6 peers joined channel '$channel_name'"
+    return 1
 }
 
 ################################################################################
@@ -1348,13 +1403,11 @@ initialize_chaincode() {
     # code in chaincodes/coffee may be newer than what is on the channel
     # (e.g. v2.2 seq 21 committed, source now carries the v2.3 fixes).
     # deploy-chaincode.sh hashes the Go sources plus connection.json and
-    # metadata.json, skips the redeploy when nothing changed, and upgrades
-    # (minor version +1, sequence +1) when it did. It also rebuilds the
-    # chaincode server image and updates its package ID in the compose
-    # file, which is required for invocations to keep working after an
-    # upgrade (the server registers by package ID).
+    # metadata.json and skips an unchanged definition. If the committed
+    # definition does not match the local source marker, it stops safely
+    # so a lifecycle upgrade can be performed without wiping volumes.
     if [ -f "$PROJECT_ROOT/deploy-chaincode.sh" ]; then
-        write_step "Running chaincode deploy (detects changes, upgrades if needed)..."
+        write_step "Checking the committed chaincode definition and source..."
         # Test the command directly: the old `bash ...; if [ $? -eq 0 ]`
         # could never take its failure branch, because `set -e` exits at
         # the failing command first.
@@ -1383,7 +1436,7 @@ initialize_chaincode() {
         echo "  • Name: coffee"
         echo "  • Version: $CURRENT_VERSION"
         echo "  • Sequence: $CURRENT_SEQUENCE"
-        log_verbose "deploy-chaincode.sh automatically detects code changes and upgrades the version/sequence"
+        log_verbose "deploy-chaincode.sh skips unchanged chaincode and stops safely when an upgrade is needed"
     else
         write_error "No chaincode committed on coffeechannel after deploy"
         return 1
@@ -1421,17 +1474,16 @@ test_chaincode_basic() {
     local attempt=1 max_attempts=9 query_rc=0
     QUERY_RESULT=""
     while [ $attempt -le $max_attempts ]; do
-        QUERY_RESULT=$(docker exec \
+        QUERY_RESULT=$(MSYS_NO_PATHCONV=1 docker exec \
             -e CORE_PEER_LOCALMSPID=ECTAMSP \
             -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
             peer0.ecta.cecbs.et peer chaincode query \
             -C coffeechannel -n coffee \
             -c '{"function":"QueryAllLCs","Args":[]}' 2>&1)
         query_rc=$?
-        # Success: peer CLI exited 0 and the response is the JSON array
-        # QueryAllLCs returns (possibly "[]"). Anything else is a failure
-        # of this attempt only, not yet of the check.
-        if [ $query_rc -eq 0 ] && printf '%s' "$QUERY_RESULT" | grep -qE '^\s*\['; then
+        # Success: the peer CLI returned zero. QueryAllLCs can return an
+        # empty payload for a fresh ledger, so stdout is not a reliable gate.
+        if [ $query_rc -eq 0 ]; then
             write_success "Chaincode is responding to queries (attempt $attempt/$max_attempts)"
             return 0
         fi
@@ -1985,7 +2037,18 @@ initialize_nbe_data() {
     # Healthy only: is_api_healthy() requires /health to answer
     # {"status":"healthy"} — a bare TCP connect is not enough.
     if is_api_healthy; then
-        write_success "API is running and healthy - setting NBE data now..."
+        if [ -z "${NBE_USD_BUYING_RATE:-}" ] || [ -z "${NBE_USD_SELLING_RATE:-}" ]; then
+            NBE_STATUS="rate-input-missing"
+            write_warning "API is healthy, but current approved USD buying/selling rates were not supplied - no exchange rate was changed."
+            write_info "Use the required manual steps after confirming today's approved transaction rates:"
+            echo "  read -rp 'Current approved USD buying rate: ' NBE_USD_BUYING_RATE"
+            echo "  read -rp 'Current approved USD selling rate: ' NBE_USD_SELLING_RATE"
+            echo "  export NBE_USD_BUYING_RATE NBE_USD_SELLING_RATE"
+            echo "  bash scripts/set-nbe-initial-data.sh"
+            return 0
+        fi
+
+        write_success "API is running and healthy - applying supplied current NBE data..."
 
         # Run the NBE initialization script and report its REAL result.
         # A failure is a failure: it is never swallowed as "already
@@ -2015,6 +2078,9 @@ initialize_nbe_data() {
         echo ""
         write_step "REQUIRED manual step — run AFTER starting the API:"
         echo "  cd $PROJECT_ROOT"
+        echo "  read -rp 'Current approved USD buying rate: ' NBE_USD_BUYING_RATE"
+        echo "  read -rp 'Current approved USD selling rate: ' NBE_USD_SELLING_RATE"
+        echo "  export NBE_USD_BUYING_RATE NBE_USD_SELLING_RATE"
         echo "  bash scripts/set-nbe-initial-data.sh"
         echo ""
         write_info "Required for banks to allocate forex. Skipping it causes forex-allocation failures later."
@@ -2178,7 +2244,10 @@ show_manual_startup_instructions() {
             write_success "✅ NBE data set by Phase 7"
             ;;
         api-not-running)
-            write_info "⏭ SKIPPED: NBE data NOT set — run this AFTER starting the API (required for forex): bash scripts/set-nbe-initial-data.sh"
+            write_info "⏭ SKIPPED: NBE data NOT set — after starting the API, supply current approved USD buy/sell rates and run scripts/set-nbe-initial-data.sh."
+            ;;
+        rate-input-missing)
+            write_info "⏭ SKIPPED: NBE data NOT set — supply current approved USD buy/sell rates and rerun scripts/set-nbe-initial-data.sh."
             ;;
         failed|script-missing)
             write_error "✗ NBE data NOT set (Phase 7 status: $NBE_STATUS) — re-run bash scripts/set-nbe-initial-data.sh after fixing the cause"
@@ -2221,7 +2290,7 @@ show_manual_startup_instructions() {
         DEPLOYED_SEQUENCE=$(docker exec peer0.ecta.cecbs.et peer lifecycle chaincode querycommitted \
             --channelID coffeechannel --name coffee 2>/dev/null | grep -oP 'Sequence: \K[0-9]+' || echo "unknown")
         write_info "📦 Chaincode deployed: coffee v${DEPLOYED_VERSION} (sequence ${DEPLOYED_SEQUENCE})"
-        write_info "   └─ deploy-chaincode.sh auto-detects code changes and upgrades automatically"
+        write_info "   └─ deploy-chaincode.sh checks the source marker before preserving the current definition"
         echo ""
     fi
     
@@ -2255,19 +2324,23 @@ show_manual_startup_instructions() {
     
     # NBE step — one source of truth with Phase 7 (audit gap 1): if
     # Phase 7 already applied it (API was up), say so; otherwise the
-    # manual command below is REQUIRED, not optional, and nothing
-    # applies it automatically. The old text implied it was a
-    # first-time-only nicety; it is required for banks to allocate forex.
+    # manual steps below are REQUIRED when Phase 7 skipped; the script
+    # requires current approved USD buying/selling inputs and calculates
+    # the midpoint rather than embedding a stale exchange rate.
     if [ "$NBE_STATUS" = "applied" ]; then
         echo -e "${COLOR_CYAN}${COLOR_BOLD}NBE Data: already set by Phase 7 (API was running):${COLOR_RESET}"
-        echo -e "  ${COLOR_GREEN}No action needed — re-run only to re-initialize:${COLOR_RESET} bash scripts/set-nbe-initial-data.sh"
+        echo -e "  ${COLOR_GREEN}No action needed. To refresh later, supply current approved USD buying/selling rates before rerunning the initializer.${COLOR_RESET}"
     else
         echo -e "${COLOR_CYAN}${COLOR_BOLD}After API starts - Initialize NBE Data (REQUIRED, not automatic):${COLOR_RESET}"
+        echo -e "  ${COLOR_YELLOW}read -rp 'Current approved USD buying rate: ' NBE_USD_BUYING_RATE${COLOR_RESET}"
+        echo -e "  ${COLOR_YELLOW}read -rp 'Current approved USD selling rate: ' NBE_USD_SELLING_RATE${COLOR_RESET}"
+        echo -e "  ${COLOR_YELLOW}export NBE_USD_BUYING_RATE NBE_USD_SELLING_RATE${COLOR_RESET}"
         echo -e "  ${COLOR_YELLOW}bash scripts/set-nbe-initial-data.sh${COLOR_RESET}"
+        echo -e "  ${COLOR_MAGENTA}Use current approved transaction buy/sell rates. The script calculates the midpoint; NBE's indicative rate alone is not a transaction quote.${COLOR_RESET}"
         echo -e "  ${COLOR_MAGENTA}The API does NOT run this on startup — run it by hand once the API is healthy.${COLOR_RESET}"
     fi
     echo -e "  ${COLOR_MAGENTA}This sets:${COLOR_RESET}"
-    echo -e "    • Exchange Rate: ~57.25 ETB/USD (buying 57.00 / selling 57.50)"
+    echo -e "    • Exchange Rate: current USD buy/sell input; midpoint calculated by the script"
     echo -e "    • Retention Policy: 40% USD, 60% ETB"
     echo -e "  ${COLOR_MAGENTA}Required for banks to allocate forex${COLOR_RESET}"
     echo ""

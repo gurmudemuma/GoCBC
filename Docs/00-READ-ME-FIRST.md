@@ -51,9 +51,17 @@ cd /home/guda/GoCBC
 ```
 Wait for: "✅ System preparation completed"
 
-### Step 2: Start API
+### Step 2: Configure and start API
 ```bash
 cd /home/guda/GoCBC/api
+npm ci
+cp .env.example .env
+```
+Run `npm ci` once after cloning or when `api/package-lock.json` changes. Set `JWT_SECRET` in `.env` to a fresh value generated with `node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"`.
+
+Ensure PostgreSQL is running. With Docker Desktop running, start the local database from the API directory:
+```bash
+docker compose -f ../docker-compose-fabric.yml up -d postgres
 npm run dev
 ```
 Wait for: "🚀 CECBS API Gateway started on port 3001"

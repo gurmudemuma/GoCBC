@@ -111,6 +111,13 @@ interface ShippingRecord {
   // Rows whose status is outside this set are still kept (cast through) and shown
   // on the Pre-Shipping tab with their real status — never silently dropped.
   status: 'CREATED' | 'FREIGHT_BOOKED' | 'PERMIT_ISSUED' | 'CUSTOMS_DECLARED' | 'CUSTOMS_CLEARED' | 'CUSTOMS_REJECTED' | 'INSPECTION_PENDING' | 'INSPECTION_COMPLETE' | 'LAND_TRANSPORT' | 'PORT_ARRIVED' | 'CONTAINER_STUFFED' | 'VESSEL_LOADED' | 'DEPARTED' | 'IN_TRANSIT' | 'DESTINATION_ARRIVED' | 'DELIVERED' | 'LOADED' | 'CANCELLED' | 'ARRIVED';
+  stageHistory?: Array<{
+    action: string;
+    reason?: string;
+    metadata?: Record<string, any>;
+    performedBy?: string;
+    timestamp?: string;
+  }>;
   trackingNumber: string;
   billOfLading?: string; // Sea freight B/L number
   containerType?: 'DRY' | 'REEFER' | 'OPEN_TOP'; // Sea freight only
@@ -362,7 +369,7 @@ const ShippingPortal: React.FC = () => {
     { month: 'May', containers: 172, onTime: 96, delayed: 4 },
   ];
 
-  // Computed KPI metrics derived from actual shipping records (no hardcoded values)
+  // Performance rates stay global; stage counts below use the same history rows as each tab.
   const completionRate = useMemo(() => {
     if (!allShippingRecords.length) return '0%';
     const delivered = allShippingRecords.filter(r => r.status === 'DELIVERED').length;
@@ -404,7 +411,6 @@ const ShippingPortal: React.FC = () => {
     return `${Math.round((arrived / departed) * 100)}%`;
   }, [allShippingRecords]);
 
-
   const portPerformanceData = [
     { port: 'Djibouti', containers: 485, avgDwell: 2.1, efficiency: 94.5 },
     { port: 'Hamburg', containers: 156, avgDwell: 1.8, efficiency: 97.2 },
@@ -421,17 +427,92 @@ const ShippingPortal: React.FC = () => {
     { line: 'Others', share: 7, performance: 85.1 },
   ];
 
-  // Rows for a tab. The Pre-Shipping tab (9) also catches any status no other
-  // tab covers, so a row with an unexpected status is shown there with its real
-  // status instead of disappearing from the portal.
+  // Keep current work in its active tab and retain completed/rejected actions
+  // in the stage where the officer handled them. Pre-Shipping (9) also catches
+  // any status no other tab covers so unexpected states remain visible.
   const tabCoveredStatuses = useMemo(() => new Set(
     mainTabs.filter((t) => t.status).flatMap((t) => t.statuses || [t.status])
   ), [mainTabs]);
-  const rowsForTab = (tab: (typeof mainTabs)[number]): ShippingRecord[] =>
-    allShippingRecords.filter((r) =>
-      (tab.statuses || [tab.status]).includes(r.status) ||
-      (tab.index === 9 && !tabCoveredStatuses.has(r.status))
+
+  const stageCompletionActions: Record<number, string[]> = {
+    0: ['BOOK_FREIGHT', 'START_LAND_TRANSPORT'],
+    1: ['ARRIVE_AT_PORT'],
+    2: ['STUFF_CONTAINER'],
+    3: ['LOAD_ON_VESSEL', 'RECORD_VESSEL_LOADING'],
+    4: ['DEPART_FROM_PORT', 'RECORD_VESSEL_DEPARTURE'],
+    5: ['UPDATE_TO_IN_TRANSIT', 'PICKUP'],
+    6: ['ARRIVE_AT_DESTINATION'],
+    7: ['COMPLETE_DELIVERY', 'CONFIRM_DELIVERY'],
+    8: ['COMPLETE_DELIVERY', 'CONFIRM_DELIVERY'],
+  };
+  const rejectedActionStages: Record<string, number> = {
+    START_LAND_TRANSPORT: 0,
+    RECORD_PORT_ARRIVAL: 1,
+    CONTAINER_STUFFING: 2,
+    VESSEL_LOADING: 3,
+    VESSEL_DEPARTURE: 4,
+    IN_TRANSIT_UPDATE: 5,
+    DESTINATION_ARRIVAL: 6,
+    DELIVERY_COMPLETE: 7,
+  };
+  const lifecycleStageOrder: Record<string, number> = {
+    CUSTOMS_CLEARED: 0,
+    FREIGHT_BOOKED: 0,
+    LAND_TRANSPORT: 1,
+    PORT_ARRIVED: 2,
+    CONTAINER_STUFFED: 3,
+    VESSEL_LOADED: 4,
+    LOADED: 4,
+    DEPARTED: 5,
+    IN_TRANSIT: 6,
+    DESTINATION_ARRIVED: 7,
+    ARRIVED: 7,
+    DELIVERED: 8,
+  };
+
+  const getStageDecision = (record: ShippingRecord, tab: (typeof mainTabs)[number]): { outcome: string; event?: any } | null => {
+    const status = String(record.status || '').toUpperCase();
+    const stageStatuses = tab.statuses || [tab.status];
+    const isCurrentStage = stageStatuses.includes(status);
+
+    if (tab.index === 9) {
+      if (status === 'CUSTOMS_REJECTED') return { outcome: 'REJECTED' };
+      if (status === 'CANCELLED') return { outcome: 'CANCELLED' };
+      return isCurrentStage || !tabCoveredStatuses.has(status) ? { outcome: 'IN_PROGRESS' } : null;
+    }
+
+    const history = record.stageHistory || [];
+    const hasBillOfLading = history.some((event) =>
+      ['RECORD_BILL_OF_LADING', 'RECORD_SHIPPING_DETAILS'].includes(String(event.action || '').toUpperCase())
     );
+    const stageEvents = history.flatMap((event) => {
+      const action = String(event.action || '').toUpperCase();
+      const metadata = event.metadata && typeof event.metadata === 'object' ? event.metadata : {};
+      if (action === 'REJECT_ACTION') {
+        const proposedAction = String(metadata.proposedAction || '').toUpperCase();
+        return rejectedActionStages[proposedAction] === tab.index ? [{ outcome: 'REJECTED', event }] : [];
+      }
+      const completed = (stageCompletionActions[tab.index] || []).includes(action) ||
+        (tab.index === 4 && hasBillOfLading && action === 'START_LAND_TRANSPORT');
+      return completed ? [{ outcome: 'COMPLETED', event }] : [];
+    });
+
+    if (stageEvents.length > 0) return stageEvents[stageEvents.length - 1];
+    if (isCurrentStage) {
+      if (tab.index === 8 || (tab.index === 0 && status === 'FREIGHT_BOOKED')) return { outcome: 'COMPLETED' };
+      return { outcome: 'IN_PROGRESS' };
+    }
+
+    const currentStage = lifecycleStageOrder[status];
+    if (currentStage !== undefined && currentStage > tab.index) return { outcome: 'COMPLETED' };
+    return null;
+  };
+
+  const getStageOutcome = (record: ShippingRecord, tab: (typeof mainTabs)[number]) =>
+    getStageDecision(record, tab)?.outcome || null;
+
+  const rowsForTab = (tab: (typeof mainTabs)[number]): ShippingRecord[] =>
+    allShippingRecords.filter((record) => getStageOutcome(record, tab) !== null);
 
   // Dead-end statuses: the chaincode has no onward transition from these, so the
   // portal must show the fact instead of an action button that can never work.
@@ -531,13 +612,32 @@ const ShippingPortal: React.FC = () => {
     try {
       // STEP 1: Load every shipment page. The table paginates locally, so it
       // needs the complete API result before applying filters and grouping.
-      const shipmentsResult = await api.getShipments();
-      
-      // STEP 2: Load customs clearances from database (to catch shipments where blockchain update failed)
-      const clearancesResponse = await apiFetch('/customs/clearances', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
+      const [shipmentsResult, clearancesResponse, stageHistoryResponse] = await Promise.all([
+        api.getShipments(),
+        apiFetch('/customs/clearances', {
+          headers: { 'Authorization': `Bearer ${token}` }
+        }),
+        apiFetch('/shipping/stage-history', {
+          headers: { 'Authorization': `Bearer ${token}` }
+        }).catch((error) => {
+          console.warn('[SHIPPING] Could not fetch stage history:', error);
+          return null;
+        }),
+      ]);
       const clearancesResult = await clearancesResponse.json();
+      const stageHistoryResult = stageHistoryResponse
+        ? await stageHistoryResponse.json().catch(() => null)
+        : null;
+      const stageHistoryByShipment = new Map<string, any[]>();
+      if (stageHistoryResult?.success && Array.isArray(stageHistoryResult.data)) {
+        stageHistoryResult.data.forEach((event: any) => {
+          const shipmentId = event.shipmentId || event.shipment_id || event.entityId;
+          if (!shipmentId) return;
+          const events = stageHistoryByShipment.get(shipmentId) || [];
+          events.push(event);
+          stageHistoryByShipment.set(shipmentId, events);
+        });
+      }
       
       console.log(`[SHIPPING] Loaded ${clearancesResult.success ? clearancesResult.data?.length : 0} customs clearances from database`);
       
@@ -722,6 +822,7 @@ const ShippingPortal: React.FC = () => {
                              new Date(Date.now() + (transportMode === 'AIR' ? 1 : 30) * 24 * 60 * 60 * 1000).toISOString(),
             actualArrival: s.actualArrival || s.ActualArrival || undefined,
             status: shippingStatus,
+            stageHistory: stageHistoryByShipment.get(shipmentId) || [],
             trackingNumber: s.trackingNumber || s.TrackingNumber || `TRK-${shipmentId}`,
             weight: s.quantity || s.Quantity || 20000, // quantity from blockchain is in kg
             volume: ((s.quantity || s.Quantity || 20000) / 600), // kg to m³ approximation
@@ -2259,6 +2360,12 @@ const ShippingPortal: React.FC = () => {
         
         loadData();
       } else {
+        console.error('[SHIPPING] Port arrival rejected:', {
+          shipmentId,
+          status: response.status,
+          error: result.error
+        });
+        if (response.status === 409) loadData();
         setSnackbar({
           open: true,
           message: `Failed to record port arrival: ${result.error?.message || 'Unknown error'}`,
@@ -2876,33 +2983,39 @@ const ShippingPortal: React.FC = () => {
       <Grid container spacing={3} sx={{ mb: 3 }}>
         {(() => {
           // KPIs based on 9-tab workflow structure (including Customs Cleared)
+          const kpiTab = mainTabs.find((tab) => tab.index === tabValue) || mainTabs[0];
+          const kpiRows = rowsForTab(kpiTab);
+          const kpiInProgressRows = kpiRows.filter((record) => getStageOutcome(record, kpiTab) === 'IN_PROGRESS');
+          const kpiCompletedRows = kpiRows.filter((record) => getStageOutcome(record, kpiTab) === 'COMPLETED');
+          const kpiRejectedRows = kpiRows.filter((record) => getStageOutcome(record, kpiTab) === 'REJECTED');
+          const kpiCancelledRows = kpiRows.filter((record) => getStageOutcome(record, kpiTab) === 'CANCELLED');
           const kpis = tabValue === 0 ? [
             // Tab 0: Customs Cleared
             { 
               icon: <CheckCircle />, 
               label: 'Approved Clearances', 
-              value: allShippingRecords.length, 
+              value: kpiRows.length,
               color: '#4caf50',
               subtitle: 'All Cleared Shipments'
             },
             { 
               icon: <LocalShipping />, 
               label: 'Ready for Transport', 
-              value: allShippingRecords.filter(r => ['CUSTOMS_CLEARED', 'FREIGHT_BOOKED'].includes(r.status)).length, 
+              value: kpiInProgressRows.length,
               color: '#ff9800',
               subtitle: 'Awaiting Dispatch'
             },
             { 
               icon: <DirectionsBoat />, 
-              label: 'In Progress', 
-              value: allShippingRecords.filter(r => r.status !== 'CUSTOMS_CLEARED' && r.status !== 'DELIVERED').length, 
+              label: 'Completed',
+              value: kpiCompletedRows.length,
               color: '#2196f3',
-              subtitle: 'In Transit/Port'
+              subtitle: 'Completed at this stage'
             },
             { 
               icon: <TrendingUp />, 
               label: 'Clearance Rate', 
-              value: pipelineProgressRate, 
+              value: pipelineProgressRate,
               color: '#4caf50',
               subtitle: 'Pipeline Progress'
             },
@@ -2911,7 +3024,7 @@ const ShippingPortal: React.FC = () => {
             { 
               icon: <LocalShipping />, 
               label: 'Land Transport', 
-              value: allShippingRecords.filter(r => r.status === 'LAND_TRANSPORT').length, 
+              value: kpiRows.length,
               color: '#ff9800',
               subtitle: 'Addis → Djibouti'
             },
@@ -2925,14 +3038,14 @@ const ShippingPortal: React.FC = () => {
             { 
               icon: <LocalShipping />, 
               label: 'Trucks Active', 
-              value: allShippingRecords.filter(r => r.status === 'LAND_TRANSPORT').length, 
+              value: kpiInProgressRows.length,
               color: brandPrimary,
               subtitle: 'On Road'
             },
             { 
               icon: <TrendingUp />, 
               label: 'On Schedule', 
-              value: landTransportProgressRate, 
+              value: landTransportProgressRate,
               color: '#4caf50',
               subtitle: 'Performance'
             },
@@ -2941,28 +3054,28 @@ const ShippingPortal: React.FC = () => {
             { 
               icon: <Anchor />, 
               label: 'At Port', 
-              value: allShippingRecords.filter(r => r.status === 'PORT_ARRIVED').length, 
+              value: kpiRows.length,
               color: '#00bcd4',
               subtitle: 'Djibouti Port'
             },
             { 
               icon: <Inventory />, 
               label: 'Awaiting Stuffing', 
-              value: allShippingRecords.filter(r => r.status === 'PORT_ARRIVED').length, 
+              value: kpiInProgressRows.length,
               color: '#ff9800',
               subtitle: 'Ready for Container'
             },
             { 
               icon: <DirectionsBoat />, 
-              label: 'Port Operations', 
-              value: allShippingRecords.filter(r => r.status === 'PORT_ARRIVED').length, 
+              label: 'Completed Port Actions',
+              value: kpiCompletedRows.length,
               color: brandPrimary,
-              subtitle: 'Active'
+              subtitle: 'Completed at this stage'
             },
             { 
               icon: <TrendingUp />, 
               label: 'Port Throughput', 
-              value: `${allShippingRecords.length > 0 ? Math.round((allShippingRecords.filter(r => ['PORT_ARRIVED','CONTAINER_STUFFED','VESSEL_LOADED','LOADED','DEPARTED','IN_TRANSIT','DESTINATION_ARRIVED','ARRIVED','DELIVERED'].includes(r.status)).length / allShippingRecords.length) * 100) : 0}%`, 
+              value: `${allShippingRecords.length > 0 ? Math.round((allShippingRecords.filter(r => ['PORT_ARRIVED','CONTAINER_STUFFED','VESSEL_LOADED','LOADED','DEPARTED','IN_TRANSIT','DESTINATION_ARRIVED','ARRIVED','DELIVERED'].includes(r.status)).length / allShippingRecords.length) * 100) : 0}%`,
               color: '#4caf50',
               subtitle: 'Past Port Arrival'
             },
@@ -2971,28 +3084,28 @@ const ShippingPortal: React.FC = () => {
             { 
               icon: <Inventory />, 
               label: 'Containers', 
-              value: allShippingRecords.filter(r => r.status === 'CONTAINER_STUFFED').length, 
+              value: kpiRows.length,
               color: '#009688',
               subtitle: 'Stuffed & Sealed'
             },
             { 
               icon: <DirectionsBoat />, 
               label: 'DRY', 
-              value: allShippingRecords.filter(r => r.status === 'CONTAINER_STUFFED' && r.containerType === 'DRY').length, 
+              value: kpiRows.filter(r => r.containerType === 'DRY').length,
               color: '#2196F3',
               subtitle: 'Standard'
             },
             { 
               icon: <DirectionsBoat />, 
               label: 'REEFER', 
-              value: allShippingRecords.filter(r => r.status === 'CONTAINER_STUFFED' && r.containerType === 'REEFER').length, 
+              value: kpiRows.filter(r => r.containerType === 'REEFER').length,
               color: '#00bcd4',
               subtitle: 'Climate Controlled'
             },
             { 
               icon: <TrendingUp />, 
               label: 'Ready to Load', 
-              value: allShippingRecords.filter(r => r.status === 'CONTAINER_STUFFED').length, 
+              value: kpiInProgressRows.length,
               color: '#4caf50',
               subtitle: 'Awaiting Vessel'
             },
@@ -3001,28 +3114,28 @@ const ShippingPortal: React.FC = () => {
             { 
               icon: <DirectionsBoat />, 
               label: 'Loaded', 
-              value: allShippingRecords.filter(r => ['VESSEL_LOADED', 'LOADED'].includes(r.status)).length, 
+              value: kpiRows.length,
               color: '#4caf50',
               subtitle: 'On Vessel'
             },
             { 
               icon: <Schedule />, 
               label: 'Awaiting Departure', 
-              value: allShippingRecords.filter(r => ['VESSEL_LOADED', 'LOADED'].includes(r.status)).length, 
+              value: kpiInProgressRows.length,
               color: '#ff9800',
               subtitle: 'Ready to Sail'
             },
             { 
               icon: <Anchor />, 
               label: 'At Djibouti', 
-              value: allShippingRecords.filter(r => ['VESSEL_LOADED', 'LOADED'].includes(r.status)).length, 
+              value: kpiRows.length,
               color: brandPrimary,
               subtitle: 'Port'
             },
             { 
               icon: <TrendingUp />, 
               label: 'Loading Efficiency', 
-              value: loadingEfficiencyRate, 
+              value: loadingEfficiencyRate,
               color: '#4caf50',
               subtitle: 'Performance'
             },
@@ -3031,28 +3144,28 @@ const ShippingPortal: React.FC = () => {
             { 
               icon: <DirectionsBoat />, 
               label: 'Departed', 
-              value: allShippingRecords.filter(r => r.status === 'DEPARTED').length, 
+              value: kpiRows.length,
               color: '#8bc34a',
               subtitle: 'Left Port'
             },
             { 
               icon: <Schedule />, 
-              label: 'Recent Departures', 
-              value: allShippingRecords.filter(r => r.status === 'DEPARTED').length, 
+              label: 'Completed Departures',
+              value: kpiCompletedRows.length,
               color: '#ff9800',
-              subtitle: 'Last 24h'
+              subtitle: 'Completed at this stage'
             },
             { 
               icon: <LocationOn />, 
               label: 'From Djibouti', 
-              value: allShippingRecords.filter(r => r.status === 'DEPARTED').length, 
+              value: kpiRows.length,
               color: brandPrimary,
               subtitle: 'Main Port'
             },
             { 
               icon: <TrendingUp />, 
               label: 'On Schedule', 
-              value: departureRate, 
+              value: departureRate,
               color: '#4caf50',
               subtitle: 'Tracking'
             },
@@ -3061,7 +3174,7 @@ const ShippingPortal: React.FC = () => {
             { 
               icon: <DirectionsBoat />, 
               label: 'At Sea', 
-              value: allShippingRecords.filter(r => r.status === 'IN_TRANSIT').length, 
+              value: kpiInProgressRows.length,
               color: '#673ab7',
               subtitle: 'Active Voyages'
             },
@@ -3075,14 +3188,14 @@ const ShippingPortal: React.FC = () => {
             { 
               icon: <LocationOn />, 
               label: 'GPS Tracking', 
-              value: allShippingRecords.filter(r => r.status === 'IN_TRANSIT').length, 
+              value: kpiInProgressRows.length,
               color: brandPrimary,
               subtitle: 'Active'
             },
             { 
               icon: <TrendingUp />, 
               label: 'On Schedule', 
-              value: transitProgressRate, 
+              value: transitProgressRate,
               color: '#4caf50',
               subtitle: 'Performance'
             },
@@ -3091,28 +3204,28 @@ const ShippingPortal: React.FC = () => {
             { 
               icon: <LocationOn />, 
               label: 'Arrived', 
-              value: allShippingRecords.filter(r => ['DESTINATION_ARRIVED', 'ARRIVED'].includes(r.status)).length, 
+              value: kpiRows.length,
               color: '#4caf50',
               subtitle: 'At Destination'
             },
             { 
               icon: <Schedule />, 
               label: 'Awaiting Clearance', 
-              value: allShippingRecords.filter(r => ['DESTINATION_ARRIVED', 'ARRIVED'].includes(r.status)).length, 
+              value: kpiInProgressRows.length,
               color: '#ff9800',
               subtitle: 'Customs'
             },
             { 
               icon: <Inventory />, 
               label: 'Ready for Delivery', 
-              value: allShippingRecords.filter(r => ['DESTINATION_ARRIVED', 'ARRIVED'].includes(r.status)).length, 
+              value: kpiInProgressRows.length,
               color: brandPrimary,
               subtitle: 'Final Mile'
             },
             { 
               icon: <TrendingUp />, 
               label: 'Clearance Rate', 
-              value: completionRate, 
+              value: completionRate,
               color: '#4caf50',
               subtitle: 'Delivery Completion'
             },
@@ -3121,28 +3234,28 @@ const ShippingPortal: React.FC = () => {
             {
               icon: <Schedule />,
               label: 'Pre-Shipping',
-              value: rowsForTab(mainTabs[9]).length,
+              value: kpiInProgressRows.length,
               color: '#9e9e9e',
               subtitle: 'Awaiting clearance'
             },
             {
               icon: <CheckCircle />,
               label: 'Permit Issued',
-              value: allShippingRecords.filter(r => r.status === 'PERMIT_ISSUED').length,
+              value: kpiRows.filter(r => r.status === 'PERMIT_ISSUED').length,
               color: '#ff9800',
               subtitle: 'Awaiting customs'
             },
             {
               icon: <Assignment />,
               label: 'Customs Declared',
-              value: allShippingRecords.filter(r => ['CUSTOMS_DECLARED', 'INSPECTION_PENDING'].includes(r.status)).length,
+              value: kpiRows.filter(r => ['CUSTOMS_DECLARED', 'INSPECTION_PENDING'].includes(r.status)).length,
               color: '#ff9800',
               subtitle: 'Declared / inspecting'
             },
             {
               icon: <Cancel />,
               label: 'Rejected / Cancelled',
-              value: allShippingRecords.filter(r => ['CUSTOMS_REJECTED', 'CANCELLED'].includes(r.status)).length,
+              value: kpiRejectedRows.length + kpiCancelledRows.length,
               color: '#d32f2f',
               subtitle: 'Terminal states'
             },
@@ -3151,14 +3264,14 @@ const ShippingPortal: React.FC = () => {
             { 
               icon: <CheckCircle />, 
               label: 'Delivered', 
-              value: allShippingRecords.filter(r => r.status === 'DELIVERED').length, 
+              value: kpiCompletedRows.length,
               color: '#4caf50',
               subtitle: 'Complete'
             },
             { 
               icon: <TrendingUp />, 
               label: 'This Month', 
-              value: allShippingRecords.filter(r => {
+              value: kpiRows.filter(r => {
                 const estDep = new Date(r.estimatedDeparture);
                 const now = new Date();
                 return r.status === 'DELIVERED' && estDep.getMonth() === now.getMonth() && estDep.getFullYear() === now.getFullYear();
@@ -3169,14 +3282,14 @@ const ShippingPortal: React.FC = () => {
             { 
               icon: <Assessment />, 
               label: 'Total Weight', 
-              value: `${Math.round(allShippingRecords.filter(r => r.status === 'DELIVERED').reduce((sum, r) => sum + (r.weight || 0), 0) / 1000)}t`, 
+              value: `${Math.round(kpiRows.reduce((sum, r) => sum + (r.weight || 0), 0) / 1000)}t`,
               color: '#2196F3',
               subtitle: 'Delivered'
             },
             { 
               icon: <DirectionsBoat />, 
               label: 'Success Rate', 
-              value: completionRate, 
+              value: completionRate,
               color: '#4caf50',
               subtitle: 'Quality'
             },
@@ -3213,7 +3326,7 @@ const ShippingPortal: React.FC = () => {
           }))}
         />
 
-        {/* Tabs 0-9: one persistent tab per lifecycle status; each shows only shipments at that exact status */}
+        {/* Each stage keeps its current work plus completed/rejected history. */}
         {mainTabs.filter(tab => tab.status).map(tab => (
           <PortalTabPanel key={tab.index} value={tabValue} index={tab.index}>
             <Box sx={{ mb: 3 }}>
@@ -3221,13 +3334,17 @@ const ShippingPortal: React.FC = () => {
                 {tab.label} — {tab.description}
               </Typography>
               <Typography variant="body2" color="textSecondary">
-                Shipments currently holding status <strong>{(tab.statuses || [tab.status]).join(', ').replace(/_/g, ' ')}</strong> are listed below and persist here until they advance.
+                Current shipments stay here while this step is active. Completed and rejected actions remain listed here for the officer's work history.
               </Typography>
             </Box>
 
             <Alert severity="info" icon={tab.icon} sx={{ mb: 3 }}>
               <Typography variant="body2">
-                <strong>{rowsForTab(tab).length}</strong> shipment(s) currently at <strong>{(tab.statuses || [tab.status]).join(', ').replace(/_/g, ' ')}</strong>.
+                <strong>{rowsForTab(tab).length}</strong> shipment record(s):{' '}
+                {rowsForTab(tab).filter((record) => getStageOutcome(record, tab) === 'IN_PROGRESS').length} in progress,{' '}
+                {rowsForTab(tab).filter((record) => getStageOutcome(record, tab) === 'COMPLETED').length} completed,{' '}
+                {rowsForTab(tab).filter((record) => getStageOutcome(record, tab) === 'REJECTED').length} rejected,{' '}
+                {rowsForTab(tab).filter((record) => getStageOutcome(record, tab) === 'CANCELLED').length} cancelled.
               </Typography>
             </Alert>
 
@@ -3281,7 +3398,64 @@ const ShippingPortal: React.FC = () => {
                       );
                     },
                   },
-                  shippingColumns[shippingColumns.length - 1],
+                  {
+                    field: 'stageOutcome',
+                    headerName: 'This Step',
+                    width: 130,
+                    sortable: false,
+                    renderCell: (params) => {
+                      const decision = getStageDecision(params.row as ShippingRecord, tab);
+                      const outcome = decision?.outcome || 'IN_PROGRESS';
+                      const details = decision?.event;
+                      const tooltip = details
+                        ? [
+                            `${outcome.replace(/_/g, ' ')} by ${details.performedBy || 'Officer'}`,
+                            details.timestamp ? new Date(details.timestamp).toLocaleString() : '',
+                            details.reason || '',
+                          ].filter(Boolean).join('\n')
+                        : outcome.replace(/_/g, ' ');
+                      return (
+                        <Tooltip title={tooltip}>
+                          <Chip
+                            label={outcome.replace(/_/g, ' ')}
+                            size="small"
+                            color={outcome === 'COMPLETED' ? 'success' : outcome === 'REJECTED' ? 'error' : outcome === 'CANCELLED' ? 'default' : 'info'}
+                            variant={outcome === 'IN_PROGRESS' ? 'outlined' : 'filled'}
+                          />
+                        </Tooltip>
+                      );
+                    },
+                  },
+                  {
+                    ...shippingColumns[shippingColumns.length - 1],
+                    renderCell: (params) => {
+                      const outcome = getStageOutcome(params.row as ShippingRecord, tab);
+                      const actionColumn = shippingColumns[shippingColumns.length - 1];
+                      if (outcome !== 'COMPLETED') return actionColumn.renderCell?.(params);
+                      return (
+                        <Box onClick={(e) => e.stopPropagation()} sx={{ display: 'flex', gap: 0.5 }}>
+                          <Tooltip title="View Audit Trail">
+                            <IconButton size="small" color="secondary" onClick={() => {
+                              setAuditEntityType('SHIPMENT');
+                              setAuditEntityId(params.row.shipmentId);
+                              setShowAuditTrail(true);
+                            }}><Assignment /></IconButton>
+                          </Tooltip>
+                          <Tooltip title="View Details">
+                            <IconButton size="small" color="primary" onClick={() => setSelectedRecord(params.row)}>
+                              <Visibility />
+                            </IconButton>
+                          </Tooltip>
+                          <Tooltip title="Track Shipment">
+                            <IconButton size="small" color="info" onClick={() => {
+                              setSelectedRecord(params.row);
+                              setTrackingDialogOpen(true);
+                            }}><LocationOn /></IconButton>
+                          </Tooltip>
+                        </Box>
+                      );
+                    },
+                  },
                 ]}
                 getRowId={(row) => row.shippingId}
                 loading={loading}
@@ -4997,7 +5171,7 @@ const ShippingPortal: React.FC = () => {
                 {approvalDialog.verificationData.uploadedDocuments.length > 0 ? (
                   <Grid container spacing={2}>
                     {approvalDialog.verificationData.uploadedDocuments.map((doc, idx) => (
-                      <Grid item xs={12} md={6} key={doc.documentId || doc.fileName || doc.name || `shipping-doc-${idx}`}>
+                      <Grid item xs={12} md={6} key={`${doc.documentId || doc.type || doc.fileName || doc.name || 'document'}:${idx}`}>
                         <Paper 
                           elevation={1} 
                           sx={{ 

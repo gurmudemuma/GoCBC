@@ -17,6 +17,51 @@ const dbService = DatabaseService.getInstance();
 const fabricService = FabricService.getInstance();
 const shipmentService = ShipmentService.getInstance();
 
+// Persisted officer decisions used to keep each Shipping Portal stage
+// visible after the shipment moves to its next lifecycle status.
+router.get('/stage-history', authMiddleware, requireRole('SHIPPING', 'SHIPPING_ADMIN'), async (_req: Request, res: Response) => {
+  try {
+    const actions = [
+      'BOOK_FREIGHT', 'START_LAND_TRANSPORT', 'ARRIVE_AT_PORT', 'STUFF_CONTAINER',
+      'LOAD_ON_VESSEL', 'RECORD_VESSEL_LOADING', 'DEPART_FROM_PORT',
+      'RECORD_VESSEL_DEPARTURE', 'UPDATE_TO_IN_TRANSIT', 'PICKUP',
+      'ARRIVE_AT_DESTINATION', 'COMPLETE_DELIVERY', 'CONFIRM_DELIVERY',
+      'RECORD_BILL_OF_LADING', 'RECORD_SHIPPING_DETAILS', 'REJECT_ACTION',
+    ];
+    const rows = await dbService.all(
+      `SELECT entity_id, action, old_value, new_value, reason, metadata,
+              performed_by, COALESCE(created_at, "timestamp") AS occurred_at
+         FROM audit_trail
+        WHERE UPPER(entity_type) = 'SHIPMENT'
+          AND UPPER(action) = ANY($1::text[])
+        ORDER BY COALESCE(created_at, "timestamp") ASC, id ASC`,
+      [actions]
+    );
+
+    res.json({
+      success: true,
+      data: rows.map((row: any) => ({
+        shipmentId: row.entity_id,
+        action: row.action,
+        oldValue: row.old_value,
+        newValue: row.new_value,
+        reason: row.reason,
+        metadata: row.metadata || {},
+        performedBy: row.performed_by,
+        timestamp: row.occurred_at,
+      })),
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error: any) {
+    logger.error('[SHIPPING] Could not load stage action history:', error);
+    res.status(500).json({
+      success: false,
+      error: { code: 'HISTORY_LOAD_FAILED', message: 'Could not load completed or rejected shipping actions' },
+      timestamp: new Date().toISOString(),
+    });
+  }
+});
+
 // Validation middleware
 const validateRequest = (req: Request, res: Response, next: any) => {
   const errors = validationResult(req);
@@ -366,18 +411,45 @@ router.get('/bookings', authMiddleware, async (req: Request, res: Response) => {
     logger.info('[SHIPPING] Fetching shipping bookings...');
 
     // Bookings live in shipping_bookings; join the real shipment row
-    // (and its contract) for the display fields. Response shape is
-    // unchanged: bookingId is the BOOK- id, shipmentId is now the REAL
+    // (and its contract) for the display fields. Existing response fields
+    // are unchanged; booking details are included for exporter form prefill.
+    // bookingId is the BOOK- id, shipmentId is now the REAL
     // shipment (previously it was the phantom row's id), contractId /
     // exporterId / buyerId come from the real shipment's contract.
     // Previously this selected every shipments row with no filter, so
     // every shipment was mislabelled as a booking (and real bookings
     // came back with a doubled 'BOOK-BOOK-...' bookingId).
+    const user = (req as any).user || {};
+    const filters: string[] = [];
+    const params: string[] = [];
+    if (String(user.role || '').toUpperCase() === 'EXPORTER') {
+      const exporterId = String(user.exporterId || '').trim();
+      if (!exporterId) {
+        return res.status(401).json({
+          success: false,
+          error: { code: 'UNAUTHORIZED', message: 'Exporter ID not found in token' },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      params.push(exporterId);
+      filters.push(`c.exporter_id = $${params.length}`);
+    }
+    const shipmentId = String(req.query.shipmentId || '').trim();
+    if (shipmentId) {
+      params.push(shipmentId);
+      filters.push(`b.shipment_id = $${params.length}`);
+    }
+
     const bookings = await dbService.all(`
       SELECT 
         b.booking_id,
         b.shipment_id,
         b.carrier,
+        b.vessel_name,
+        b.voyage_number,
+        b.container_type,
+        b.number_of_containers,
+        b.special_instructions,
         b.origin,
         b.destination,
         b.estimated_departure,
@@ -390,8 +462,9 @@ router.get('/bookings', authMiddleware, async (req: Request, res: Response) => {
       FROM shipping_bookings b
       LEFT JOIN shipments s ON s.shipment_id = b.shipment_id
       LEFT JOIN contracts c ON s.contract_id = c.contract_id
+      ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''}
       ORDER BY b.created_at DESC
-    `);
+    `, params);
 
     const normalizedBookings = bookings.map((booking: any) => ({
       bookingId: booking.booking_id,
@@ -400,6 +473,11 @@ router.get('/bookings', authMiddleware, async (req: Request, res: Response) => {
       exporterId: booking.exporter_id,
       buyerId: booking.buyer_id,
       carrier: booking.carrier,
+      vesselName: booking.vessel_name,
+      voyageNumber: booking.voyage_number,
+      containerType: booking.container_type,
+      numberOfContainers: booking.number_of_containers,
+      specialInstructions: booking.special_instructions,
       origin: booking.origin || 'ADDIS_ABABA',
       destination: booking.destination || 'DJIBOUTI',
       estimatedDeparture: booking.estimated_departure,
@@ -1157,18 +1235,89 @@ router.post('/bookings/:bookingId/bill-of-lading/issue',
       }
       const shipmentId = (booking as any).shipment_id as string;
 
+      const effVessel = vesselName || (booking as any).vessel_name || '';
+      const effPortOfLoading = portOfLoading || (booking as any).origin || '';
+      const effPortOfDischarge = portOfDischarge || (booking as any).destination || '';
+      const effArrival = onBoardDate || issueDate || new Date().toISOString();
+
+      // Recover the split-commit case where Fabric accepted the B/L but
+      // PostgreSQL rejected its mirror. Reuse only an exact ledger record.
+      let alreadyRecordedOnLedger = false;
+      let existingBlMirror: any = null;
+      try {
+        const ledgerRead = await fabricService.queryChaincode('ReadShipment', [shipmentId]);
+        if (ledgerRead?.success && ledgerRead.data) {
+          const ledgerShipment = ledgerRead.data as any;
+          const ledgerBlNumber = ledgerShipment.billOfLadingNo || ledgerShipment.BillOfLadingNo || '';
+          if (ledgerBlNumber === blNumber) {
+            const ledgerFields: Array<[string, unknown, unknown]> = [
+              ['shipmentId', ledgerShipment.shipmentId || ledgerShipment.ShipmentID, shipmentId],
+              ['vesselName', ledgerShipment.vesselName || ledgerShipment.VesselName, effVessel],
+              ['departurePort', ledgerShipment.departurePort || ledgerShipment.DeparturePort, effPortOfLoading],
+              ['destinationPort', ledgerShipment.destinationPort || ledgerShipment.DestinationPort, effPortOfDischarge],
+            ];
+            const mismatches = ledgerFields
+              .filter(([, actual, expected]) => actual !== expected)
+              .map(([field, actual, expected]) => `${field}: ledger=${String(actual)}, request=${String(expected)}`);
+            if (mismatches.length > 0) {
+              return res.status(409).json({
+                success: false,
+                error: {
+                  code: 'BILL_OF_LADING_CONFLICT',
+                  message: `Bill of Lading ${blNumber} already exists on Fabric with different data`,
+                  details: mismatches,
+                },
+                timestamp: new Date().toISOString()
+              });
+            }
+            alreadyRecordedOnLedger = true;
+            existingBlMirror = await dbService.get(
+              'SELECT bl_id, bl_number, booking_id, bl_type, shipper, consignee FROM bills_of_lading WHERE bl_number = $1',
+              [blNumber]
+            );
+            if (existingBlMirror) {
+              const mirrorFields: Array<[string, unknown, unknown]> = [
+                ['bl_number', existingBlMirror.bl_number, blNumber],
+                ['booking_id', existingBlMirror.booking_id, bookingId],
+                ['bl_type', existingBlMirror.bl_type, blType],
+                ['shipper', existingBlMirror.shipper, shipper],
+                ['consignee', existingBlMirror.consignee, consignee],
+              ];
+              const mirrorMismatches = mirrorFields
+                .filter(([, actual, expected]) => actual !== expected)
+                .map(([field, actual, expected]) => `${field}: database=${String(actual)}, request=${String(expected)}`);
+              if (mirrorMismatches.length > 0) {
+                return res.status(409).json({
+                  success: false,
+                  error: {
+                    code: 'BILL_OF_LADING_CONFLICT',
+                    message: `Bill of Lading ${blNumber} already exists in PostgreSQL with different data`,
+                    details: mirrorMismatches,
+                  },
+                  timestamp: new Date().toISOString()
+                });
+              }
+            }
+          }
+        }
+      } catch (ledgerReadError: any) {
+        logger.warn(`[SHIPPING] Could not preflight existing B/L ${blNumber} on ledger; normal shipment gate will run:`, ledgerReadError?.message || ledgerReadError);
+      }
+
       // F3 (leg2): the linked shipment must be in a loadable state —
       // 404 when it does not exist, 400 when its state does not allow
       // loading. Nothing is written on a refusal.
-      const blGate = await shipmentService.assertBillOfLadingAllowed(shipmentId);
-      if (!blGate.ok) {
-        const status = blGate.code === 'SHIPMENT_NOT_FOUND' ? 404
-          : blGate.code === 'SHIPMENT_VERIFY_UNAVAILABLE' ? 503 : 400;
-        return res.status(status).json({
-          success: false,
-          error: { code: blGate.code, message: blGate.message },
-          timestamp: new Date().toISOString()
-        });
+      if (!alreadyRecordedOnLedger) {
+        const blGate = await shipmentService.assertBillOfLadingAllowed(shipmentId);
+        if (!blGate.ok) {
+          const status = blGate.code === 'SHIPMENT_NOT_FOUND' ? 404
+            : blGate.code === 'SHIPMENT_VERIFY_UNAVAILABLE' ? 503 : 400;
+          return res.status(status).json({
+            success: false,
+            error: { code: blGate.code, message: blGate.message },
+            timestamp: new Date().toISOString()
+          });
+        }
       }
 
       // Ledger-first: RecordBillOfLading sets billOfLadingNo and LOADED
@@ -1181,11 +1330,8 @@ router.post('/bookings/:bookingId/bill-of-lading/issue',
       // mirror below, so an omitted vessel/port can never leave a
       // committed chain write with a failed PG insert behind it.
       // A failed chain call returns 503 and writes no PG row.
-      const effVessel = vesselName || (booking as any).vessel_name || '';
-      const effPortOfLoading = portOfLoading || (booking as any).origin || '';
-      const effPortOfDischarge = portOfDischarge || (booking as any).destination || '';
-      const effArrival = onBoardDate || issueDate || new Date().toISOString();
       let chainTxId: string | null = null;
+      if (!alreadyRecordedOnLedger) {
       try {
         await fabricService.connectAsOrg('ShippingMSP');
         const chainResult = await fabricService.invokeChaincode('RecordBillOfLading', [
@@ -1214,12 +1360,14 @@ router.post('/bookings/:bookingId/bill-of-lading/issue',
         });
       }
 
-      const blId = `BL-${Date.now()}`;
+      }
+
+      const blId = existingBlMirror?.bl_id || `BL-${Date.now()}`;
 
       // Store in database — only after the ledger write committed.
       // Mirror the shipment to LOADED in PG (the chaincode already set
       // it on-chain); the mirror never fails the issuance.
-      await dbService.run(`
+      if (!existingBlMirror) await dbService.run(`
         INSERT INTO bills_of_lading (
           bl_id, bl_number, bl_type, booking_id, shipper, consignee,
           notify_party, port_of_loading, port_of_discharge, vessel_name,
@@ -1258,7 +1406,7 @@ router.post('/bookings/:bookingId/bill-of-lading/issue',
       logger.info(`✅ [SHIPPING] Bill of Lading issued: ${blId} (${blType}), ledger tx ${chainTxId}`);
       // Audit: this inline chain move never wrote an audit_trail row.
       // Best-effort — a failed audit write must not fail the move.
-      await logAuditBestEffort(req, {
+      if (!existingBlMirror) await logAuditBestEffort(req, {
         entityType: 'SHIPMENT',
         entityId: shipmentId,
         action: 'RECORD_BILL_OF_LADING',
@@ -1281,7 +1429,7 @@ router.post('/bookings/:bookingId/bill-of-lading/issue',
       // Issuing a bill of lading previously emitted nothing. Same
       // type and audience shape as the generic shipment_status_updated
       // emit, plus ECTA (see emitBookingShipmentStatus above).
-      await notificationService.emitWorkflowEvent({
+      if (!existingBlMirror) await notificationService.emitWorkflowEvent({
         type: 'shipment_status_updated',
         title: `Bill of Lading issued for shipment ${shipmentId}`,
         message: `Bill of Lading ${blNumber} issued for shipment ${shipmentId} (booking ${bookingId}, status LOADED).`,
@@ -1291,7 +1439,7 @@ router.post('/bookings/:bookingId/bill-of-lading/issue',
         actionUrls: { SHIPPING: '/portals/shipping?tab=shipments' },
       });
 
-      res.status(201).json({
+      res.status(existingBlMirror ? 200 : 201).json({
         success: true,
         data: {
           blId,

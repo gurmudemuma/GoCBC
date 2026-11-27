@@ -374,8 +374,8 @@ export const PhytosanitaryCertificates: React.FC = () => {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  certificates.map((cert) => (
-                    <TableRow key={cert.certificateID}>
+                  certificates.map((cert, index) => (
+                    <TableRow key={`${cert.certificateID || cert.certificateNumber || cert.shipmentID || 'certificate'}-${index}`}>
                       <TableCell>{cert.certificateNumber}</TableCell>
                       <TableCell>{cert.shipmentID}</TableCell>
                       <TableCell>{cert.exporterID}</TableCell>

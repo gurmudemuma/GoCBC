@@ -88,6 +88,8 @@ interface DocumentValidationDialogProps {
   rejectLabel?: string;
   showRejectOption?: boolean;
   showApprovalOption?: boolean;
+  approveDisabled?: boolean;
+  approveDisabledReason?: string;
   readOnly?: boolean; // Add read-only mode for view-only
 }
 
@@ -122,6 +124,8 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
   rejectLabel = 'Reject',
   showRejectOption = true,
   showApprovalOption = true,
+  approveDisabled = false,
+  approveDisabledReason = 'Approval is unavailable until all required checks are complete.',
   readOnly = false,
 }) => {
   const [tabValue, setTabValue] = useState(0);
@@ -218,6 +222,9 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
       <Divider />
 
       <DialogContent>
+        {approveDisabled && !readOnly && showApprovalOption && (
+          <Alert severity="warning" sx={{ mb: 2 }}>{approveDisabledReason}</Alert>
+        )}
         {/* Summary Section */}
         <Paper variant="outlined" sx={{ p: 2, mb: 3, bgcolor: 'grey.50' }}>
           <Typography variant="subtitle2" color="primary" gutterBottom fontWeight={600}>
@@ -743,7 +750,7 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
                 variant="contained"
                 color="success"
                 startIcon={<CheckCircle />}
-                disabled={!acknowledgeChecks}
+                disabled={!acknowledgeChecks || approveDisabled}
               >
                 {approveLabel}
               </Button>

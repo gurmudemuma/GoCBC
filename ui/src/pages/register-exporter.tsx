@@ -80,6 +80,24 @@ interface FormData {
   bankBranchName: string; bankBranchCode: string; comments: string;
 }
 
+interface RegistrationInvoice {
+  invoiceId: string;
+  title: string;
+  amount: number;
+  currency: string;
+  status: string;
+  paymentReference?: string | null;
+  paymentDate?: string | null;
+  receiptAvailable?: boolean;
+  receiptFileName?: string | null;
+  bankName?: string | null;
+  bankAccount?: string | null;
+  bankBranch?: string | null;
+  payeeName?: string | null;
+  paymentInstructions?: string | null;
+  verificationNotes?: string | null;
+}
+
 // ─── Upload adornment — lives inside the TextField as endAdornment ────────────
 //
 // Usage:  <TextField ... InputProps={{ endAdornment: <UploadAdornment ... /> }} />
@@ -241,6 +259,11 @@ const RegisterExporterPage = () => {
   // all three, so applicants could not track or log in.
   const [submittedApp, setSubmittedApp] = useState<{ applicationId: string; username: string; emailSent: boolean; tempPassword?: string } | null>(null);
   const [uploadFailures, setUploadFailures] = useState<string[]>([]);
+  const [registrationInvoice, setRegistrationInvoice] = useState<RegistrationInvoice | null>(null);
+  const [registrationPaymentReference, setRegistrationPaymentReference] = useState('');
+  const [registrationPaymentDate, setRegistrationPaymentDate] = useState('');
+  const [registrationPaymentReceipt, setRegistrationPaymentReceipt] = useState<File | null>(null);
+  const [paymentLoading, setPaymentLoading] = useState(false);
   const [mounted, setMounted] = React.useState(false);
   const [docsTouched, setDocsTouched] = useState(false); // turns upload buttons red after first failed attempt
   React.useEffect(() => { setMounted(true); }, []);
@@ -261,6 +284,13 @@ const RegisterExporterPage = () => {
   const handleChange = (field: keyof FormData) => (e: React.ChangeEvent<HTMLInputElement>) => {
     const v = e.target.value;
     if (field === 'region') { setFormData(p => ({ ...p, region: v, city: '' })); }
+    else if (field === 'email') {
+      setFormData(p => ({ ...p, email: v }));
+      setRegistrationInvoice(null);
+      setRegistrationPaymentReference('');
+      setRegistrationPaymentDate('');
+      setRegistrationPaymentReceipt(null);
+    }
     // Field validation 2026-11-16: phone is a full E.164 value managed by
     // PhoneInput (country selector + per-country length) — no slicing here.
     else if (field === 'tinNumber') { setFormData(p => ({ ...p, tinNumber: v.replace(/[^\d-]/g, '').slice(0, 13) })); }
@@ -269,6 +299,72 @@ const RegisterExporterPage = () => {
   };
 
   const handleDoc = (key: DocKey, file: File | null) => setDocFiles(p => ({ ...p, [key]: file }));
+
+  const refreshRegistrationInvoice = async () => {
+    if (!registrationInvoice) return;
+    setPaymentLoading(true);
+    setError('');
+    try {
+      const res = await api.get(`/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}?email=${encodeURIComponent(formData.email.trim())}`);
+      setRegistrationInvoice(res.data.data);
+    } catch (err: any) {
+      setError(err.response?.data?.error?.message || err.message || 'Could not refresh the registration fee status.');
+    } finally {
+      setPaymentLoading(false);
+    }
+  };
+
+  const openRegistrationReceipt = async () => {
+    if (!registrationInvoice) return;
+    const popup = window.open('', '_blank');
+    try {
+      const response = await api.get(
+        `/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}/receipt?email=${encodeURIComponent(formData.email.trim())}`,
+        { responseType: 'blob' }
+      );
+      const url = URL.createObjectURL(response.data);
+      if (popup) popup.location.href = url;
+      else window.open(url, '_blank', 'noopener,noreferrer');
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err: any) {
+      popup?.close();
+      setError(err.response?.data?.error?.message || 'Could not open the transfer receipt.');
+    }
+  };
+
+  const submitRegistrationPaymentReference = async () => {
+    if (!registrationInvoice) return;
+    const reference = (registrationPaymentReference || registrationInvoice.paymentReference || '').trim();
+    const paymentDate = (registrationPaymentDate || registrationInvoice.paymentDate || '').trim();
+    if (reference.length < 4) {
+      setError('Enter the bank transfer reference (at least 4 characters).');
+      return;
+    }
+    if (!paymentDate) {
+      setError('Enter the date the bank transfer was made.');
+      return;
+    }
+    setPaymentLoading(true);
+    setError('');
+    try {
+      const paymentData = new FormData();
+      paymentData.append('paymentMethod', 'BANK_TRANSFER');
+      paymentData.append('paymentReference', reference);
+      paymentData.append('paymentDate', paymentDate);
+      paymentData.append('payerEmail', formData.email.trim());
+      if (registrationPaymentReceipt) paymentData.append('receipt', registrationPaymentReceipt);
+      await api.post(`/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}/payment-reference`, paymentData, { headers: { 'Content-Type': 'multipart/form-data' } });
+      setRegistrationPaymentReference('');
+      setRegistrationPaymentDate('');
+      setRegistrationPaymentReceipt(null);
+      const refreshed = await api.get(`/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}?email=${encodeURIComponent(formData.email.trim())}`);
+      setRegistrationInvoice(refreshed.data.data);
+    } catch (err: any) {
+      setError(err.response?.data?.error?.message || err.message || 'Could not submit the bank transfer reference.');
+    } finally {
+      setPaymentLoading(false);
+    }
+  };
 
   const minCapital = MIN_CAPITAL_BY_EXPORTER_TYPE[formData.exporterType];
 
@@ -320,13 +416,42 @@ const RegisterExporterPage = () => {
   const handleSubmit = async () => {
     setLoading(true); setError('');
     try {
+      let serviceChargeInvoiceId: string | undefined;
+      if (registrationInvoice) {
+        const currentInvoice = await api.get(`/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}?email=${encodeURIComponent(formData.email.trim())}`);
+        const invoice = currentInvoice.data.data as RegistrationInvoice;
+        setRegistrationInvoice(invoice);
+        if (!['PAYMENT_SUBMITTED', 'PAID'].includes(invoice.status)) {
+          setError('Submit the bank transfer reference before submitting this application. ECTA will verify the transfer before approval.');
+          return;
+        }
+        serviceChargeInvoiceId = invoice.invoiceId;
+      } else {
+        const catalogResponse = await api.get('/service-charges/catalog?portal=ECTA');
+        const registrationFee = (catalogResponse.data?.data || []).find((item: any) => item.serviceCode === 'EXPORTER_APPLICATION');
+        if (registrationFee?.enabled) {
+          const invoiceResponse = await api.post('/service-charges/invoices', {
+            serviceCode: 'EXPORTER_APPLICATION',
+            referenceId: formData.email.trim(),
+            payerEmail: formData.email.trim(),
+          });
+          setRegistrationInvoice(invoiceResponse.data.data);
+          setRegistrationPaymentReference('');
+          return;
+        }
+      }
+
       const res = await api.post('/exporters/exporter-applications', {
         // Field validation 2026-11-16: phone is already a full E.164
         // value from PhoneInput — do not re-prefix +251.
         ...formData, documents: [],
+        ...(serviceChargeInvoiceId ? { serviceChargeInvoiceId } : {}),
       });
       if (!res.data.success) throw new Error(res.data.error?.message || 'Submission failed');
       const appId = res.data.data.applicationId;
+      if (res.data.data.registrationFeeInvoice) {
+        setRegistrationInvoice(res.data.data.registrationFeeInvoice);
+      }
       // LEG 1 (F2): keep the real applicationId + credentials the
       // server returned — the success screen shows these, not an
       // invented APP-Date.now() id.
@@ -367,7 +492,12 @@ const RegisterExporterPage = () => {
       setMode('success');
     } catch (err: any) {
       console.error('[REGISTER] Submission error:', err);
-      setError(err.response?.data?.error?.message || err.message || 'Submission failed. Please try again.');
+      const apiInvoice = err.response?.data?.data?.invoice as RegistrationInvoice | undefined;
+      if (apiInvoice) setRegistrationInvoice(apiInvoice);
+      const apiMessage = err.response?.data?.error?.message || err.message || 'Submission failed. Please try again.';
+      setError(err.response?.status === 402 && apiInvoice?.status === 'PAYMENT_SUBMITTED'
+        ? 'The API rejected an invoice that is marked PAYMENT SUBMITTED. Restart the API so it loads the updated approval-stage payment rule, then refresh the payment status and try again.'
+        : apiMessage);
     } finally {
       setLoading(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -394,6 +524,13 @@ const RegisterExporterPage = () => {
                 <Typography variant="body1" sx={{ color: '#616161', mb: 3, maxWidth: 480, mx: 'auto' }}>
                   Your application has been sent to ECTA for review. You'll receive an email with next steps.
                 </Typography>
+                {registrationInvoice && (
+                  <Alert severity={registrationInvoice.status === 'PAID' ? 'success' : 'info'} sx={{ mb: 2, textAlign: 'left' }}>
+                    {registrationInvoice.status === 'PAID'
+                      ? 'Your exporter registration fee is verified.'
+                      : `Your bank transfer reference for invoice ${registrationInvoice.invoiceId} is submitted. ECTA will verify the transfer before approving your application.`}
+                  </Alert>
+                )}
                 {/* LEG 1 (F2): the REAL application ID + login username
                     from the server response — never an invented id. */}
                 <Chip label={`Application ID: ${submittedApp?.applicationId || '—'}`} sx={{ mb: 2, fontWeight: 600, bgcolor: alpha(C.purple, 0.1), color: C.purple, fontSize: '0.875rem', px: 2, py: 2.5 }} />
@@ -575,15 +712,89 @@ const RegisterExporterPage = () => {
                   </Box>
                 </Paper>
 
+                {registrationInvoice && (
+                  <Paper elevation={0} sx={{ mb: 3, p: { xs: 2, sm: 3 }, borderRadius: 2.5, border: `1px solid ${alpha(C.purple, 0.2)}`, boxShadow: `0 2px 12px ${alpha(C.purple, 0.08)}` }}>
+                    <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} gap={1}>
+                      <Box>
+                        <Typography variant="h6" fontWeight={700} sx={{ color: C.purple }}>Exporter registration fee</Typography>
+                        <Typography variant="body2" color="text.secondary">Invoice {registrationInvoice.invoiceId}</Typography>
+                      </Box>
+                      <Chip
+                        label={registrationInvoice.status.replaceAll('_', ' ')}
+                        color={registrationInvoice.status === 'PAID' ? 'success' : registrationInvoice.status === 'REJECTED' ? 'error' : 'warning'}
+                      />
+                    </Stack>
+                    <Typography variant="h5" fontWeight={700} sx={{ my: 1.5 }}>
+                      {new Intl.NumberFormat('en-ET', { style: 'currency', currency: registrationInvoice.currency }).format(registrationInvoice.amount)}
+                    </Typography>
+                    {registrationInvoice.status !== 'PAID' && (
+                      <Box sx={{ bgcolor: alpha(C.purple, 0.05), p: 2, borderRadius: 1.5, mb: 2 }}>
+                        <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 0.5 }}>Bank transfer details</Typography>
+                        <Typography variant="body2">{registrationInvoice.payeeName ? `${registrationInvoice.payeeName} · ` : ''}{registrationInvoice.bankName || 'Bank details pending'}</Typography>
+                        {registrationInvoice.bankAccount && <Typography variant="body2">Account: {registrationInvoice.bankAccount}{registrationInvoice.bankBranch ? ` · ${registrationInvoice.bankBranch}` : ''}</Typography>}
+                        {registrationInvoice.paymentInstructions && <Typography variant="body2" sx={{ mt: 0.5 }}>{registrationInvoice.paymentInstructions}</Typography>}
+                      </Box>
+                    )}
+                    {registrationInvoice.status === 'PAYMENT_SUBMITTED' && (
+                      <Alert severity="info" sx={{ mb: 2 }}>
+                        Your transfer details were submitted. You may submit this application now; ECTA staff must match its reference, amount and currency, and date against the official bank statement before approval.
+                      </Alert>
+                    )}
+                    {registrationInvoice.receiptAvailable && (
+                      <Button size="small" startIcon={<InsertDriveFile />} onClick={() => void openRegistrationReceipt()} sx={{ mb: 1 }}>
+                        View receipt{registrationInvoice.receiptFileName ? ` · ${registrationInvoice.receiptFileName}` : ''}
+                      </Button>
+                    )}
+                    {registrationInvoice.status === 'REJECTED' && registrationInvoice.verificationNotes && (
+                      <Alert severity="error" sx={{ mb: 2 }}>Transfer reference rejected: {registrationInvoice.verificationNotes}</Alert>
+                    )}
+                    {registrationInvoice.status === 'PAID' ? (
+                      <Alert severity="success" sx={{ mb: 2 }}>Payment verified. You can now submit your application.</Alert>
+                    ) : (
+                      <Stack spacing={1} sx={{ mb: 2 }}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          label="Bank transfer reference"
+                          value={registrationPaymentReference || registrationInvoice.paymentReference || ''}
+                          onChange={(event) => setRegistrationPaymentReference(event.target.value)}
+                        />
+                        <TextField
+                          fullWidth
+                          size="small"
+                          type="date"
+                          label="Date of transfer"
+                          InputLabelProps={{ shrink: true }}
+                          value={registrationPaymentDate || registrationInvoice.paymentDate || ''}
+                          onChange={(event) => setRegistrationPaymentDate(event.target.value)}
+                        />
+                        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+                          <Button component="label" variant="outlined" startIcon={<CloudUpload />} sx={{ whiteSpace: 'nowrap' }}>
+                            {registrationPaymentReceipt?.name || (registrationInvoice.receiptAvailable ? `Replace receipt${registrationInvoice.receiptFileName ? ` · ${registrationInvoice.receiptFileName}` : ''}` : 'Attach optional receipt (PDF, JPG, PNG)')}
+                            <input hidden type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" onChange={(event) => setRegistrationPaymentReceipt(event.target.files?.[0] || null)} />
+                          </Button>
+                          <Button variant="contained" onClick={submitRegistrationPaymentReference} disabled={paymentLoading || (registrationPaymentReference || registrationInvoice.paymentReference || '').trim().length < 4 || !(registrationPaymentDate || registrationInvoice.paymentDate)} sx={{ whiteSpace: 'nowrap' }}>
+                            {registrationInvoice.status === 'PAYMENT_SUBMITTED' ? 'Update transfer details' : 'Submit transfer details'}
+                          </Button>
+                        </Stack>
+                        <Typography variant="caption" color="text.secondary">The receipt is optional (PDF, JPG, or PNG up to 5 MB). ECTA staff will verify these details against the official bank statement.</Typography>
+                      </Stack>
+                    )}
+                    <Button variant="text" onClick={refreshRegistrationInvoice} disabled={paymentLoading}>
+                      {paymentLoading ? 'Checking…' : 'Refresh payment status'}
+                    </Button>
+                  </Paper>
+                )}
+
                 {/* Buttons */}
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} justifyContent="flex-end">
                   <Button variant="outlined" size="large" startIcon={<Edit />} onClick={() => { setMode('form'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
                     sx={{ ...btnSx, borderColor: alpha(C.purple, 0.4), color: C.purple, borderWidth: 2, '&:hover': { borderWidth: 2, borderColor: C.purple, bgcolor: alpha(C.purple, 0.05) } }}>
                     Edit Application
                   </Button>
-                  <Button variant="contained" size="large" startIcon={<Send />} onClick={handleSubmit} disabled={loading}
+                  <Button variant="contained" size="large" startIcon={<Send />} onClick={handleSubmit} disabled={loading || paymentLoading || Boolean(registrationInvoice && !['PAYMENT_SUBMITTED', 'PAID'].includes(registrationInvoice.status))}
                     sx={{ ...btnSx, background: purpleGrad, boxShadow: `0 4px 16px ${alpha(C.purple, 0.35)}`, '&:hover': { background: `linear-gradient(135deg,${C.purpleDark} 0%,${C.purpleDarker} 100%)`, boxShadow: `0 6px 20px ${alpha(C.purple, 0.45)}` }, '&:disabled': { opacity: 0.6 } }}>
-                    {loading ? 'Submitting…' : 'Submit Application'}
+                    {loading ? 'Submitting…' : registrationInvoice ? 'Submit Application' : 'Continue to submit'}
                   </Button>
                 </Stack>
               </Box>

@@ -25,20 +25,20 @@ CHAINCODE_DIR="$REPO_ROOT/chaincodes/coffee"
 COMPOSE_FILE="$REPO_ROOT/docker-compose-fabric.yml"
 
 # Source hash for the change check below and the .last_deployed write at
-# the end of a verified deploy. It covers the Go sources AND the two
-# packaging inputs, connection.json and metadata.json. The old hash
-# covered *.go only, so a connection.json-only change was silently
-# skipped with "No chaincode changes detected": on the host the
-# 172.18.0.17 -> coffee-chaincode:9999 revert (e696d79e) would have
-# deployed nothing, the peer kept dialing the stale Docker-bridge IP,
-# and registration failed at TCP connect — misread as a "TLS mismatch"
-# (2026-11-19). metadata.json is included so a label-only change is
-# not skipped either. .last_deployed is written only after a verified
-# deploy, so a failed deploy never marks the tree as deployed.
+# the end of a verified deploy. Hash build and package inputs by relative
+# path so a marker made from another checkout path or OS remains valid.
+# Go test files are excluded because `go build` does not compile them; a
+# test-only edit must not look like a chaincode change. Include the Go
+# module files, Docker build inputs, CCAAS package inputs, and ledger indexes.
 chaincode_source_hash() {
-    { find "$CHAINCODE_DIR" -name "*.go" -type f -exec md5sum {} \;
-      md5sum "$CHAINCODE_DIR/connection.json" "$CHAINCODE_DIR/metadata.json" 2>/dev/null
-    } | sort | md5sum | awk '{print $1}'
+    (
+        cd "$CHAINCODE_DIR" || return 1
+        {
+            find . -type f \( \( -name "*.go" ! -name "*_test.go" \) -o -path "./META-INF/*" \) -print0 \
+                | sort -z | xargs -0 -r md5sum
+            md5sum Dockerfile .dockerignore go.mod go.sum connection.json metadata.json 2>/dev/null
+        } | sort | md5sum | awk '{print $1}'
+    )
 }
 
 # The connection.json this run is about to package (chaincodes/coffee/),
@@ -78,6 +78,18 @@ else
     exit 1
 fi
 
+# Git Bash/MSYS rewrites Linux paths in arguments to docker.exe (for example,
+# /etc/hyperledger/... becomes C:/Program Files/Git/etc/...). Keep that
+# conversion disabled for docker exec, while leaving it enabled for commands
+# such as docker cp that need host-side path conversion.
+docker() {
+    if [ "${1:-}" = "exec" ]; then
+        MSYS_NO_PATHCONV=1 command docker "$@"
+    else
+        command docker "$@"
+    fi
+}
+
 # Simple versioning: always use version "1" and sequence "1"
 # The label in metadata.json is just "coffee" (no version suffix)
 VERSION="1"
@@ -85,58 +97,38 @@ SEQUENCE="1"
 
 echo -e "${YELLOW}Checking if chaincode is already deployed...${NC}"
 
-if docker exec peer0.ecta.cecbs.et peer lifecycle chaincode querycommitted \
-    --channelID coffeechannel --name coffee 2>/dev/null | grep -q "Version:"; then
-    
-    # Chaincode already exists - wipe and redeploy
-    CHAINCODE_INFO=$(docker exec peer0.ecta.cecbs.et peer lifecycle chaincode querycommitted \
-        --channelID coffeechannel --name coffee 2>/dev/null)
-    
+DEPLOYED_QUERY=$(docker exec \
+    -e CORE_PEER_LOCALMSPID=ECTAMSP \
+    -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
+    peer0.ecta.cecbs.et peer lifecycle chaincode querycommitted \
+    --channelID coffeechannel --name coffee 2>&1)
+DEPLOYED_QUERY_RC=$?
+if [ "$DEPLOYED_QUERY_RC" -ne 0 ] && echo "$DEPLOYED_QUERY" | grep -qiE "creator org unknown|creator is malformed|cannot init crypto|access denied"; then
+    echo -e "${RED}✗ The persisted channel does not recognize the current ECTA admin identity.${NC}"
+    echo -e "${YELLOW}  The peer ledger may have been created with older organization certificates. Reconcile the Fabric identities or reset the local Fabric volumes before deploying.${NC}"
+    echo "$DEPLOYED_QUERY"
+    exit 1
+fi
+
+if echo "$DEPLOYED_QUERY" | grep -q "Version:"; then
+    CHAINCODE_INFO="$DEPLOYED_QUERY"
     CURRENT_VERSION=$(echo "$CHAINCODE_INFO" | grep -oP 'Version: \K[0-9.]+' || echo "unknown")
     CURRENT_SEQUENCE=$(echo "$CHAINCODE_INFO" | grep -oP 'Sequence: \K[0-9]+' || echo "unknown")
-    
-    echo -e "${YELLOW}⚠ Chaincode already deployed: v${CURRENT_VERSION}, sequence ${CURRENT_SEQUENCE}${NC}"
-    echo -e "${YELLOW}  Wiping blockchain and redeploying with simple 'coffee' label...${NC}"
-    echo ""
-    
-    # Determine compose command
-    if docker compose version &> /dev/null 2>&1; then
-        COMPOSE_CMD="docker compose"
-    else
-        COMPOSE_CMD="docker-compose"
+    DEPLOYED_SOURCE_HASH=$(cat "$CHAINCODE_DIR/.last_deployed" 2>/dev/null || echo "")
+    CURRENT_SOURCE_HASH=$(chaincode_source_hash)
+
+    if [ "$CURRENT_VERSION" = "$VERSION" ] && \
+       [ "$CURRENT_SEQUENCE" = "$SEQUENCE" ] && \
+       [ -n "$DEPLOYED_SOURCE_HASH" ] && \
+       [ "$CURRENT_SOURCE_HASH" = "$DEPLOYED_SOURCE_HASH" ]; then
+        echo -e "${GREEN}✓ Chaincode definition and source are unchanged; leaving existing ledger and database volumes intact.${NC}"
+        exit 0
     fi
-    
-    # Wipe everything
-    echo -e "${YELLOW}Stopping and removing all containers with volumes...${NC}"
-    $COMPOSE_CMD -f "$COMPOSE_FILE" down -v
-    sleep 5
-    
-    echo -e "${YELLOW}Restarting blockchain network...${NC}"
-    echo -e "${BLUE}  Please wait, this will take 2-3 minutes...${NC}"
-    
-    # Start in proper order
-    $COMPOSE_CMD -f "$COMPOSE_FILE" up -d postgres redis
-    sleep 10
-    $COMPOSE_CMD -f "$COMPOSE_FILE" up -d couchdb.ecta couchdb.ecx couchdb.banks couchdb.nbe couchdb.customs couchdb.shipping
-    sleep 10
-    $COMPOSE_CMD -f "$COMPOSE_FILE" up -d orderer.cecbs.et
-    sleep 30
-    $COMPOSE_CMD -f "$COMPOSE_FILE" up -d peer0.ecta.cecbs.et peer0.ecx.cecbs.et peer0.banks.cecbs.et peer0.nbe.cecbs.et peer0.customs.cecbs.et peer0.shipping.cecbs.et
-    sleep 20
-    
-    # Recreate channel
-    echo -e "${YELLOW}Recreating channel...${NC}"
-    "$REPO_ROOT/scripts/create-channel-docker.sh" || {
-        echo -e "${RED}✗ Failed to recreate channel${NC}"
-        exit 1
-    }
-    
-    echo -e "${GREEN}✓ Blockchain wiped and restarted${NC}"
-    echo -e "${BLUE}➜ Proceeding with fresh deployment${NC}"
-    
-    # Clear CURRENT_SEQUENCE since we now have a fresh blockchain
-    CURRENT_SEQUENCE=""
-    
+
+    echo -e "${RED}✗ Existing chaincode does not match the current source/version marker.${NC}"
+    echo -e "${YELLOW}  Automatic redeployment is stopped to protect Fabric ledger and application database volumes.${NC}"
+    echo -e "${YELLOW}  Deploy a Fabric lifecycle upgrade, or explicitly reset only the Fabric volumes before a fresh deployment.${NC}"
+    exit 1
 else
     echo -e "${YELLOW}⚠ No chaincode deployed - proceeding with fresh deployment${NC}"
 fi

@@ -229,7 +229,7 @@ Individual Application
 
 3. **NBE** approves allocation:
    - Allocation Number: `NBE-FX-20261104001`
-   - Exchange Rate: 1 USD = 57.50 ETB
+   - Exchange Rate: 1 USD = 57.50 ETB (fixed test-fixture value, not a live quote)
    - Birr Amount: 316,250 ETB
    - Valid for: 60 days
    - Status: `REQUESTED` → `ALLOCATED`

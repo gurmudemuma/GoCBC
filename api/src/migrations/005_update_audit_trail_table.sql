@@ -10,6 +10,9 @@ ALTER TABLE audit_trail ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CU
 ALTER TABLE audit_trail ADD COLUMN IF NOT EXISTS blockchain_tx_id VARCHAR(255);
 ALTER TABLE audit_trail ADD COLUMN IF NOT EXISTS reason TEXT;
 ALTER TABLE audit_trail ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}';
+ALTER TABLE audit_trail ADD COLUMN IF NOT EXISTS old_value JSONB;
+ALTER TABLE audit_trail ADD COLUMN IF NOT EXISTS new_value JSONB;
+ALTER TABLE audit_trail ADD COLUMN IF NOT EXISTS ip_address VARCHAR(45);
 
 -- Add IP address for security tracking (already exists in base schema)
 -- ALTER TABLE audit_trail ADD COLUMN IF NOT EXISTS ip_address VARCHAR(45);

@@ -271,6 +271,7 @@ export function resolveNotificationDestination(
       return portalRoot;
     case 'ecx_lot':
       if (role === 'ECX' || role === 'ADMIN') return '/portals/ecx?tab=0';
+      if (role === 'ECTA') return '/portals/ecta?tab=3';
       return portalRoot;
     case 'swift':
       if (role === 'BANKS' || role === 'ADMIN') return '/portals/banks?tab=4';

@@ -18,6 +18,7 @@ import { dedupeById, isValidLC } from '../utils/dataFilters';
 import { body, param } from 'express-validator';
 import { resolveDocumentPath } from '../utils/fileUtils';
 import { validateBankAccount, validateBIC } from '../utils/fieldValidation';
+import { requireServiceCharge } from '../services/serviceChargeService';
 
 /** Field validation 2026-11-16: BIC must be 8/11 chars (ISO 9362). */
 const bicValidator = (field: string, label: string) =>
@@ -1187,6 +1188,15 @@ router.post('/forex/:forexID/reject',
 router.post('/lc/issue',
   authMiddleware,
   requireRole(['BANKS', 'BANK_ADMIN']),  // ✅ Only banks can issue LCs
+  requireServiceCharge(async (req) => {
+    const lcId = String(req.body.lcID || req.body.lcId || '');
+    let payerId = String(req.body.exporterID || req.body.exporterId || '');
+    if (!payerId && lcId) {
+      const lc = await dbService.get('SELECT exporter_id FROM letters_of_credit WHERE lc_id = $1', [lcId]);
+      payerId = lc?.exporter_id || '';
+    }
+    return { serviceCode: 'BANK_LC_ISSUANCE', referenceId: lcId, payerId };
+  }),
   async (req: Request, res: Response) => {
     try {
       const user = (req as any).user;
@@ -1625,6 +1635,10 @@ router.post('/lc/:lcID/issue',
     body('terms').notEmpty().withMessage('LC terms are required'),
   ],
   validateRequest,
+  requireServiceCharge(async (req) => {
+    const lc = await dbService.get('SELECT exporter_id FROM letters_of_credit WHERE lc_id = $1', [req.params.lcID]);
+    return { serviceCode: 'BANK_LC_ISSUANCE', referenceId: String(req.params.lcID), payerId: lc?.exporter_id || '' };
+  }),
   async (req: Request, res: Response) => {
     try {
       const { lcID } = req.params;
@@ -2336,6 +2350,11 @@ router.post('/lc/:lcID/amend',
     body('amendmentReason').notEmpty().withMessage('Amendment reason is required'),
   ],
   validateRequest,
+  requireServiceCharge(async (req) => {
+    const lc = await dbService.get('SELECT exporter_id FROM letters_of_credit WHERE lc_id = $1', [req.params.lcID]);
+    const amendmentRef = String(req.body.serviceChargeReference || req.body.amendmentReason || '').trim();
+    return { serviceCode: 'BANK_LC_AMENDMENT', referenceId: `${req.params.lcID}:${amendmentRef}`, payerId: lc?.exporter_id || '' };
+  }),
   async (req: Request, res: Response) => {
     try {
       const { lcID } = req.params;
@@ -2662,6 +2681,7 @@ router.get('/lc', async (req, res) => {
             ...(lc.lc_number && lc.lc_number !== lc.lc_id ? (docsByLC.get(lc.lc_number) || []) : []),
             ...(lc.contract_id ? (docsByLC.get(lc.contract_id) || []) : []),
           ]),
+          ledgerDocuments: [],
           customsClearanceStatus: clearedContracts.has(lc.contract_id) ? 'CLEARED' : '',
           customsCleared: clearedContracts.has(lc.contract_id),
           amendments: [],
@@ -2685,7 +2705,9 @@ router.get('/lc', async (req, res) => {
           statusReconciled = true;
           const toHeal: Array<{ lcId: string; chainStatus: string }> = [];
           for (const row of lcData) {
-            const chainStatus = ledgerStatuses.get(row.lcId) || '';
+            const ledgerState = ledgerStatuses.get(row.lcId);
+            const chainStatus = ledgerState?.status || '';
+            if (ledgerState) row.ledgerDocuments = ledgerState.documents;
             if (chainStatus && chainStatus !== row.status) {
               statusMismatches++;
               row.status = chainStatus; // show the ledger truth now
@@ -5125,8 +5147,9 @@ async function autoHealLCStatus(lcID: string, blockchainStatus: string): Promise
  * while the ledger says SETTLED — live on LC-BVER-20261116162737.
  *
  * One QueryAllLCs chain call (CouchDB rich query, limit 1000) returns
- * every ledger LC, so the whole list is reconciled with a single chain
- * read — never one call per row. The read is bounded: if the ledger
+ * every ledger LC, so the list's statuses and submitted document IDs
+ * are reconciled with a single chain read — never one call per row.
+ * The read is bounded: if the ledger
  * does not answer within LC_RECONCILE_TIMEOUT_MS the caller falls back
  * to the PG statuses (today's behaviour) and logs, so a slow or
  * mid-deploy chaincode can never hang the list. Rows the ledger does
@@ -5142,7 +5165,7 @@ async function autoHealLCStatus(lcID: string, blockchainStatus: string): Promise
 const LC_RECONCILE_TIMEOUT_MS = 10000;
 const LC_RECONCILE_HEAL_CAP = 50;
 
-async function fetchLedgerLcStatusMap(): Promise<Map<string, string> | null> {
+async function fetchLedgerLcStatusMap(): Promise<Map<string, { status: string; documents: string[] }> | null> {
   try {
     const result = await Promise.race([
       fabricService.queryAllLCs(),
@@ -5158,11 +5181,19 @@ async function fetchLedgerLcStatusMap(): Promise<Map<string, string> | null> {
       }
       return null;
     }
-    const map = new Map<string, string>();
+    const map = new Map<string, { status: string; documents: string[] }>();
     for (const lc of (result as any).data) {
       const id = lc?.lcId || lc?.LCID || lc?.LcId || lc?.id || '';
       const status = lc?.status || lc?.Status || '';
-      if (id && status) map.set(id, status);
+      const rawDocuments = lc?.documents || lc?.Documents || [];
+      const documents = Array.isArray(rawDocuments)
+        ? rawDocuments
+            .map((document: any) => typeof document === 'string'
+              ? document
+              : document?.documentId || document?.documentID || document?.id || '')
+            .filter((documentId: string) => typeof documentId === 'string' && documentId.length > 0)
+        : [];
+      if (id && status) map.set(id, { status, documents });
     }
     logger.info(`[BANKING] 🔗 LC status reconciliation: ${map.size} ledger LCs loaded`);
     return map;
@@ -5267,12 +5298,11 @@ async function recordLCExaminationTrace(opts: {
  * gate — the S2 gate, extracted so both callers of ExamineLCDocuments
  * enforce the SAME rule. The chaincode checks only the LC status; it
  * cannot see the PG documents, so the gate must live in the API.
- * Rule, over the same attached-document set the LC detail endpoint
- * returns (LC + CONTRACT + SHIPMENT + CUSTOMS rows for the LC's
- * contract): no documents at all -> refuse; compliant=true -> every
- * attached document must be verified/approved/compliant;
- * compliant=false -> at least one attached document must have a
- * terminal examination outcome (verified or rejected).
+ * Rule, over active SHIPMENT documents whose IDs were submitted to the
+ * LC on the ledger: a linked shipment and submitted documents are both
+ * required; compliant=true -> every submitted document must be
+ * verified/approved/compliant; compliant=false -> at least one submitted
+ * document must have a terminal examination outcome (verified/rejected).
  * Returns { ok: true, docs } or { ok: false, status, error } with the
  * error shaped exactly like the examine-documents route used to return
  * inline (same codes/messages/hints), so existing callers keep their
@@ -5295,23 +5325,73 @@ async function checkLCExamineGate(
       [lcID]
     );
     const gateContractId = lcRow?.contract_id || '';
-    const docs: any[] = gateContractId
-      ? await dbService.all(`
+    if (!gateContractId) {
+      return {
+        ok: false,
+        status: 400,
+        error: {
+          code: 'SHIPMENT_REQUIRED',
+          message: 'Cannot examine LC documents before a shipment is registered for this contract',
+          hint: 'The exporter must create a shipment and submit its LC documents to the bank first.',
+        },
+      };
+    }
+
+    const shipments: any[] = await dbService.all(
+      `SELECT shipment_id FROM shipments WHERE contract_id = $1`,
+      [gateContractId]
+    );
+    if (shipments.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        error: {
+          code: 'SHIPMENT_REQUIRED',
+          message: 'Cannot examine LC documents before a shipment is registered for this contract',
+          hint: 'The exporter must create a shipment and submit its LC documents to the bank first.',
+        },
+      };
+    }
+
+    const ledgerLC = await fabricService.queryChaincode('ReadLC', [lcID]);
+    if (!ledgerLC.success || !ledgerLC.data) {
+      return {
+        ok: false,
+        status: 500,
+        error: {
+          code: 'EXAMINATION_GATE_ERROR',
+          message: 'Could not confirm which LC documents were submitted to the bank; try again',
+        },
+      };
+    }
+    const rawSubmittedDocuments = ledgerLC.data.documents || ledgerLC.data.Documents || [];
+    const submittedDocumentIds = Array.isArray(rawSubmittedDocuments)
+      ? rawSubmittedDocuments
+          .map((document: any) => typeof document === 'string'
+            ? document
+            : document?.documentId || document?.documentID || document?.id || '')
+          .filter((documentId: string) => typeof documentId === 'string' && documentId.length > 0)
+      : [];
+    if (submittedDocumentIds.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        error: {
+          code: 'LC_DOCUMENTS_NOT_SUBMITTED',
+          message: 'No shipment documents have been submitted to the bank for this LC',
+          hint: 'The exporter must use Submit LC Documents on the shipment before bank examination can begin.',
+        },
+      };
+    }
+
+    const docs: any[] = await dbService.all(`
         SELECT document_id, document_type, verification_status, entity_type
         FROM documents
         WHERE status = 'active'
-          AND (
-            (entity_type = 'LC' AND entity_id = $1)
-            OR (entity_type = 'CONTRACT' AND entity_id = $2)
-            OR (entity_type = 'SHIPMENT' AND entity_id IN (
-                 SELECT shipment_id FROM shipments WHERE contract_id = $2
-            ))
-            OR (entity_type = 'CUSTOMS_DECLARATION' AND entity_id IN (
-                 SELECT declaration_number FROM customs_declarations WHERE contract_id::text = $2
-            ))
-          )
-      `, [lcID, gateContractId])
-      : [];
+          AND entity_type = 'SHIPMENT'
+          AND entity_id = ANY($1::text[])
+          AND document_id = ANY($2::text[])
+      `, [shipments.map((shipment: any) => shipment.shipment_id), submittedDocumentIds]);
     if (docs.length === 0) {
       return {
         ok: false,
@@ -5319,7 +5399,7 @@ async function checkLCExamineGate(
         error: {
           code: 'NO_DOCUMENTS_TO_EXAMINE',
           message: 'Cannot examine documents: no documents are attached to this LC',
-          hint: 'Upload and verify the LC documents before examination (Document Examination tab \u2192 per-document Approve)',
+          hint: 'The exporter must submit active shipment documents from the shipment workflow before bank examination can begin.',
         },
       };
     }
@@ -5382,6 +5462,10 @@ router.post('/lc/:lcID/examine-documents',
     body('compliant').isBoolean().withMessage('Compliance status is required'),
   ],
   validateRequest,
+  requireServiceCharge(async (req) => {
+    const lc = await dbService.get('SELECT exporter_id FROM letters_of_credit WHERE lc_id = $1', [req.params.lcID]);
+    return { serviceCode: 'BANK_DOCUMENT_EXAMINATION', referenceId: String(req.params.lcID), payerId: lc?.exporter_id || '' };
+  }),
   async (req: Request, res: Response) => {
     try {
       const { lcID } = req.params;

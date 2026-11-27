@@ -65,6 +65,7 @@ import {
   ErrorOutline,
   Pending,
   Assessment,
+  AttachMoney,
   People,
   InsertDriveFile,
   WarningAmber,
@@ -126,6 +127,7 @@ import { usePortalLiveRefresh, type LiveNotificationRow } from '@/utils/useLiveN
 import { DocumentManagementPanel } from '@/components/documents';
 import BlockchainSignatureVerification from '@/components/documents/BlockchainSignatureVerification';
 import { BlockchainStatusIcon, BlockchainTxChip, BlockchainBadge } from '@/components/blockchain';
+import ServiceChargesPanel from './ServiceChargesPanel';
 
 
 const contractRejectionFields = [
@@ -223,7 +225,34 @@ interface ExporterApplication {
   ecta_license_number?: string;
   license_expiry_date?: string;
   documents?: string | any[];  // JSON string or parsed array of document metadata
+  registration_fee_required?: boolean;
+  registration_fee_invoice_id?: string | null;
+  registration_fee_status?: 'PENDING_PAYMENT' | 'PAYMENT_SUBMITTED' | 'PAID' | 'REJECTED' | 'CANCELLED' | null;
+  registration_fee_payment_reference?: string | null;
+  registration_fee_amount?: number | null;
+  registration_fee_currency?: string | null;
 }
+
+const applicationHasRegistrationFee = (application?: ExporterApplication | null) =>
+  Boolean(application && (
+    application.registration_fee_required ||
+    application.registration_fee_invoice_id ||
+    application.registration_fee_status
+  ));
+
+const applicationRegistrationFeeVerified = (application?: ExporterApplication | null) =>
+  !applicationHasRegistrationFee(application) || application?.registration_fee_status === 'PAID';
+
+const registrationFeeStatus = (application: ExporterApplication) => {
+  if (!applicationHasRegistrationFee(application)) return { label: 'Not required', color: 'default' as const };
+  switch (application.registration_fee_status) {
+    case 'PAID': return { label: 'Verified', color: 'success' as const };
+    case 'PAYMENT_SUBMITTED': return { label: 'Reference submitted', color: 'warning' as const };
+    case 'REJECTED': return { label: 'Reference rejected', color: 'error' as const };
+    case 'PENDING_PAYMENT': return { label: 'Awaiting reference', color: 'warning' as const };
+    default: return { label: 'Invoice missing', color: 'warning' as const };
+  }
+};
 
 /**
  * Live-refresh relevance (2026-11-19): notification types whose
@@ -234,6 +263,7 @@ interface ExporterApplication {
 const ECTA_LIVE_TYPES = new Set([
   'contract_registered', 'contract_approved', 'contract_rejected', 'contract_resubmitted',
   'application_approved', 'application_rejected',
+  'ecx_lot_released',
   'inspection_passed', 'inspection_failed', 'inspection_required', 'inspection_completed',
   'shipment_created', 'shipment_status_updated', 'shipment_delivered',
   'customs_submitted', 'customs_inspection_started', 'customs_rejected', 'customs_cleared',
@@ -571,6 +601,7 @@ const ECTAPortal: React.FC = () => {
       // ?tab=7/?tab=8 link can never be mistaken for the new tabs.
       { index: 9, label: 'Post-Delivery Audits', icon: <CheckCircle sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ADMIN', 'ECTA Officer'] },
       { index: 10, label: 'Phytosanitary Certificates', icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ADMIN', 'Quality Inspector', 'Lab Analyst', 'ECTA Officer', 'ECTA_SUPERVISOR', 'ECTA_INSPECTOR'] },
+      { index: 11, label: 'Service Charges', icon: <AttachMoney sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_ADMIN', 'ADMIN'] },
     ];
     
     // Super Admin sees all tabs
@@ -685,6 +716,10 @@ const ECTAPortal: React.FC = () => {
         if (appsData && Array.isArray(appsData)) {
           console.log(`[ECTA] ✅ Pending applications loaded: ${appsData.length} items (${performance.now().toFixed(0)}ms)`);
           setApplications(appsData);
+          setSelectedApplication((current) => {
+            if (!current) return current;
+            return appsData.find((item: ExporterApplication) => item.application_id === current.application_id) || current;
+          });
           mergeApplications(appsData);
         } else {
           console.warn('[ECTA] ⚠️ Pending applications response has no valid data');
@@ -947,6 +982,10 @@ ${action === 'suspend' ?
 
   const handleApproveApplication = async () => {
     if (!selectedApplication) return;
+    if (!applicationRegistrationFeeVerified(selectedApplication)) {
+      showError('Registration fee not verified', 'Review and verify the submitted transfer in ECTA Portal → Service Charges before approving this application.');
+      return;
+    }
 
     // Validation fix (2026-11-13): the IDs are server-minted in this
     // format, but the officer can edit them — a malformed ID used to
@@ -1258,8 +1297,22 @@ Contact system administrator if the issue persists.`,
         { label: 'Region', value: application.region || 'Addis Ababa' },
         { label: 'Submitted Date', value: new Date(application.submitted_at).toLocaleDateString() },
         { label: 'Status', value: application.status.toUpperCase() },
+        { label: 'Exporter Registration Fee', value: registrationFeeStatus(application).label },
       ],
       prerequisites: [
+        {
+          label: 'Exporter Registration Fee',
+          status: !applicationHasRegistrationFee(application) || application.registration_fee_status === 'PAID'
+            ? 'PASSED'
+            : application.registration_fee_status === 'PAYMENT_SUBMITTED' ? 'WARNING' : 'FAILED',
+          details: !applicationHasRegistrationFee(application)
+            ? 'No registration fee is configured for this application.'
+            : application.registration_fee_status === 'PAID'
+              ? 'Transfer verified by ECTA.'
+              : application.registration_fee_status === 'PAYMENT_SUBMITTED'
+                ? `Transfer reference ${application.registration_fee_payment_reference || ''} is awaiting ECTA verification in Service Charges.`
+                : 'A transfer reference must be submitted and verified before approval.',
+        },
         {
           label: 'Minimum Capital Requirement',
           status: (() => {
@@ -1717,7 +1770,6 @@ The exporter can reapply once all requirements are met.`,
       const response = await api.post(`/quality/inspections/${inspectionId}/issue-permit`, {
         exportPermitNo,
         issuedBy: 'ECTA Export Permit Office',
-        autoCreateCustomsDeclaration: true, // Auto-trigger customs workflow
       });
       
       if (response.data.success) {
@@ -1781,6 +1833,10 @@ The exporter can reapply once all requirements are met.`,
   // does NOT open with invented IDs — the officer sees the error.
   const generateApprovalData = async (app?: ExporterApplication) => {
     const application = app ?? selectedApplication;
+    if (!applicationRegistrationFeeVerified(application)) {
+      showError('Registration fee not verified', 'Review and verify the submitted transfer in ECTA Portal → Service Charges before approving this application.');
+      return;
+    }
     try {
       const response = await api.get('/exporters/exporter-applications/approval-ids');
       if (!response.data?.success) throw new Error(response.data?.error?.message || 'Failed to generate approval IDs');
@@ -1795,6 +1851,7 @@ The exporter can reapply once all requirements are met.`,
         bankBranch: application?.bank_branch || '',
         bankBranchCode: application?.bank_branch_code || '',
       });
+      if (application) setSelectedApplication(application);
       setApproveDialogOpen(true);
     } catch (error: any) {
       showError('Approval IDs Unavailable', error?.response?.data?.error?.message || error?.message || 'Could not generate the exporter ID and licence number. Please try again.');
@@ -2073,13 +2130,14 @@ The exporter can reapply once all requirements are met.`,
               <Table>
                 <TableHead>
                   <TableRow>
-                    <TableCell width="15%">Application ID</TableCell>
-                    <TableCell width="20%">Company Name</TableCell>
-                    <TableCell width="15%">Contact Person</TableCell>
-                    <TableCell width="18%">Email</TableCell>
-                    <TableCell width="12%">Capital (ETB)</TableCell>
-                    <TableCell width="10%">Submitted</TableCell>
-                    <TableCell width="10%" align="right">Actions</TableCell>
+                    <TableCell width="13%">Application ID</TableCell>
+                    <TableCell width="17%">Company Name</TableCell>
+                    <TableCell width="13%">Contact Person</TableCell>
+                    <TableCell width="17%">Email</TableCell>
+                    <TableCell width="11%">Capital (ETB)</TableCell>
+                    <TableCell width="9%">Submitted</TableCell>
+                    <TableCell width="11%">Registration Fee</TableCell>
+                    <TableCell width="9%" align="right">Actions</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -2091,6 +2149,12 @@ The exporter can reapply once all requirements are met.`,
                       <TableCell>{application.email}</TableCell>
                       <TableCell>{formatCurrency(parseFloat(application.capital_requirement), 'ETB')}</TableCell>
                       <TableCell>{formatDate(application.submitted_at)}</TableCell>
+                      <TableCell>
+                        {(() => {
+                          const fee = registrationFeeStatus(application);
+                          return <Chip size="small" color={fee.color} label={fee.label} />;
+                        })()}
+                      </TableCell>
                       <TableCell>
                         <Tooltip title="View Details">
                           <IconButton
@@ -2108,17 +2172,20 @@ The exporter can reapply once all requirements are met.`,
                             the gate holds for any row that arrives here. */}
                         {application.status === 'pending' ? (
                           <>
-                        <Tooltip title="Approve">
-                          <IconButton
-                            size="small"
-                            color="success"
-                            onClick={() => {
-                              setSelectedApplication(application);
-                              generateApprovalData(application);
-                            }}
-                          >
-                            <CheckCircle />
-                          </IconButton>
+                        <Tooltip title={applicationRegistrationFeeVerified(application) ? 'Approve' : 'Verify the registration fee in Service Charges before approval'}>
+                          <span>
+                            <IconButton
+                              size="small"
+                              color="success"
+                              disabled={!applicationRegistrationFeeVerified(application)}
+                              onClick={() => {
+                                setSelectedApplication(application);
+                                generateApprovalData(application);
+                              }}
+                            >
+                              <CheckCircle />
+                            </IconButton>
+                          </span>
                         </Tooltip>
                         <Tooltip title="Reject">
                           <IconButton
@@ -3276,6 +3343,9 @@ The exporter can reapply once all requirements are met.`,
             <PhytosanitaryCertificates />
           </Box>
         </PortalTabPanel>
+        <PortalTabPanel value={tabValue} index={11}>
+          <ServiceChargesPanel portal="ECTA" active={tabValue === 11} onInvoiceReviewed={loadData} />
+        </PortalTabPanel>
       </Box>
 
       {/* Register Exporter Dialog */}
@@ -3457,7 +3527,7 @@ The exporter can reapply once all requirements are met.`,
           <DangerButton brand="ECTA" onClick={() => setRejectDialogOpen(true)}>
             Reject
           </DangerButton>
-          <PrimaryButton brand="ECTA" onClick={() => setApproveConfirmOpen(true)}>
+          <PrimaryButton brand="ECTA" disabled={!applicationRegistrationFeeVerified(selectedApplication)} onClick={() => setApproveConfirmOpen(true)}>
             Approve
           </PrimaryButton>
         
@@ -3465,6 +3535,32 @@ The exporter can reapply once all requirements are met.`,
 
           {selectedApplication && (
             <Stack spacing={2.5}>
+
+              {applicationHasRegistrationFee(selectedApplication) && (() => {
+                const fee = registrationFeeStatus(selectedApplication);
+                return (
+                  <Alert
+                    severity={selectedApplication.registration_fee_status === 'PAID' ? 'success' : 'warning'}
+                    action={selectedApplication.registration_fee_status === 'PAYMENT_SUBMITTED' ? (
+                      <Button color="inherit" size="small" onClick={() => { setSelectedApplication(null); setTabValue(11); }}>
+                        Review transfer
+                      </Button>
+                    ) : undefined}
+                  >
+                    <strong>Exporter registration fee: {fee.label}</strong>
+                    {selectedApplication.registration_fee_status === 'PAYMENT_SUBMITTED'
+                      ? ' — verify the transfer reference in the Service Charges tab before approving.'
+                      : selectedApplication.registration_fee_status === 'PAID'
+                        ? ' — verified; approval can proceed.'
+                        : ' — approval remains unavailable until the transfer is verified.'}
+                    {selectedApplication.registration_fee_payment_reference && (
+                      <Box component="span" sx={{ display: 'block', mt: 0.5 }}>
+                        Transfer reference: {selectedApplication.registration_fee_payment_reference}
+                      </Box>
+                    )}
+                  </Alert>
+                );
+              })()}
 
               {/* Company Information */}
               <Paper elevation={0} sx={{ borderRadius: 2, overflow: 'hidden', border: '1px solid #e0e0e0' }}>
@@ -3607,7 +3703,7 @@ The exporter can reapply once all requirements are met.`,
           <GhostButton brand="ECTA" onClick={() => setApproveConfirmOpen(false)}>
             Cancel
           </GhostButton>
-          <PrimaryButton brand="ECTA" onClick={() => { setApproveConfirmOpen(false); generateApprovalData(); }}>
+          <PrimaryButton brand="ECTA" disabled={!applicationRegistrationFeeVerified(selectedApplication)} onClick={() => { setApproveConfirmOpen(false); generateApprovalData(); }}>
             Yes, Approve
           </PrimaryButton>
         
@@ -3682,7 +3778,8 @@ The exporter can reapply once all requirements are met.`,
               // Field validation 2026-11-16: it must also fit the bank.
               !approvalData.bankAccountNumber ||
               !validateBankAccount(approvalData.bankName, approvalData.bankAccountNumber).valid ||
-              !approvalData.bankBranch
+              !approvalData.bankBranch ||
+              !applicationRegistrationFeeVerified(selectedApplication)
             }
           >
             Approve & Register
@@ -4144,11 +4241,12 @@ The exporter can reapply once all requirements are met.`,
           setSelectedApplication(null);
         }}
         data={validationData}
+        approveDisabled={!applicationRegistrationFeeVerified(selectedApplication)}
+        approveDisabledReason="Verify the submitted registration transfer in ECTA Portal → Service Charges before approving this application."
         onApprove={(notes) => {
           // After viewing details and documents, open approve dialog
           if (selectedApplication) {
-            generateApprovalData();
-            setApproveDialogOpen(true);
+            void generateApprovalData(selectedApplication);
           }
           setValidationDialogOpen(false);
         }}

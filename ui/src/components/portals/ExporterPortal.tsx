@@ -37,6 +37,7 @@ import { createOrganizationTheme } from '@/theme/organizationThemes';
 import BankSelect from '@/components/common/BankSelect';
 import PhoneInput from '@/components/common/PhoneInput';
 import { bankAccountHelperText, validateBankAccount, validateBIC, validatePhoneNumber } from '@/utils/fieldValidation';
+import { ALL_BANKS } from '@/utils/banks';
 // DocumentUploadDialog removed - using simple file input instead
 // Commented out until @mui/lab is installed
 // import {
@@ -121,6 +122,7 @@ import SWIFTMessagesViewWrapper from '@/components/exporter/SWIFTMessagesViewWra
 import { DocumentManagementPanel } from '@/components/documents';
 import BlockchainSignatureVerification from '@/components/documents/BlockchainSignatureVerification';
 import { BlockchainStatusIcon, BlockchainTxChip, BlockchainBadge } from '@/components/blockchain';
+import ServiceChargesPanel from './ServiceChargesPanel';
 
 interface ExporterProfile {
   exporterId: string;
@@ -129,6 +131,7 @@ interface ExporterProfile {
   licenseStatus: 'ACTIVE' | 'SUSPENDED' | 'REVOKED' | 'EXPIRED' | 'PENDING';
   licenseExpiryDate: string;
   bankName?: string;
+  bankAccountNumber?: string;
   bankBranch?: string;
   bankBranchCode?: string;
   capitalRequirement: number;
@@ -141,6 +144,9 @@ interface ExportContract {
   nbeReferenceNumber: string;
   buyerName: string;
   buyerCountry: string;
+  portOfLoading?: string;
+  portOfDestination?: string;
+  specialInstructions?: string;
   origin?: string;
   buyerBank?: string;        // Issuing bank (buyer's bank)
   exporterBank?: string;     // Advising bank (exporter's bank)
@@ -317,6 +323,12 @@ interface ShipmentStatus {
   transportMode?: TransportMode;
   billOfLading?: string;
   vesselName?: string;
+  shippingLine?: string;
+  containerType?: 'DRY' | 'REEFER' | 'OPEN_TOP';
+  departurePort?: string;
+  destinationPort?: string;
+  estimatedDeparture?: string;
+  specialInstructions?: string;
   currentLocation?: string;
   estimatedArrival?: string;
 }
@@ -385,6 +397,8 @@ const ExporterPortal: React.FC = () => {
   const [allLCStatuses, setAllLCStatuses] = useState<LCStatus[]>([]);
   const [shipments, setShipments] = useState<ShipmentStatus[]>([]);
   const [allShipments, setAllShipments] = useState<ShipmentStatus[]>([]);
+  const [shippingBookings, setShippingBookings] = useState<any[]>([]);
+  const [shippingBookingsLoaded, setShippingBookingsLoaded] = useState(false);
   const [payments, setPayments] = useState<PaymentStatus[]>([]);
   const [allPayments, setAllPayments] = useState<PaymentStatus[]>([]);
   const [shipmentsWithPermits, setShipmentsWithPermits] = useState<Set<string>>(new Set());
@@ -423,6 +437,8 @@ const ExporterPortal: React.FC = () => {
   const [selectedShipmentForPostDelivery, setSelectedShipmentForPostDelivery] = useState<ShipmentStatus | null>(null);
   const [isSubmittingCustoms, setIsSubmittingCustoms] = useState(false);
   const [isBookingShipping, setIsBookingShipping] = useState(false);
+  const [isLoadingShippingBooking, setIsLoadingShippingBooking] = useState(false);
+  const [isLoadingPaymentDetails, setIsLoadingPaymentDetails] = useState(false);
   const [isInitiatingPayment, setIsInitiatingPayment] = useState(false);
   const [isSubmittingLCDocuments, setIsSubmittingLCDocuments] = useState(false);
   // Reports tab (tab 6) — controlled inputs for the real export endpoint
@@ -498,6 +514,9 @@ const ExporterPortal: React.FC = () => {
   // name field.
   const [editingBuyerId, setEditingBuyerId] = useState('');
   const [isEditMode, setIsEditMode] = useState(false); // Track if editing existing contract
+  const [editingOriginalContract, setEditingOriginalContract] = useState<Record<string, any> | null>(null);
+  const [loadingContractEditId, setLoadingContractEditId] = useState<string | null>(null);
+  const [existingContractDocuments, setExistingContractDocuments] = useState<any[]>([]);
   
   const [newContract, setNewContract] = useState({
     buyerName: '',
@@ -550,17 +569,6 @@ const ExporterPortal: React.FC = () => {
     bondReferenceRequired: isDirectExport,
   };
 
-  // Forex allocation notification — shown when NBE has allocated forex for the exporter
-  const [forexAllocatedAlert, setForexAllocatedAlert] = useState<{
-    show: boolean;
-    forexId: string;
-    contractId: string;
-    allocatedAmount: number;
-    currency: string;
-    exchangeRate: number;
-    retentionRate?: number;
-  } | null>(null);
-
   // Real forex rate for selected shipment contract
   const [selectedShipmentForexRate, setSelectedShipmentForexRate] = useState<number>(0);
   
@@ -602,10 +610,9 @@ const ExporterPortal: React.FC = () => {
     console.log('[LC DIALOG STATE] lcRequestDialogOpen:', lcRequestDialogOpen, 'selectedContractForLC:', selectedContractForLC?.contractId);
   }, [lcRequestDialogOpen, selectedContractForLC]);
 
-  // ?tab=<index> deep-link from global search results (all 7 tabs are
-  // visible to every exporter, so the full 0–6 range is valid). Old links
-  // to the moved Audit Trail tab (7) redirect to Settings.
-  useTabFromQuery(setTabValue, [0, 1, 2, 3, 4, 5, 6], {
+  // ?tab=<index> deep-link from global search results. Index 7 remains
+  // reserved for the former Audit Trail tab; Service Charges uses 8.
+  useTabFromQuery(setTabValue, [0, 1, 2, 3, 4, 5, 6, 8], {
     7: '/settings?section=system',
   }, 'exporter');
 
@@ -665,8 +672,13 @@ const ExporterPortal: React.FC = () => {
     setShipmentsWithPermits(permitted);
   }, [shipments, exportPermits]);
   
-  const loadCustomsDeclarations = async (token: string | null) => {
-    if (!token) return;
+  const normalizeShipmentKey = (shipmentId: unknown) =>
+    String(shipmentId || '').replace(/[_\s-]/g, '').toUpperCase();
+  const hasCustomsDeclaration = (shipmentId: string) =>
+    shipmentsWithDeclarations.has(normalizeShipmentKey(shipmentId));
+
+  const loadCustomsDeclarations = async (token: string | null): Promise<any[]> => {
+    if (!token) return [];
     
     try {
       console.log('[EXPORTER] Loading customs declarations from backend...');
@@ -678,31 +690,41 @@ const ExporterPortal: React.FC = () => {
       
       if (response.ok) {
         const result = await response.json();
-        if (result.success && result.data) {
-          // Extract shipment IDs directly from declarations (backend returns camelCase)
-          const declaredShipmentIds = result.data
-            .map((decl: any) => decl.shipmentId)
-            .filter(Boolean);
-          
-          console.log('[EXPORTER] Found declarations for shipments:', declaredShipmentIds);
-          setShipmentsWithDeclarations(new Set(declaredShipmentIds));
-          // Join declarations by shipmentId so the Customs tab and the
-          // dashboard can show the real declaration.status (F18/F24).
-          // Last declaration per shipment wins.
+        const rows = Array.isArray(result.data) ? result.data : [];
+        if (result.success && rows.length > 0) {
+          // The API sorts newest first. Keep the first row for each shipment
+          // so status labels reflect the current declaration, and only mark
+          // active declarations as already submitted (terminal records can
+          // be corrected and resubmitted by the exporter).
           const byShipment = new Map<string, any>();
-          result.data.forEach((decl: any) => {
-            if (decl.shipmentId) byShipment.set(decl.shipmentId, decl);
+          const declaredShipmentIds = new Set<string>();
+          rows.forEach((decl: any) => {
+            const key = normalizeShipmentKey(decl.shipmentId || decl.shipmentID || decl.shipment_id);
+            if (!key) return;
+            if (!byShipment.has(key)) byShipment.set(key, decl);
+            const status = String(decl.status || decl.DeclarationStatus || '').toUpperCase();
+            if (!['REJECTED', 'CANCELLED'].includes(status)) declaredShipmentIds.add(key);
           });
+
+          console.log('[EXPORTER] Found declarations for shipments:', Array.from(declaredShipmentIds));
+          setShipmentsWithDeclarations(declaredShipmentIds);
           setDeclarationsByShipment(byShipment);
+          return rows;
         }
+        setShipmentsWithDeclarations(new Set());
+        setDeclarationsByShipment(new Map());
+        return rows;
       }
+      return [];
     } catch (error) {
       console.error('[EXPORTER] Failed to load customs declarations:', error);
+      return [];
     }
   };
   
   const loadExporterData = async () => {
     console.log('[EXPORTER] 🚀 ========== LOADING ALL DATA FROM BLOCKCHAIN ========== ');
+    setShippingBookingsLoaded(false);
     
     // Get user info from token
     const token = localStorage.getItem('authToken');
@@ -742,6 +764,7 @@ const ExporterPortal: React.FC = () => {
               licenseStatus: exporterData.licenseStatus || 'ACTIVE',
               licenseExpiryDate: exporterData.licenseExpiryDate || '2027-12-31',
               bankName: exporterData.bankName || userInfo?.bankName,
+              bankAccountNumber: exporterData.bankAccountNumber || userInfo?.bankAccountNumber,
               bankBranch: exporterData.bankBranch || userInfo?.bankBranch,
               bankBranchCode: exporterData.bankBranchCode || userInfo?.bankBranchCode,
               capitalRequirement: exporterData.capitalRequirement || 50000000,
@@ -761,6 +784,7 @@ const ExporterPortal: React.FC = () => {
         licenseStatus: 'ACTIVE',
         licenseExpiryDate: '2027-12-31',
         bankName: userInfo?.bankName || 'Commercial Bank of Ethiopia',
+        bankAccountNumber: userInfo?.bankAccountNumber,
         bankBranch: userInfo?.bankBranch || 'Main Branch',
         bankBranchCode: userInfo?.bankBranchCode || 'CBE-001',
         capitalRequirement: 50000000,
@@ -814,6 +838,9 @@ const ExporterPortal: React.FC = () => {
           buyerId: c.buyerId || c.buyerID || c.BuyerID || '',
           buyerName: c.buyerName || c.BuyerName || c.buyerId || c.buyerID || c.BuyerID || 'Unknown',
           buyerCountry: c.buyerCountry || c.BuyerCountry || 'Unknown',
+          portOfLoading: c.portOfLoading || c.PortOfLoading || c.port_of_loading || '',
+          portOfDestination: c.portOfDestination || c.PortOfDestination || c.port_of_destination || c.portOfDischarge || c.PortOfDischarge || c.port_of_discharge || '',
+          specialInstructions: c.specialInstructions || c.SpecialInstructions || c.special_instructions || '',
           origin: c.origin || c.Origin || c.contractOrigin || c.contractOrigin || '',
           buyerBank: buyerBank,
           exporterBank: exporterBank,
@@ -1024,10 +1051,14 @@ const ExporterPortal: React.FC = () => {
             status,
             billOfLading: s.billOfLadingNo || s.billOfLading || s.BillOfLading,
             vesselName: s.vesselName || s.VesselName,
+            shippingLine: s.shippingLine || s.ShippingLine || s.carrier || s.Carrier || s.shipping_line,
+            containerType: s.containerType || s.ContainerType || s.container_type,
+            departurePort: s.departurePort || s.DeparturePort || s.portOfLoading || s.PortOfLoading || s.port_of_loading,
+            destinationPort: s.destinationPort || s.DestinationPort || s.portOfDischarge || s.PortOfDischarge || s.port_of_discharge,
+            estimatedDeparture: s.estimatedDeparture || s.EstimatedDeparture || s.estimatedDepartureDate || s.EstimatedDepartureDate || s.estimated_departure || s.estimated_departure_date,
+            specialInstructions: s.specialInstructions || s.SpecialInstructions || s.special_instructions,
             currentLocation: s.currentLocation || s.CurrentLocation,
             estimatedArrival: s.estimatedArrival || s.EstimatedArrival,
-            departurePort: s.departurePort || s.DeparturePort,
-            destinationPort: s.destinationPort || s.DestinationPort,
             createdAt: s.createdAt || s.CreatedAt || s.timestamp || s.Timestamp,
           };
         });
@@ -1048,49 +1079,32 @@ const ExporterPortal: React.FC = () => {
           quantity: s.quantity || s.Quantity
         })));
         
-        // NOW check forex allocation alert AFTER shipments are loaded
-        // Only show forex alert if there's allocated forex BUT no shipment created yet
-        try {
-          const forexResponse = await apiFetch('/forex', {
-            headers: { 'Authorization': `Bearer ${token}` }
-          });
-          const forexResult = await forexResponse.json();
-          if (forexResult.success && forexResult.data) {
-            const myForex = forexResult.data.filter((f: any) => 
-              (f.exporterId || f.ExporterID) === currentExporterId
-            );
-            
-            const allocated = myForex.find((f: any) => (f.status || f.Status) === 'ALLOCATED');
-            if (allocated) {
-              const allocatedContractId = allocated.contractId || allocated.ContractID;
-              // Check if exporter has already created a shipment for this contract
-              const existingShipment = myShipments.find((s: any) => 
-                (s.contractID || s.contractId) === allocatedContractId
-              );
-              
-              if (!existingShipment) {
-                // Only show alert if no shipment exists yet for this allocated forex
-                console.log(`[EXPORTER] Showing forex alert for contract ${allocatedContractId} - no shipment created yet`);
-                setForexAllocatedAlert({
-                  show: true,
-                  forexId: allocated.forexId || allocated.ForexID,
-                  contractId: allocatedContractId,
-                  allocatedAmount: allocated.allocatedAmount || allocated.AllocatedAmount || 0,
-                  currency: allocated.currency || allocated.Currency || 'USD',
-                  exchangeRate: allocated.exchangeRate || allocated.ExchangeRate || 0,
-                  retentionRate: Number(allocated.retentionRate ?? allocated.RetentionRate) || undefined,
-                });
-              } else {
-                console.log(`[EXPORTER] Shipment already exists for allocated forex contract ${allocatedContractId}, not showing alert`);
-                setForexAllocatedAlert(null); // Dismiss alert if shipment exists
-              }
-            }
-          }
-        } catch (forexError) {
-          console.warn('[EXPORTER] Error checking forex for alert:', forexError);
-        }
     } catch (error) {
       console.warn('Could not load shipments:', error);
+    }
+
+    // Freight bookings are the prerequisite for post-delivery payment.
+    // The exporter-scoped API is the source of truth; fail closed if it
+    // cannot be loaded so an unavailable booking list never unlocks payment.
+    try {
+      if (token) {
+        const bookingsResponse = await apiFetch('/shipping/bookings', {
+          headers: { 'Authorization': `Bearer ${token}` },
+        });
+        const bookingsResult = await bookingsResponse.json();
+        if (!bookingsResponse.ok || !bookingsResult.success || !Array.isArray(bookingsResult.data)) {
+          throw new Error(bookingsResult.error?.message || 'Failed to fetch freight bookings');
+        }
+        setShippingBookings(bookingsResult.data);
+        setShippingBookingsLoaded(true);
+      } else {
+        setShippingBookings([]);
+        setShippingBookingsLoaded(false);
+      }
+    } catch (error) {
+      console.warn('[EXPORTER] Could not load freight bookings:', error);
+      setShippingBookings([]);
+      setShippingBookingsLoaded(false);
     }
 
     // Load Payments for current exporter
@@ -1197,6 +1211,7 @@ const ExporterPortal: React.FC = () => {
     setDraftContractId(''); // Empty - this is a NEW contract replacing rejected one, ID generated on submit
     setIsEditMode(false); // This is a new contract, not an edit
     setContractDocuments([]);
+    setExistingContractDocuments([]);
     setNewContract((current) => ({
       ...current,
       buyerName: contract.buyerName === 'Unknown' ? '' : contract.buyerName,
@@ -1394,13 +1409,103 @@ const ExporterPortal: React.FC = () => {
       console.log('📝 Current state:', { isEditMode, draftContractId, contractDocumentsCount: contractDocuments.length });
       console.log(isEditMode ? '📝 Updating contract...' : '📝 Creating contract...', { profile, newContract, draftContractId, isEditMode });
       
-      if (!profile) {
+      if (!profile && !isEditMode) {
         console.error('Profile not loaded');
         showError('Profile Not Loaded', 'Your exporter profile could not be loaded', 'Please refresh the page and try again');
         return;
       }
       
       const contractId = draftContractId || `CONTRACT${Date.now()}`;
+
+      if (isEditMode) {
+        if (!editingOriginalContract) {
+          showError('Contract Not Loaded', 'The original contract values are unavailable', 'Close the editor and reopen it to load the latest saved contract.');
+          return;
+        }
+
+        const fields: Array<[string, string]> = [
+          ['buyerName', 'buyerName'], ['buyerCompany', 'buyerID'], ['buyerCountry', 'buyerCountry'],
+          ['buyerBank', 'buyerBank'], ['exporterBank', 'exporterBank'], ['buyerEmail', 'buyerEmail'],
+          ['buyerPhone', 'buyerPhone'], ['coffeeType', 'coffeeType'], ['quantity', 'quantity'],
+          ['pricePerKg', 'pricePerKg'], ['currency', 'currency'], ['paymentMethod', 'paymentMethod'],
+          ['incoterm', 'incoterm'], ['portOfLoading', 'portOfLoading'], ['portOfDestination', 'portOfDestination'],
+          ['deliveryDate', 'deliveryDate'], ['eudrRequired', 'eudrRequired'],
+          ['organicCertified', 'organicCertified'], ['fairTradeCertified', 'fairTradeCertified'],
+          ['specialInstructions', 'specialInstructions'],
+        ];
+        const changes: Record<string, any> = {};
+        for (const [formField, apiField] of fields) {
+          if (newContract[formField as keyof typeof newContract] !== editingOriginalContract[formField]) {
+            changes[apiField] = newContract[formField as keyof typeof newContract];
+          }
+        }
+
+        if (Object.keys(changes).length === 0) {
+          showInfo('No Changes to Save', 'This contract already has these values', 'Change at least one field before updating the contract.');
+          return;
+        }
+        if (changes.quantity !== undefined) {
+          const quantity = Number(changes.quantity);
+          if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 10_000_000) {
+            showWarning('Invalid Quantity', 'Quantity must be greater than 0 kg and no more than 10,000,000 kg', 'Enter a positive quantity within the ledger limit');
+            return;
+          }
+          changes.quantity = quantity;
+        }
+        if (changes.pricePerKg !== undefined) {
+          const price = Number(changes.pricePerKg);
+          if (!Number.isFinite(price) || price < 5) {
+            showWarning('Price Below Minimum', 'Price per kg must be at least $5.00', 'Raise the price per kg to $5.00 or more');
+            return;
+          }
+          changes.pricePerKg = price;
+        }
+        if (changes.buyerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(changes.buyerEmail).trim())) {
+          showWarning('Invalid Buyer Email', 'Enter a valid buyer email address', 'The email must look like name@company.com');
+          return;
+        }
+        if (changes.buyerPhone) {
+          const buyerPhoneCheck = validatePhoneNumber(String(changes.buyerPhone));
+          if (!buyerPhoneCheck.valid) {
+            showWarning('Invalid Buyer Phone', buyerPhoneCheck.error || 'Enter a valid buyer phone number', 'Include the country code, e.g. +251911234567');
+            return;
+          }
+        }
+
+        const token = localStorage.getItem('authToken');
+        if (!token) {
+          showError('Authentication Required', 'You are not authenticated', 'Please login again to continue');
+          return;
+        }
+        const response = await apiFetch(`/contracts/${encodeURIComponent(contractId)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify(changes),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+          showError('Contract Update Failed', result.error?.message || 'Failed to update contract', 'Please verify the changed fields and try again');
+          return;
+        }
+
+        setCreateContractDialogOpen(false);
+        setIsEditMode(false);
+        setEditingOriginalContract(null);
+        setDraftContractId('');
+        setEditingBuyerId('');
+        setContractDocuments([]);
+        setExistingContractDocuments([]);
+        await loadExporterData();
+        showSuccess('Contract Updated Successfully', `Contract ${contractId} was updated.`, result.data?.ledgerWarning || 'Only the fields you changed were submitted.');
+        return;
+      }
+
+      const exporterId = profile?.exporterId;
+      if (!exporterId) {
+        showError('Profile Not Loaded', 'Your exporter profile could not be loaded', 'Please refresh the page and try again');
+        return;
+      }
+
       const quantity = parseFloat(newContract.quantity);
       const pricePerKg = parseFloat(newContract.pricePerKg);
 
@@ -1504,7 +1609,7 @@ const ExporterPortal: React.FC = () => {
       } : {
         // For new contracts, send all required fields
         contractID: contractId,
-        exporterID: profile.exporterId,
+        exporterID: exporterId,
         buyerID: newContract.buyerCompany.replace(/\s+/g, '_').toUpperCase(),
         buyerName: newContract.buyerName,
         buyerCountry: newContract.buyerCountry,
@@ -1595,9 +1700,11 @@ const ExporterPortal: React.FC = () => {
           specialInstructions: ''
         });
         setContractDocuments([]); // Clear uploaded documents
+        setExistingContractDocuments([]);
         setDraftContractId('');
         setEditingBuyerId('');
         setIsEditMode(false); // Reset edit mode
+        setEditingOriginalContract(null);
         setCorrectingRejectedContractId(null);
         // Reload contracts
         loadExporterData();
@@ -1838,13 +1945,38 @@ const ExporterPortal: React.FC = () => {
         return;
       }
 
+      // Refresh before submitting because declarations are loaded in the
+      // background on portal startup. This prevents a stale "Declare"
+      // button from sending a duplicate for a shipment already in ECC review.
+      const latestDeclarations = await loadCustomsDeclarations(token);
+      const shipmentKey = normalizeShipmentKey(selectedShipmentForCustoms.shipmentId);
+      const shipmentDeclarations = latestDeclarations.filter((declaration: any) =>
+        normalizeShipmentKey(declaration.shipmentId || declaration.shipmentID || declaration.shipment_id) === shipmentKey
+      );
+      const activeDeclaration = shipmentDeclarations.find((declaration: any) =>
+        !['REJECTED', 'CANCELLED'].includes(String(declaration.status || declaration.DeclarationStatus || '').toUpperCase())
+      );
+      if (activeDeclaration) {
+        const declarationId = activeDeclaration.declarationId || activeDeclaration.declarationNumber || activeDeclaration.declarationID || 'already submitted';
+        const status = String(activeDeclaration.status || activeDeclaration.DeclarationStatus || 'SUBMITTED').toUpperCase();
+        setCustomsDeclarationDialogOpen(false);
+        setSelectedShipmentForCustoms(null);
+        setCustomsDocuments([]);
+        showInfo(
+          'Declaration Already Submitted',
+          `Declaration ${declarationId} is already ${status} and is in the Customs review workflow.`,
+          'No second declaration was submitted. Track its progress in the Customs Declarations tab.'
+        );
+        return;
+      }
+
       const selectedContract = contracts.find(c => c.contractId === selectedShipmentForCustoms.contractId);
       // Leg2 #2: a resubmission of a REJECTED declaration gets a FRESH
       // ID — the ledger refuses a reused DECL_ key and the API 400s
       // DECLARATION_ID_REUSED, so reusing CD-<shipmentId> can never
       // succeed.
-      const priorDeclaration = declarationsByShipment.get(selectedShipmentForCustoms.shipmentId);
-      const isResubmission = String((priorDeclaration as any)?.status || '').toUpperCase() === 'REJECTED';
+      const priorDeclaration = shipmentDeclarations[0] || declarationsByShipment.get(shipmentKey);
+      const isResubmission = ['REJECTED', 'CANCELLED'].includes(String((priorDeclaration as any)?.status || '').toUpperCase());
       const declarationId = isResubmission
         ? `CD-${selectedShipmentForCustoms.shipmentId}-R${Date.now()}`
         : `CD-${selectedShipmentForCustoms.shipmentId}`;
@@ -1887,12 +2019,12 @@ const ExporterPortal: React.FC = () => {
       
       if (result.success) {
         // Add shipment to declarations set
-        const updatedDeclarations = new Set([...shipmentsWithDeclarations, selectedShipmentForCustoms.shipmentId]);
+        const updatedDeclarations = new Set([...shipmentsWithDeclarations, shipmentKey]);
         console.log('[EXPORTER] Updated declarations after submit:', Array.from(updatedDeclarations));
         setShipmentsWithDeclarations(updatedDeclarations);
         // Newly submitted declarations start SUBMITTED.
         const updatedByShipment = new Map(declarationsByShipment);
-        updatedByShipment.set(selectedShipmentForCustoms.shipmentId, { shipmentId: selectedShipmentForCustoms.shipmentId, status: 'SUBMITTED' });
+        updatedByShipment.set(shipmentKey, { shipmentId: selectedShipmentForCustoms.shipmentId, declarationId, status: 'SUBMITTED' });
         setDeclarationsByShipment(updatedByShipment);
         
         // Close dialog and reset form BEFORE showing success message
@@ -1923,6 +2055,22 @@ const ExporterPortal: React.FC = () => {
         
         // Force re-render by updating shipments array reference
         setShipments([...shipments]);
+      } else if (result.error?.code === 'DECLARATION_EXISTS') {
+        const refreshedDeclarations = await loadCustomsDeclarations(token);
+        const existingDeclaration = refreshedDeclarations.find((declaration: any) =>
+          normalizeShipmentKey(declaration.shipmentId || declaration.shipmentID || declaration.shipment_id) === shipmentKey &&
+          !['REJECTED', 'CANCELLED'].includes(String(declaration.status || declaration.DeclarationStatus || '').toUpperCase())
+        );
+        const existingId = result.error.declarationID || existingDeclaration?.declarationId || existingDeclaration?.declarationNumber || 'already submitted';
+        const existingStatus = result.error.status || existingDeclaration?.status || 'SUBMITTED';
+        setCustomsDeclarationDialogOpen(false);
+        setSelectedShipmentForCustoms(null);
+        setCustomsDocuments([]);
+        showInfo(
+          'Declaration Already Submitted',
+          `Declaration ${existingId} is already ${String(existingStatus).toUpperCase()} and is in the Customs review workflow.`,
+          'No second declaration was submitted. Track its progress in the Customs Declarations tab.'
+        );
       } else {
         showError(
           'Customs Declaration Failed',
@@ -2018,7 +2166,7 @@ const ExporterPortal: React.FC = () => {
           estimatedDeparture: '',
           specialInstructions: '',
         });
-        loadExporterData(); // Reload to update status
+        await loadExporterData(); // Refresh booking state before exposing the payment step.
       } else {
         showError(
           'Shipping Booking Failed',
@@ -2041,6 +2189,15 @@ const ExporterPortal: React.FC = () => {
   const handleInitiatePayment = async () => {
     if (!selectedShipmentForPayment || !profile) {
       showError('Error', 'Shipment or profile not loaded', 'Please try again');
+      return;
+    }
+
+    if (selectedShipmentForPayment.status !== 'DELIVERED') {
+      showWarning('Shipment Not Delivered', 'Payment can be initiated after the shipment is marked delivered.');
+      return;
+    }
+    if (!getFreightBookingForShipment(selectedShipmentForPayment.shipmentId)) {
+      showWarning('Freight Booking Required', 'Book freight for this delivered shipment first. Payment will unlock once the booking is recorded.');
       return;
     }
 
@@ -2096,6 +2253,7 @@ const ExporterPortal: React.FC = () => {
       
       const paymentData = {
         paymentID: paymentId,
+        shipmentID: selectedShipmentForPayment.shipmentId,
         contractID: selectedShipmentForPayment.contractId,
         exporterID: profile.exporterId,
         lcID: selectedLC.lcId,
@@ -2527,7 +2685,7 @@ const ExporterPortal: React.FC = () => {
   // a shipment that has departed has not necessarily cleared customs.
   const isShipmentCustomsCleared = (shipment: { shipmentId: string; status: string }) =>
     shipment.status === 'CUSTOMS_CLEARED' ||
-    declarationsByShipment.get(shipment.shipmentId)?.status === 'CLEARED';
+    declarationsByShipment.get(normalizeShipmentKey(shipment.shipmentId))?.status === 'CLEARED';
 
   // Payment already initiated for a shipment, if any. GET /payments
   // returns shipmentId (payments.ts:1151); fall back to the deterministic
@@ -2542,25 +2700,31 @@ const ExporterPortal: React.FC = () => {
     lcStatuses.find((lc) => lc.contractId === contractId &&
       ['ISSUED', 'FOREX_ALLOCATED'].includes(lc.status));
 
-  // Freight booking (0.12): offer ONLY after delivery. Booking mirrors
-  // FREIGHT_BOOKED only from CREATED and never regresses a DELIVERED
-  // shipment, so it must never be offered mid-chain.
+  const hasActiveForexForContract = (contractId: string) =>
+    forexStatuses.some((forex) => forex.contractId === contractId &&
+      ['REQUESTED', 'CONFIRMED', 'APPROVED', 'ALLOCATED', 'UTILIZED'].includes(String(forex.status).toUpperCase()));
+  const forexRequestableContracts = contracts.filter((contract) =>
+    !hasActiveForexForContract(contract.contractId)
+  );
+
+  const getFreightBookingForShipment = (shipmentId: string) =>
+    shippingBookingsLoaded && shippingBookings.find((booking) =>
+      normalizeShipmentKey(booking.shipmentId || booking.shipmentID || booking.shipment_id) === normalizeShipmentKey(shipmentId) &&
+      !['CANCELLED', 'REJECTED'].includes(String(booking.status || '').toUpperCase())
+    );
+
+  // Freight booking is offered only after delivery and only once. The
+  // booking record remains attached to the delivered shipment as part of
+  // the exporter's post-delivery workflow.
   const canBookFreight = (shipment: { shipmentId: string; status: string; _isPending?: boolean } | null | undefined) => {
     if (!shipment) return false;
-    return !shipment._isPending && shipment.status === 'DELIVERED';
+    return shippingBookingsLoaded && !shipment._isPending && shipment.status === 'DELIVERED' && !getFreightBookingForShipment(shipment.shipmentId);
   };
 
-  // Payment initiation (0.2): the chaincode gate for InitiatePayment
-  // (payment.go) is an LC in ISSUED / FOREX_ALLOCATED / UTILIZED plus a
-  // ledger-backed forex allocation (the handler also requires forex
-  // ALLOCATED/UTILIZED with a real rate + retention). There is no
-  // shipment-status gate on-chain, so delivery is NOT required here —
-  // but a payment that already exists for the shipment must not be
-  // re-initiated: the handler uses the deterministic id PAY-<shipmentId>,
-  // so a second initiation would collide with the existing payment.
-  // When a payment exists, its real status is shown instead (see the
-  // grid/detail actions) and settlement continues in the bank flow.
-  const canInitiatePayment = (shipment: { shipmentId: string; contractId: string; status: string; _isPending?: boolean } | null | undefined) => {
+  // LC and forex prerequisites are shared by the workflow gate and the
+  // payment dialog. The exporter must complete delivery and freight
+  // booking before payment initiation is unlocked.
+  const hasPaymentBankingPrerequisites = (shipment: { shipmentId: string; contractId: string; status: string; _isPending?: boolean } | null | undefined) => {
     if (!shipment) return false;
     if (shipment._isPending) return false;
     if (getPaymentForShipment(shipment.shipmentId)) return false;
@@ -2569,6 +2733,146 @@ const ExporterPortal: React.FC = () => {
     const forex = forexStatuses.find((fx) => fx.contractId === shipment.contractId);
     return !!forex && ['ALLOCATED', 'UTILIZED'].includes(String(forex.status).toUpperCase()) &&
       Number(forex.exchangeRate) > 0 && Number.isFinite(Number(forex.retentionRate));
+  };
+
+  const canInitiatePayment = (shipment: { shipmentId: string; contractId: string; status: string; _isPending?: boolean } | null | undefined) =>
+    shippingBookingsLoaded && !!shipment && shipment.status === 'DELIVERED' &&
+    !!getFreightBookingForShipment(shipment.shipmentId) &&
+    hasPaymentBankingPrerequisites(shipment);
+
+  const findBankDirectoryEntry = (name: string) => {
+    const normalizedName = String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!normalizedName) return undefined;
+    const exactMatch = ALL_BANKS.find((bank) => {
+      const normalizedBank = bank.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      return normalizedName === bank.id.toLowerCase() || normalizedName === normalizedBank;
+    });
+    if (exactMatch || normalizedName.length < 8) return exactMatch;
+    return ALL_BANKS.find((bank) => {
+      const normalizedBank = bank.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      return normalizedBank.startsWith(normalizedName) || normalizedName.startsWith(normalizedBank);
+    });
+  };
+
+  const asDateInputValue = (value: unknown) => {
+    if (!value) return '';
+    const valueText = String(value);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(valueText)) return valueText;
+    const parsed = new Date(valueText);
+    return Number.isFinite(parsed.getTime()) ? parsed.toISOString().slice(0, 10) : '';
+  };
+
+  const normalizeShippingLine = (value: unknown) => {
+    const carrier = String(value || '').trim().toLowerCase();
+    if (carrier.includes('msc') || carrier.includes('mediterranean')) return 'MSC';
+    if (carrier.includes('maersk')) return 'Maersk Line';
+    if (carrier.includes('cma')) return 'CMA CGM';
+    if (carrier.includes('cosco')) return 'COSCO Shipping';
+    if (carrier.includes('hapag')) return 'Hapag-Lloyd';
+    return '';
+  };
+
+  const openShippingBooking = async (shipment: ShipmentStatus) => {
+    const contract = contracts.find((item) => item.contractId === shipment.contractId) as (ExportContract & Record<string, any>) | undefined;
+    const shipmentData = shipment as ShipmentStatus & Record<string, any>;
+    const shippingLine = normalizeShippingLine(shipmentData.shippingLine) || 'Maersk Line';
+
+    setSelectedShipmentForShipping(shipment);
+    setShippingForm({
+      shippingLine,
+      containerType: shipmentData.containerType || 'DRY',
+      portOfLoading: shipmentData.departurePort || contract?.portOfLoading || 'Djibouti Port',
+      portOfDischarge: shipmentData.destinationPort || contract?.portOfDestination || '',
+      vesselName: shipmentData.vesselName || '',
+      estimatedDeparture: asDateInputValue(shipmentData.estimatedDeparture),
+      specialInstructions: shipmentData.specialInstructions || contract?.specialInstructions || '',
+    });
+    setBookShippingDialogOpen(true);
+
+    const token = localStorage.getItem('authToken');
+    if (!token) return;
+
+    setIsLoadingShippingBooking(true);
+    try {
+      const response = await apiFetch(`/shipping/bookings?shipmentId=${encodeURIComponent(shipment.shipmentId)}`, {
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
+      const result = await response.json();
+      const existingBooking = (Array.isArray(result.data) ? result.data : []).find((booking: any) =>
+        normalizeShipmentKey(booking.shipmentId || booking.shipmentID) === normalizeShipmentKey(shipment.shipmentId)
+      );
+      if (!response.ok || !existingBooking) return;
+
+      setShippingForm((current) => ({
+        ...current,
+        shippingLine: normalizeShippingLine(existingBooking.carrier) || current.shippingLine,
+        containerType: ['DRY', 'REEFER', 'OPEN_TOP'].includes(String(existingBooking.containerType).toUpperCase())
+          ? String(existingBooking.containerType).toUpperCase() as 'DRY' | 'REEFER' | 'OPEN_TOP'
+          : current.containerType,
+        portOfLoading: existingBooking.origin || current.portOfLoading,
+        portOfDischarge: existingBooking.destination || current.portOfDischarge,
+        vesselName: existingBooking.vesselName || current.vesselName,
+        estimatedDeparture: asDateInputValue(existingBooking.estimatedDeparture) || current.estimatedDeparture,
+        specialInstructions: existingBooking.specialInstructions || current.specialInstructions,
+      }));
+    } catch (error) {
+      console.warn('[EXPORTER] Could not load saved shipping booking details:', error);
+    } finally {
+      setIsLoadingShippingBooking(false);
+    }
+  };
+
+  const openPaymentSettlement = async (shipment: ShipmentStatus) => {
+    const contract = contracts.find((item) => item.contractId === shipment.contractId);
+    const lc = lcStatuses.find((item) => item.contractId === shipment.contractId);
+    setSelectedShipmentForPayment(shipment);
+    setPaymentSettlementDialogOpen(true);
+
+    const applyPaymentProfile = (exporterProfile?: Partial<ExporterProfile> | null) => {
+      const bankName = exporterProfile?.bankName || lc?.advisingBank || contract?.exporterBank || '';
+      const bank = findBankDirectoryEntry(bankName);
+      setPaymentForm((current) => ({
+        ...current,
+        beneficiaryName: exporterProfile?.companyName || current.beneficiaryName,
+        beneficiaryAccount: exporterProfile?.bankAccountNumber || current.beneficiaryAccount,
+        beneficiaryBank: bank?.name || bankName || current.beneficiaryBank,
+        beneficiaryBankBIC: bank?.swiftCode || '',
+      }));
+    };
+
+    applyPaymentProfile(profile);
+    if (profile?.bankAccountNumber && profile?.bankName && profile.companyName && profile.companyName !== 'Your Coffee Company') return;
+
+    const token = localStorage.getItem('authToken');
+    if (!token) return;
+    setIsLoadingPaymentDetails(true);
+    try {
+      const response = await apiFetch('/exporters/me/profile', {
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success || !result.data) return;
+      const latestProfile: ExporterProfile = {
+        ...(profile || ({} as ExporterProfile)),
+        exporterId: result.data.exporterId || profile?.exporterId || '',
+        companyName: result.data.companyName || profile?.companyName || '',
+        ectaLicenseNumber: result.data.ectaLicenseNumber || profile?.ectaLicenseNumber || '',
+        licenseStatus: result.data.licenseStatus || profile?.licenseStatus || 'ACTIVE',
+        licenseExpiryDate: result.data.licenseExpiryDate || profile?.licenseExpiryDate || '',
+        bankName: result.data.bankName || profile?.bankName,
+        bankAccountNumber: result.data.bankAccountNumber || profile?.bankAccountNumber,
+        bankBranch: result.data.bankBranch || profile?.bankBranch,
+        bankBranchCode: result.data.bankBranchCode || profile?.bankBranchCode,
+        capitalRequirement: result.data.capitalRequirement || profile?.capitalRequirement || 0,
+        laboratoryCertified: result.data.laboratoryCertified ?? profile?.laboratoryCertified ?? false,
+      };
+      setProfile(latestProfile);
+      applyPaymentProfile(latestProfile);
+    } catch (error) {
+      console.warn('[EXPORTER] Could not fetch saved beneficiary bank details:', error);
+    } finally {
+      setIsLoadingPaymentDetails(false);
+    }
   };
 
   const canSubmitLCDocuments = (shipment: { shipmentId: string; contractId: string; _isPending?: boolean } | null | undefined) => {
@@ -2658,7 +2962,7 @@ const ExporterPortal: React.FC = () => {
     // Customs KPI calculations based on customs status logic (matching the table display)
     const customsAwaitingPermit = shipments.filter(s => {
       const hasPermit = shipmentsWithPermits.has(s.shipmentId);
-      const hasDeclared = shipmentsWithDeclarations.has(s.shipmentId);
+      const hasDeclared = hasCustomsDeclaration(s.shipmentId);
       const isCleared = isShipmentCustomsCleared(s);
       // "Awaiting Permit" = not cleared, not declared, not has permit
       return !isCleared && !hasDeclared && !hasPermit;
@@ -2666,7 +2970,7 @@ const ExporterPortal: React.FC = () => {
     
     const customsPendingDeclaration = shipments.filter(s => {
       const hasPermit = shipmentsWithPermits.has(s.shipmentId);
-      const hasDeclared = shipmentsWithDeclarations.has(s.shipmentId);
+      const hasDeclared = hasCustomsDeclaration(s.shipmentId);
       const isCleared = isShipmentCustomsCleared(s);
       // "Pending Declaration" (Ready to Declare) = has permit, not declared, not cleared
       return hasPermit && !hasDeclared && !isCleared;
@@ -2674,7 +2978,7 @@ const ExporterPortal: React.FC = () => {
     
     const customsDeclared = shipments.filter(s => {
       const hasPermit = shipmentsWithPermits.has(s.shipmentId);
-      const hasDeclared = shipmentsWithDeclarations.has(s.shipmentId);
+      const hasDeclared = hasCustomsDeclaration(s.shipmentId);
       const isCleared = isShipmentCustomsCleared(s);
       // "Declared" = has declared, not cleared yet
       return hasDeclared && !isCleared;
@@ -2761,7 +3065,67 @@ const ExporterPortal: React.FC = () => {
   });
   */
 
-  
+  const openContractForEdit = async (contractSummary: any) => {
+    const contractId = String(contractSummary?.contractId || contractSummary?.contractID || '').trim();
+    const token = localStorage.getItem('authToken');
+    if (!contractId || !token) {
+      showError('Cannot Edit Contract', 'The contract ID or login session is missing', 'Refresh the portal and sign in again before editing this contract.');
+      return;
+    }
+
+    setLoadingContractEditId(contractId);
+    try {
+      const response = await apiFetch(`/contracts/${encodeURIComponent(contractId)}?fresh=true`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success || !result.data) {
+        throw new Error(result.error?.message || 'Could not load the latest contract details.');
+      }
+
+      const current = result.data;
+      const pick = (...values: any[]) => values.find((value) => value !== undefined && value !== null);
+      const dateOnly = (value: any) => value === undefined || value === null ? '' : String(value).slice(0, 10);
+      const asBoolean = (value: any) => value === true || value === 'true' || value === 1 || value === '1';
+      const formValues = {
+        buyerName: String(pick(current.buyerName, current.BuyerName, current.buyer_name) ?? ''),
+        buyerCompany: String(pick(current.buyerId, current.buyerID, current.BuyerID, current.BuyerId, current.buyer_id) ?? ''),
+        buyerCountry: String(pick(current.buyerCountry, current.BuyerCountry, current.buyer_country) ?? ''),
+        buyerBank: String(pick(current.buyerBank, current.BuyerBank, current.buyer_bank) ?? ''),
+        exporterBank: String(pick(current.exporterBank, current.ExporterBank, current.exporter_bank) ?? ''),
+        buyerEmail: String(pick(current.buyerEmail, current.BuyerEmail, current.buyer_email) ?? ''),
+        buyerPhone: String(pick(current.buyerPhone, current.BuyerPhone, current.buyer_phone) ?? ''),
+        coffeeType: normalizeCoffeeType(pick(current.coffeeType, current.CoffeeType, current.coffee_type) ?? ''),
+        quantity: String(pick(current.quantity, current.Quantity) ?? ''),
+        pricePerKg: String(pick(current.pricePerKg, current.PricePerKg, current.price_per_kg) ?? ''),
+        currency: String(pick(current.currency, current.Currency) ?? ''),
+        paymentMethod: String(pick(current.paymentMethod, current.PaymentMethod, current.payment_method) ?? ''),
+        incoterm: String(pick(current.incoterm, current.Incoterm, current.incoTerm) ?? ''),
+        portOfLoading: String(pick(current.portOfLoading, current.PortOfLoading, current.port_of_loading) ?? ''),
+        portOfDestination: String(pick(current.portOfDestination, current.PortOfDestination, current.port_of_destination) ?? ''),
+        deliveryDate: dateOnly(pick(current.deliveryDate, current.DeliveryDate, current.delivery_date)),
+        eudrRequired: asBoolean(pick(current.eudrRequired, current.EUDRRequired, current.eudr_required)),
+        organicCertified: asBoolean(pick(current.organicCertified, current.OrganicCertified, current.organic_certified)),
+        fairTradeCertified: asBoolean(pick(current.fairTradeCertified, current.FairTradeCertified, current.fair_trade_certified)),
+        specialInstructions: String(pick(current.specialInstructions, current.SpecialInstructions, current.special_instructions) ?? ''),
+      };
+
+      setNewContract(formValues);
+      setEditingOriginalContract(formValues);
+      setExistingContractDocuments(Array.isArray(current.documents) ? current.documents : []);
+      setDraftContractId(contractId);
+      setEditingBuyerId(formValues.buyerCompany);
+      setContractDocuments([]);
+      setIsEditMode(true);
+      setCreateContractDialogOpen(true);
+    } catch (error: any) {
+      showError('Could Not Load Contract', error.message || 'Could not load the latest contract details.', 'Your saved contract has not been changed. Refresh and try again.');
+    } finally {
+      setLoadingContractEditId(null);
+    }
+  };
+
   const contractColumns: GridColDef[] = [
     { field: 'contractId', headerName: 'Contract ID', width: 150 },
     { field: 'buyerName', headerName: 'Buyer', width: 200 },
@@ -2871,42 +3235,8 @@ const ExporterPortal: React.FC = () => {
                 <IconButton
                   size="small"
                   color="warning"
-                  onClick={() => {
-                    console.log('🔧 Edit icon clicked for contract:', params.row.contractId);
-                    console.log('📋 Contract data:', params.row);
-                    
-                    // Open edit dialog with ALL contract data
-                    setNewContract({
-                      buyerName: params.row.buyerName || '',
-                      buyerCompany: params.row.buyerId || params.row.buyerCompany || '',
-                      buyerCountry: params.row.buyerCountry || '',
-                      buyerBank: params.row.buyerBank || '',
-                      exporterBank: params.row.exporterBank || '',
-                      buyerEmail: params.row.buyerEmail || '',
-                      buyerPhone: params.row.buyerPhone || '',
-                      coffeeType: normalizeCoffeeType(params.row.coffeeType),
-                      quantity: String(params.row.quantity || ''),
-                      pricePerKg: String(params.row.pricePerKg || params.row.price_per_kg || ''),
-                      currency: params.row.currency || 'USD',
-                      paymentMethod: params.row.paymentMethod || params.row.payment_method || 'LC',
-                      incoterm: params.row.incoterm || 'FOB',
-                      portOfLoading: params.row.portOfLoading || params.row.port_of_loading || 'Djibouti',
-                      portOfDestination: params.row.portOfDestination || params.row.port_of_destination || '',
-                      deliveryDate: params.row.deliveryDate || params.row.delivery_date || '',
-                      eudrRequired: params.row.eudrRequired !== undefined ? params.row.eudrRequired : (params.row.eudr_required !== undefined ? params.row.eudr_required : true),
-                      organicCertified: params.row.organicCertified || params.row.organic_certified || false,
-                      fairTradeCertified: params.row.fairTradeCertified || params.row.fair_trade_certified || false,
-                      specialInstructions: params.row.specialInstructions || params.row.special_instructions || '',
-                    });
-                    setDraftContractId(params.row.contractId);
-                    setEditingBuyerId(params.row.buyerId || '');
-                    setIsEditMode(true); // Mark as edit mode
-                    
-                    console.log('✅ Form populated with contract data');
-                    console.log('✅ Draft Contract ID set to:', params.row.contractId);
-                    
-                    setCreateContractDialogOpen(true);
-                  }}
+                  disabled={loadingContractEditId === params.row.contractId}
+                  onClick={() => void openContractForEdit(params.row)}
                 >
                   <Edit />
                 </IconButton>
@@ -3081,22 +3411,29 @@ const ExporterPortal: React.FC = () => {
               </IconButton>
             </Tooltip>
 
-            {/* 0.12: freight booking is offered ONLY after delivery.
-                Booking mirrors FREIGHT_BOOKED, which breaks the
-                CREATED-only permit cascade and the CUSTOMS_CLEARED gate
-                of StartLandTransport — never offer it mid-chain. */}
+            {/* Freight booking is the first post-delivery action. Once a
+                booking exists, show its recorded state and prevent duplicates. */}
             {canBookFreight(shipment) && (
-              <Tooltip title="Book Freight (post-delivery only)">
+              <Tooltip title="Step 10: Book Freight before initiating payment">
                 <IconButton
                   size="small"
                   color="primary"
                   onClick={() => {
-                    setSelectedShipmentForShipping(shipment);
-                    setBookShippingDialogOpen(true);
+                    openShippingBooking(shipment);
                   }}
                 >
                   <LocalShipping />
                 </IconButton>
+              </Tooltip>
+            )}
+            {isDelivered && !shippingBookingsLoaded && (
+              <Tooltip title="Freight booking status is unavailable. Refresh the portal before continuing this workflow.">
+                <Chip label="Checking freight booking" size="small" variant="outlined" />
+              </Tooltip>
+            )}
+            {isDelivered && getFreightBookingForShipment(shipment.shipmentId) && (
+              <Tooltip title={`Freight booking ${getFreightBookingForShipment(shipment.shipmentId).bookingId || ''} is recorded. Payment is the next step.`}>
+                <Chip label="Freight booked" size="small" color="success" sx={{ fontWeight: 600 }} />
               </Tooltip>
             )}
 
@@ -3111,24 +3448,33 @@ const ExporterPortal: React.FC = () => {
               </Tooltip>
             )}
 
-            {/* 0.2: payment initiation — only while no payment exists for
-                this shipment and the LC/forex gates are met (see
-                canInitiatePayment). A payment that already exists is shown
-                with its real status instead of re-initiating it. */}
+            {/* Payment is the second post-delivery action and stays locked
+                until the freight booking is recorded. */}
             {canInitiatePayment(shipment) && (
-              <Tooltip title="Initiate Payment Settlement">
+              <Tooltip title="Step 11: Initiate Payment after freight booking">
                 <IconButton
                   size="small"
                   color="success"
                   onClick={() => {
-                    setSelectedShipmentForPayment(shipment);
-                    setPaymentSettlementDialogOpen(true);
+                    openPaymentSettlement(shipment);
                   }}
                 >
                   <AttachMoney />
                 </IconButton>
               </Tooltip>
             )}
+            {!existingPayment && isDelivered &&
+              hasPaymentBankingPrerequisites(shipment) &&
+              !getFreightBookingForShipment(shipment.shipmentId) && (
+                <Tooltip title={shippingBookingsLoaded ? "Book freight first to unlock payment initiation" : "Freight booking status is unavailable. Refresh the portal to continue."}>
+                  <span>
+                    <IconButton size="small" color="success" disabled>
+                      <AttachMoney />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+              )
+            }
             {existingPayment && (
               <Tooltip title={`Payment ${existingPayment.paymentId} is ${existingPayment.status} — settlement continues in the bank flow; it cannot be re-initiated`}>
                 <Chip label={`Payment: ${existingPayment.status}`} size="small" color="info" sx={{ fontWeight: 600 }} />
@@ -3228,6 +3574,17 @@ const ExporterPortal: React.FC = () => {
 
   // Create EXPORTER theme with purple and golden colors
   const exporterTheme = createOrganizationTheme('EXPORTER');
+  const isContractSubmitDisabled = isCreatingContract || (
+    !isEditMode && (
+      !newContract.buyerCompany || !newContract.buyerCountry ||
+      !newContract.buyerBank || !newContract.exporterBank ||
+      !newContract.buyerEmail || !newContract.coffeeType || !newContract.quantity ||
+      !newContract.pricePerKg || !newContract.portOfDestination || !newContract.deliveryDate ||
+      !newContract.paymentMethod || parseFloat(newContract.quantity) <= 0 ||
+      parseFloat(newContract.pricePerKg) < 5.0 ||
+      contractDocuments.some((doc) => doc.status !== 'success')
+    )
+  );
 
   return (
     <ThemeProvider theme={exporterTheme}>
@@ -3236,52 +3593,6 @@ const ExporterPortal: React.FC = () => {
         title={(profile?.companyName && profile.companyName !== 'CECBS') ? profile.companyName : 'Export Dashboard'}
         subtitle="Track your contracts, shipments, and payments"
       >
-        {/* Forex Allocation Notification Banner */}
-        {forexAllocatedAlert?.show && (
-          <Alert
-            severity="success"
-            sx={{ mb: 3, borderRadius: 2, '& .MuiAlert-message': { width: '100%' } }}
-            onClose={() => setForexAllocatedAlert(null)}
-            action={
-              <AnimatedButton
-                size="small"
-                variant="contained"
-                brandColor={brandPrimary}
-                onClick={() => {
-                  setForexAllocatedAlert(null);
-                  setCreateShipmentDialogOpen(true);
-                  // Pre-select the contract from this forex allocation
-                  const forex = forexStatuses.find(f => f.forexId === forexAllocatedAlert.forexId);
-                  if (forex) {
-                    const contract = contracts.find(c => c.contractId === forex.contractId);
-                    applyContractToShipment(contract, forex.exchangeRate);
-                  }
-                }}
-              >
-                Register Shipment
-              </AnimatedButton>
-            }
-          >
-            <Typography variant="subtitle2" fontWeight="bold" gutterBottom>
-              🎉 Bank Forex Allocated — Proceed to Coffee Procurement & Shipment Registration
-            </Typography>
-            <Typography variant="body2">
-              Your bank has allocated <strong>${forexAllocatedAlert.allocatedAmount.toLocaleString()} {forexAllocatedAlert.currency}</strong> for contract <strong>{forexAllocatedAlert.contractId}</strong>
-              {' '}at <strong>{forexAllocatedAlert.exchangeRate || 'Unavailable'} ETB/{forexAllocatedAlert.currency}</strong>
-              {forexAllocatedAlert.retentionRate == null
-                ? ' with the retention split not yet recorded'
-                : ` (${forexAllocatedAlert.retentionRate}% retained in FCY, ${100 - forexAllocatedAlert.retentionRate}% converted)`}.
-            </Typography>
-            <Typography variant="body2" sx={{ mt: 0.5 }}>
-              <strong>Your next steps:</strong>
-              {' '}① Purchase your coffee lot at ECX warehouse and obtain the <strong>ECX Lot Number</strong> and warehouse receipt
-              → ② Return here and register the shipment with that lot number
-              → ③ ECTA will inspect the physical coffee and issue an <strong>Export Permit</strong>
-              → ④ Submit customs declaration to ECC
-              → ⑤ Arrange shipping from Djibouti/dry port
-            </Typography>
-          </Alert>
-        )}
         {/* Professional KPI Cards - Dynamic based on active tab (CustomsPortal pattern) */}
         <Grid container spacing={3} sx={{ mb: 3 }}>
           {/* Define KPI cards for each tab */}
@@ -3379,6 +3690,7 @@ const ExporterPortal: React.FC = () => {
       { label: `Customs (${shipments.length})`, icon: <Assignment sx={{ fontSize: 20 }} /> },
       { label: `LC & Payments (${lcStatuses.length})`, icon: <AttachMoney sx={{ fontSize: 20 }} /> },
       { label: 'Reports', icon: <TrendingUp sx={{ fontSize: 20 }} /> },
+      { label: 'Service Charges', icon: <AttachMoney sx={{ fontSize: 20 }} />, value: 8 },
       // Audit Trail used to be the last tab here. It moved to the
       // account menu (Settings → System Management,
       // /settings?section=system); the ?tab= redirect below keeps old
@@ -3623,7 +3935,9 @@ const ExporterPortal: React.FC = () => {
                 setDraftContractId(''); // Empty string for new contract - ID will be generated on submit
                 setEditingBuyerId('');
                 setIsEditMode(false); // Not editing, creating new
+                setEditingOriginalContract(null);
                 setContractDocuments([]);
+                setExistingContractDocuments([]);
                 // Pre-fill exporter's advising bank from their registered profile bank
                 if (profile?.bankName) {
                   setNewContract(prev => ({ ...prev, exporterBank: profile.bankName! }));
@@ -3801,16 +4115,7 @@ const ExporterPortal: React.FC = () => {
               loading={isCreatingContract}
               loadingLabel={isEditMode ? 'Updating…' : 'Registering…'}
               ledgerWrite
-              disabled={isCreatingContract || !newContract.buyerCompany || !newContract.buyerCountry ||
-                        !newContract.buyerBank || !newContract.exporterBank ||
-                        !newContract.buyerEmail || !newContract.coffeeType || !newContract.quantity ||
-                        !newContract.pricePerKg || !newContract.portOfDestination || !newContract.deliveryDate ||
-                        // Validation fix (2026-11-13): the payment method
-                        // and a positive quantity were enforced only in the
-                        // submit handler, so the button looked submittable
-                        // while the handler refused the click.
-                        !newContract.paymentMethod || parseFloat(newContract.quantity) <= 0 ||
-                        (parseFloat(newContract.pricePerKg) < 5.0) || contractDocuments.some((doc) => doc.status !== 'success')}
+              disabled={isContractSubmitDisabled}
               size="large"
               sx={{ minWidth: 150 }}
             >
@@ -3823,7 +4128,9 @@ const ExporterPortal: React.FC = () => {
               <Grid item xs={12}>
                 <Alert severity="info" icon={<Warning />}>
                   <Typography variant="body2">
-                    {correctingRejectedContractId ? (
+                    {isEditMode ? (
+                    <><strong>Edit mode:</strong> The latest saved contract values and documents are loaded. Updating sends only changed fields. New document uploads are saved immediately and stay attached to this contract.</>
+                    ) : correctingRejectedContractId ? (
                       <>
                         <strong>Correction:</strong> The rejected contract remains in the audit history. Submitting this form registers a replacement and records which rejection it corrects. Minimum FOB price: $5.00/kg
                         <Box sx={{ mt: 1 }}>
@@ -4328,6 +4635,11 @@ const ExporterPortal: React.FC = () => {
                   { value: 'EUDR_STATEMENT', label: 'EUDR Due Diligence Statement' },
                 ].map((documentType) => {
                   const documentsForType = contractDocuments.filter((doc) => doc.category === documentType.value);
+                  const savedDocumentsForType = existingContractDocuments.filter((doc) => {
+                    const savedType = String(doc.document_type || doc.documentType || '').toUpperCase();
+                    return savedType === documentType.value
+                      || (documentType.value === 'SALES_CONTRACT' && savedType === 'CONTRACT_SIGNED');
+                  });
                   return (
                     <Paper key={documentType.value} variant="outlined" sx={{ p: 1.5, mb: 1, bgcolor: documentType.required ? '#fff8e1' : 'grey.50', borderColor: documentType.required ? 'warning.light' : 'divider' }}>
                       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
@@ -4371,6 +4683,15 @@ const ExporterPortal: React.FC = () => {
                               </IconButton>
                             </Tooltip>
                           )}
+                        </Box>
+                      ))}
+                      {savedDocumentsForType.map((doc) => (
+                        <Box key={doc.document_id || doc.documentId} sx={{ mt: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
+                          <Description fontSize="small" sx={{ color: 'success.main' }} />
+                          <Typography variant="caption" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {doc.file_name || doc.fileName || doc.document_id || doc.documentId}
+                          </Typography>
+                          <Chip size="small" label="Attached" color="success" />
                         </Box>
                       ))}
                     </Paper>
@@ -4710,9 +5031,9 @@ const ExporterPortal: React.FC = () => {
               <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 2 }}>
                 <PrimaryButton brand='EXPORTER'
                   startIcon={<AttachMoney />}
-                  disabled={contracts.length === 0}
+                  disabled={forexRequestableContracts.length === 0}
                   onClick={() => {
-                    const firstContract = contracts.find((c) => isContractApproved(c)) || contracts[0];
+                    const firstContract = forexRequestableContracts.find((c) => isContractApproved(c)) || forexRequestableContracts[0];
                     setForexRequestForm({
                       contractId: firstContract?.contractId || '',
                       lcId: '',
@@ -4722,9 +5043,14 @@ const ExporterPortal: React.FC = () => {
                     setForexRequestDialogOpen(true);
                   }}
                 >
-                  Request Forex
+                  {contracts.length === 0 ? 'No Contracts Available' : forexRequestableContracts.length === 0 ? 'Forex Request Already Active' : 'Request Forex'}
                 </PrimaryButton>
               </Box>
+              {contracts.length > 0 && forexRequestableContracts.length === 0 && (
+                <Alert severity="info" sx={{ mb: 2 }}>
+                  Each contract already has an active forex request or allocation. Continue tracking the existing record instead of creating another request.
+                </Alert>
+              )}
                 <PortalDataGrid brand='EXPORTER'
                   rows={forexStatuses}
                   columns={[
@@ -4998,8 +5324,8 @@ const ExporterPortal: React.FC = () => {
               rows={shipments.map((shipment) => {
                 const contract = contracts.find(c => c.contractId === shipment.contractId);
                 const hasPermit = shipmentsWithPermits.has(shipment.shipmentId);
-                const hasDeclared = shipmentsWithDeclarations.has(shipment.shipmentId);
-                const declaration = declarationsByShipment.get(shipment.shipmentId);
+                const hasDeclared = hasCustomsDeclaration(shipment.shipmentId);
+                const declaration = declarationsByShipment.get(normalizeShipmentKey(shipment.shipmentId));
                 const isCleared = isShipmentCustomsCleared(shipment);
                 const isPendingContract = (shipment as any)._isContract === true; // This is an approved contract, not a shipment yet
                 
@@ -5365,6 +5691,9 @@ const ExporterPortal: React.FC = () => {
           </Grid>
         </Grid>
       </PortalTabPanel>
+      <PortalTabPanel value={tabValue} index={8}>
+        <ServiceChargesPanel portal="EXPORTER" />
+      </PortalTabPanel>
     </PortalShell>
 
     {/* LC Request Dialog - Global (Outside TabPanels) */}
@@ -5700,7 +6029,7 @@ const ExporterPortal: React.FC = () => {
             required
             helperText="The sales contract this forex is for"
           >
-            {contracts.map((c) => (
+            {forexRequestableContracts.map((c) => (
               <MenuItem key={c.contractId} value={c.contractId}>
                 {c.contractId} — {c.buyerName || c.buyerId} (${Number(c.totalValue || 0).toLocaleString()} {c.currency})
               </MenuItem>
@@ -6647,7 +6976,7 @@ This contract is registered with ECTA and approved by NBE.
         <AnimatedButton
           variant="contained"
           brandColor={brandPrimary}
-          disabled={isBookingShipping || !shippingForm.portOfDischarge || !shippingForm.estimatedDeparture}
+          disabled={isBookingShipping || isLoadingShippingBooking || !shippingForm.portOfDischarge || !shippingForm.estimatedDeparture}
           loading={isBookingShipping}
           loadingLabel="Booking…"
           ledgerWrite
@@ -6675,6 +7004,12 @@ This contract is registered with ECTA and approved by NBE.
               Container & Shipping Details
             </Typography>
 
+            {isLoadingShippingBooking && (
+              <Alert severity="info" sx={{ mb: 2 }}>
+                Fetching saved shipping details for this shipment…
+              </Alert>
+            )}
+
             <Grid container spacing={2}>
               <Grid item xs={12} sm={6}>
                 <FormControl fullWidth required>
@@ -6682,6 +7017,7 @@ This contract is registered with ECTA and approved by NBE.
                   <Select
                     value={shippingForm.shippingLine}
                     label="Shipping Line"
+                    disabled={isLoadingShippingBooking}
                     onChange={(e) => setShippingForm({ ...shippingForm, shippingLine: e.target.value })}
                   >
                     <MenuItem value="Maersk Line">Maersk Line</MenuItem>
@@ -6698,6 +7034,7 @@ This contract is registered with ECTA and approved by NBE.
                   <Select
                     value={shippingForm.containerType}
                     label="Container Type"
+                    disabled={isLoadingShippingBooking}
                     onChange={(e) => setShippingForm({ ...shippingForm, containerType: e.target.value })}
                   >
                     <MenuItem value="DRY">Dry Container (20ft/40ft)</MenuItem>
@@ -6714,6 +7051,7 @@ This contract is registered with ECTA and approved by NBE.
                   fullWidth
                   label="Port of Loading"
                   value={shippingForm.portOfLoading}
+                  disabled={isLoadingShippingBooking}
                   onChange={(e) => setShippingForm({ ...shippingForm, portOfLoading: e.target.value })}
                   helperText="Ethiopian coffee typically ships from Djibouti"
                 />
@@ -6724,8 +7062,9 @@ This contract is registered with ECTA and approved by NBE.
                   required
                   label="Port of Discharge"
                   value={shippingForm.portOfDischarge}
+                  disabled={isLoadingShippingBooking}
                   onChange={(e) => setShippingForm({ ...shippingForm, portOfDischarge: e.target.value })}
-                  helperText="Destination port in buyer's country"
+                  helperText={shippingForm.portOfDischarge ? "Destination port loaded from shipment, contract, or saved booking" : "No destination port is saved yet; enter the actual port in the buyer's country"}
                 />
               </Grid>
               <Grid item xs={12} sm={6}>
@@ -6733,6 +7072,7 @@ This contract is registered with ECTA and approved by NBE.
                   fullWidth
                   label="Vessel Name (Optional)"
                   value={shippingForm.vesselName}
+                  disabled={isLoadingShippingBooking}
                   onChange={(e) => setShippingForm({ ...shippingForm, vesselName: e.target.value })}
                   helperText="Will be assigned by shipping line if not specified"
                 />
@@ -6744,9 +7084,10 @@ This contract is registered with ECTA and approved by NBE.
                   type="date"
                   label="Estimated Departure Date"
                   value={shippingForm.estimatedDeparture}
+                  disabled={isLoadingShippingBooking}
                   onChange={(e) => setShippingForm({ ...shippingForm, estimatedDeparture: e.target.value })}
                   InputLabelProps={{ shrink: true }}
-                  helperText="Coordinate with shipping line schedule"
+                  helperText={shippingForm.estimatedDeparture ? "Loaded from shipment or saved booking; confirm the date with the carrier" : "No departure date is recorded; enter the carrier-confirmed date"}
                 />
               </Grid>
               <Grid item xs={12}>
@@ -6756,6 +7097,7 @@ This contract is registered with ECTA and approved by NBE.
                   rows={3}
                   label="Special Instructions"
                   value={shippingForm.specialInstructions}
+                  disabled={isLoadingShippingBooking}
                   onChange={(e) => setShippingForm({ ...shippingForm, specialInstructions: e.target.value })}
                   placeholder="e.g., Handle with care, temperature control requirements..."
                   helperText="Any special handling or shipping requirements"
@@ -6803,6 +7145,7 @@ This contract is registered with ECTA and approved by NBE.
           brandColor={brandPrimary}
           disabled={
             isInitiatingPayment ||
+            isLoadingPaymentDetails ||
             !paymentForm.beneficiaryName ||
             !paymentForm.beneficiaryAccount ||
             !paymentForm.beneficiaryBank ||
@@ -6860,6 +7203,14 @@ This contract is registered with ECTA and approved by NBE.
                 );
               }
 
+              if (isLoadingPaymentDetails) {
+                return (
+                  <Alert severity="info" sx={{ mb: 2 }}>
+                    Fetching your registered beneficiary name, bank, and account details…
+                  </Alert>
+                );
+              }
+
               const amountUSD = selectedContract ? (selectedShipmentForPayment.quantity * selectedContract.pricePerKg) : 0;
               const exchangeRate = Number(selectedForex.exchangeRate);
               const retentionRate = Number(selectedForex.retentionRate);
@@ -6872,6 +7223,11 @@ This contract is registered with ECTA and approved by NBE.
 
               return (
                 <>
+                  {!paymentForm.beneficiaryAccount && (
+                    <Alert severity="warning" sx={{ mb: 2 }}>
+                      No beneficiary account is saved in your exporter profile. Enter the account registered with your receiving bank before submitting.
+                    </Alert>
+                  )}
                   <Alert severity="info" sx={{ mb: 3 }}>
                     <Typography variant="body2" fontWeight="bold" gutterBottom>
                       Payment Calculation
@@ -6944,8 +7300,16 @@ This contract is registered with ECTA and approved by NBE.
                         required
                         label="Beneficiary Bank"
                         value={paymentForm.beneficiaryBank}
-                        onChange={(e) => setPaymentForm({ ...paymentForm, beneficiaryBank: e.target.value })}
-                        helperText="Your bank (advising bank)"
+                        onChange={(e) => {
+                          const beneficiaryBank = e.target.value;
+                          const bank = findBankDirectoryEntry(beneficiaryBank);
+                          setPaymentForm({
+                            ...paymentForm,
+                            beneficiaryBank,
+                            beneficiaryBankBIC: bank?.swiftCode || '',
+                          });
+                        }}
+                        helperText="Your registered receiving bank; a matching SWIFT/BIC is filled automatically"
                       />
                     </Grid>
                     <Grid item xs={12} sm={6}>
@@ -6960,7 +7324,9 @@ This contract is registered with ECTA and approved by NBE.
                         // ledger enforces — the old text said only 'SWIFT
                         // code for international transfer' and any string
                         // passed the form.
-                        helperText="8- or 11-character SWIFT/BIC (e.g. CBEBIETAAAA)"
+                        helperText={findBankDirectoryEntry(paymentForm.beneficiaryBank)?.swiftCode
+                          ? 'Auto-filled from the selected bank directory entry; confirm with your bank'
+                          : 'Enter the receiving bank’s verified 8- or 11-character SWIFT/BIC'}
                       />
                     </Grid>
                     <Grid item xs={12}>
@@ -7495,27 +7861,48 @@ This contract is registered with ECTA and approved by NBE.
                 size="small"
                 startIcon={<LocalShipping />}
                 onClick={() => {
-                  setSelectedShipmentForShipping(selectedShipmentForDetail);
                   setShipmentDetailDialogOpen(false);
-                  setBookShippingDialogOpen(true);
+                  openShippingBooking(selectedShipmentForDetail);
                 }}
               >
-                Book Freight
+                Book Freight · Step 10
               </PrimaryButton>
+            )}
+            {selectedShipmentForDetail.status === 'DELIVERED' && !shippingBookingsLoaded && (
+              <Chip label="Checking freight booking" size="small" variant="outlined" sx={{ alignSelf: 'center' }} />
+            )}
+            {selectedShipmentForDetail.status === 'DELIVERED' && getFreightBookingForShipment(selectedShipmentForDetail.shipmentId) && (
+              <Chip
+                label={`Freight booked${getFreightBookingForShipment(selectedShipmentForDetail.shipmentId).bookingId ? ` · ${getFreightBookingForShipment(selectedShipmentForDetail.shipmentId).bookingId}` : ''}`}
+                size="small"
+                color="success"
+                sx={{ alignSelf: 'center', fontWeight: 600 }}
+              />
             )}
             {canInitiatePayment(selectedShipmentForDetail) && (
               <PrimaryButton brand='EXPORTER'
                 size="small"
                 startIcon={<AttachMoney />}
                 onClick={() => {
-                  setSelectedShipmentForPayment(selectedShipmentForDetail);
                   setShipmentDetailDialogOpen(false);
-                  setPaymentSettlementDialogOpen(true);
+                  openPaymentSettlement(selectedShipmentForDetail);
                 }}
               >
-                Initiate Payment
+                Initiate Payment · Step 11
               </PrimaryButton>
             )}
+            {selectedShipmentForDetail.status === 'DELIVERED' &&
+              hasPaymentBankingPrerequisites(selectedShipmentForDetail) &&
+              !getFreightBookingForShipment(selectedShipmentForDetail.shipmentId) && (
+                <Tooltip title={shippingBookingsLoaded ? "Complete Book Freight · Step 10 first" : "Freight booking status is unavailable. Refresh the portal to continue."}>
+                  <span>
+                    <PrimaryButton brand='EXPORTER' size="small" startIcon={<AttachMoney />} disabled>
+                      Initiate Payment · Step 11
+                    </PrimaryButton>
+                  </span>
+                </Tooltip>
+              )
+            }
             {canSubmitLCDocuments(selectedShipmentForDetail) && (
               <SecondaryButton brand='EXPORTER'
                 size="small"

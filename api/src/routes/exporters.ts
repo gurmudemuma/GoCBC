@@ -17,6 +17,7 @@ import { statusManager } from '../utils/statusManager';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { validateBankAccount, validatePhoneNumber, validateTIN } from '../utils/fieldValidation';
+import { checkApplicationRegistrationCharge, requireServiceCharge } from '../services/serviceChargeService';
 
 /** express-validator custom: phone must be valid E.164 for its country. */
 const phoneValidator = (value: unknown) => {
@@ -84,15 +85,32 @@ router.get('/exporter-applications',
   async (req: Request, res: Response) => {
     try {
       const { status } = req.query;
-      let query = 'SELECT * FROM exporter_applications WHERE 1=1';
+      let query = `SELECT a.*,
+        (COALESCE(c.enabled, FALSE) OR fee.invoice_id IS NOT NULL) AS registration_fee_required,
+        fee.invoice_id AS registration_fee_invoice_id,
+        fee.status AS registration_fee_status,
+        fee.payment_reference AS registration_fee_payment_reference,
+        fee.amount AS registration_fee_amount,
+        fee.currency AS registration_fee_currency
+        FROM exporter_applications a
+        LEFT JOIN service_charge_catalog c ON c.service_code = 'EXPORTER_APPLICATION'
+        LEFT JOIN LATERAL (
+          SELECT invoice_id, status, payment_reference, amount, currency
+          FROM service_charge_invoices
+          WHERE service_code = 'EXPORTER_APPLICATION'
+            AND LOWER(payer_email) = LOWER(a.email)
+          ORDER BY created_at DESC
+          LIMIT 1
+        ) fee ON TRUE
+        WHERE 1=1`;
       const params: any[] = [];
 
       if (status) {
-        query += ' AND status = $1';
+        query += ' AND a.status = $1';
         params.push(status);
       }
 
-      query += ' ORDER BY submitted_date DESC';
+      query += ' ORDER BY a.submitted_at DESC';
       const applications = await postgresDb.all(query, params);
 
       res.json({
@@ -220,6 +238,24 @@ router.post('/exporter-applications',
       });
       
       const applicationData = req.body;
+      const registrationCharge = await checkApplicationRegistrationCharge({
+        invoiceId: applicationData.serviceChargeInvoiceId,
+        email: applicationData.email,
+      });
+      const transferReferenceSubmitted = registrationCharge.invoice?.status === 'PAYMENT_SUBMITTED';
+      if (registrationCharge.required && !registrationCharge.paid && !transferReferenceSubmitted) {
+        const error = registrationCharge.error || {
+          status: 402,
+          code: 'SERVICE_CHARGE_REQUIRED',
+          message: 'Submit the exporter registration bank transfer reference before submitting the application',
+        };
+        return res.status(error.status).json({
+          success: false,
+          error: { code: error.code, message: error.message },
+          data: { invoice: registrationCharge.invoice || null },
+          timestamp: new Date().toISOString(),
+        });
+      }
       const submittedAt = new Date().toISOString();
 
       // Check if email already exists
@@ -370,6 +406,7 @@ router.post('/exporter-applications',
           applicationId, 
           status: 'pending', 
           submittedAt,
+          registrationFeeInvoice: registrationCharge.invoice || null,
           credentials: {
             username: credentials.username,
             // E2E leg 1 (F8): the temp password is shown ONCE here, to
@@ -444,8 +481,8 @@ router.post('/exporter-applications/:applicationId/approve',
   authMiddleware,
   // Previously authMiddleware only: ANY authenticated (or forged) user
   // could approve an application, register the exporter on-chain and
-  // generate a licence. Only ECTA admins may do that.
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  // generate a licence. Only ECTA or system admins may do that.
+  requireRole('ECTA', 'ECTA_ADMIN', 'ADMIN'),
   [
     param('applicationId').notEmpty(),
     // LEG 1 (F7): the IDs are now server-generated when omitted (the
@@ -486,6 +523,22 @@ router.post('/exporter-applications/:applicationId/approve',
       if (!application || application.status !== 'pending') {
         res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Application not found or not pending approval' }, timestamp: new Date().toISOString() });
         return;
+      }
+
+      // Registration applications may be submitted once the applicant has
+      // submitted a bank-transfer reference. ECTA must verify that transfer
+      // before any exporter registration or licence action is started.
+      const registrationCharge = await checkApplicationRegistrationCharge({ email: application.email });
+      if (registrationCharge.required && !registrationCharge.paid) {
+        return res.status(402).json({
+          success: false,
+          error: {
+            code: 'REGISTRATION_FEE_NOT_VERIFIED',
+            message: 'Verify the exporter registration transfer in ECTA Service Charges before approving this application',
+          },
+          data: { invoice: registrationCharge.invoice || null },
+          timestamp: new Date().toISOString(),
+        });
       }
 
       // LEG 1 (F7): generate the IDs server-side from sequences when
@@ -1576,15 +1629,26 @@ router.get('/me/profile', authMiddleware, async (req, res) => {
     // Enrich with bank information from database
     if (result.success && result.data) {
       try {
-        const userBankInfo = await postgresDb.get(
-          'SELECT bank_name, bank_branch, bank_branch_code FROM users WHERE exporter_id = $1 OR username = $2',
-          [exporterId, exporterId]
-        );
+        const [userBankInfo, applicationBankInfo] = await Promise.all([
+          postgresDb.get(
+          'SELECT bank_name, bank_account_number, bank_branch, bank_branch_code FROM users WHERE exporter_id = $1 OR username = $2',
+            [exporterId, exporterId]
+          ),
+          postgresDb.get(
+            `SELECT bank_name, bank_account_number, bank_branch, bank_branch_code
+             FROM exporter_applications
+             WHERE exporter_id = $1 AND LOWER(status) = 'approved'
+             ORDER BY approved_at DESC NULLS LAST
+             LIMIT 1`,
+            [exporterId]
+          ),
+        ]);
 
-        if (userBankInfo) {
-          result.data.bankName = userBankInfo.bank_name;
-          result.data.bankBranch = userBankInfo.bank_branch;
-          result.data.bankBranchCode = userBankInfo.bank_branch_code;
+        if (userBankInfo || applicationBankInfo) {
+          result.data.bankName = userBankInfo?.bank_name || applicationBankInfo?.bank_name;
+          result.data.bankAccountNumber = userBankInfo?.bank_account_number || applicationBankInfo?.bank_account_number;
+          result.data.bankBranch = userBankInfo?.bank_branch || applicationBankInfo?.bank_branch;
+          result.data.bankBranchCode = userBankInfo?.bank_branch_code || applicationBankInfo?.bank_branch_code;
         }
       } catch (dbError) {
         logger.warn('Failed to fetch bank information from database:', dbError);
@@ -2420,6 +2484,11 @@ router.post('/:exporterID/renew-license',
     body('reason').trim().isLength({ min: 3, max: 1000 }).withMessage('A renewal reason of 3 to 1000 characters is required'),
   ],
   validateRequest,
+  requireServiceCharge((req) => ({
+    serviceCode: 'EXPORTER_LICENSE_RENEWAL',
+    referenceId: String(req.params.exporterID),
+    payerId: String(req.params.exporterID),
+  })),
   async (req, res) => {
     const { exporterID } = req.params;
     const newExpiryDate = new Date(req.body.newExpiryDate).toISOString();

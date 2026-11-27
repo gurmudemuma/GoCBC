@@ -16,6 +16,7 @@ import { requireRole } from '../middleware/rbac';
 import { fetchLedgerPaymentMap, healPaymentRow } from '../utils/healLedger';
 import { blockchainCache, CacheKeys, CacheInvalidation } from '../services/blockchainCacheService';
 import { validateBankAccount, validateBIC } from '../utils/fieldValidation';
+import { requireServiceCharge } from '../services/serviceChargeService';
 
 /** Field validation 2026-11-16: BIC must be 8/11 chars (ISO 9362). */
 const bicValidator = (field: string, label: string) =>
@@ -194,6 +195,9 @@ async function checkSwiftForSettle(
  *             properties:
  *               paymentID:
  *                 type: string
+ *               shipmentID:
+ *                 type: string
+ *                 description: Required for exporter initiated payments; the shipment must be delivered and have a freight booking.
  *               contractID:
  *                 type: string
  *               exporterID:
@@ -254,6 +258,96 @@ router.post('/initiate',
         beneficiaryAccount,
         paymentMethod,
       } = req.body;
+
+      // Enforce the exporter's post-delivery sequence at the API boundary
+      // as well as in the portal. Bank users keep their existing payment
+      // initiation flow; exporter initiated payments require a delivered,
+      // owned shipment and a recorded freight booking.
+      const authenticatedUser = (req as any).user || {};
+      if (String(authenticatedUser.role || '').toUpperCase() === 'EXPORTER') {
+        const shipmentID = String((req.body as any).shipmentID || '').trim();
+        if (!shipmentID) {
+          return res.status(400).json({
+            success: false,
+            error: {
+              code: 'SHIPMENT_REQUIRED',
+              message: 'Shipment ID is required to initiate payment from the exporter portal.',
+            },
+            timestamp: new Date().toISOString(),
+          });
+        }
+        if (String(paymentID || '') !== `PAY-${shipmentID}`) {
+          return res.status(400).json({
+            success: false,
+            error: {
+              code: 'PAYMENT_SHIPMENT_MISMATCH',
+              message: 'Exporter payment IDs must match the shipment (PAY-<shipmentID>).',
+            },
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        const shipment = await postgresDb.get(`
+          SELECT s.shipment_id, s.status AS shipment_status, s.contract_id, c.exporter_id
+          FROM shipments s
+          LEFT JOIN contracts c ON c.contract_id = s.contract_id
+          WHERE s.shipment_id = $1
+        `, [shipmentID]);
+        if (!shipment) {
+          return res.status(404).json({
+            success: false,
+            error: { code: 'SHIPMENT_NOT_FOUND', message: `Shipment ${shipmentID} was not found.` },
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        const ownerId = String((shipment as any).exporter_id || '').trim().toLowerCase();
+        const tokenExporterId = String(authenticatedUser.exporterId || '').trim().toLowerCase();
+        const requestedExporterId = String(exporterID || '').trim().toLowerCase();
+        if (!ownerId || ownerId !== tokenExporterId || ownerId !== requestedExporterId) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'SHIPMENT_ACCESS_DENIED', message: 'This shipment does not belong to the authenticated exporter.' },
+            timestamp: new Date().toISOString(),
+          });
+        }
+        if (String((shipment as any).contract_id || '') !== String(contractID || '')) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'SHIPMENT_CONTRACT_MISMATCH', message: 'The shipment and contract do not match.' },
+            timestamp: new Date().toISOString(),
+          });
+        }
+        if (String((shipment as any).shipment_status || '').toUpperCase() !== 'DELIVERED') {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'SHIPMENT_NOT_DELIVERED',
+              message: 'Payment can be initiated after the shipment is marked DELIVERED.',
+            },
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        const freightBooking = await postgresDb.get(`
+          SELECT booking_id
+          FROM shipping_bookings
+          WHERE shipment_id = $1
+            AND COALESCE(UPPER(status), '') NOT IN ('CANCELLED', 'REJECTED')
+          ORDER BY created_at DESC
+          LIMIT 1
+        `, [shipmentID]);
+        if (!freightBooking) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'FREIGHT_BOOKING_REQUIRED',
+              message: 'Book freight for this delivered shipment before initiating payment.',
+            },
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
 
       logger.info(`[PAYMENT] Initiating payment: ${paymentID} with method: ${paymentMethod}`);
 
@@ -891,6 +985,17 @@ router.post('/:paymentID/swift/initiate',
     body('remittanceInfo').notEmpty().withMessage('Remittance info is required'),
   ],
   validateRequest,
+  requireServiceCharge(async (req) => {
+    const paymentId = String(req.params.paymentID);
+    const lcId = paymentId.startsWith('PAY_') ? paymentId.slice(4) : '';
+    const lc = lcId ? await postgresDb.get('SELECT exporter_id FROM letters_of_credit WHERE lc_id = $1', [lcId]) : null;
+    const payment = !lc ? await postgresDb.get('SELECT exporter_id, lc_id FROM payments WHERE payment_id = $1', [paymentId]) : null;
+    return {
+      serviceCode: 'BANK_SWIFT_PROCESSING',
+      referenceId: paymentId,
+      payerId: lc?.exporter_id || payment?.exporter_id || '',
+    };
+  }),
   async (req: Request, res: Response) => {
     try {
       const { paymentID } = req.params;

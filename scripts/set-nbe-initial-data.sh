@@ -2,7 +2,7 @@
 # Set initial NBE exchange rate and retention policy
 # This needs to be done once so banks can allocate forex
 #
-# IDEMPOTENT (fixed 2026-11-19): before posting anything, the script GETs
+# IDEMPOTENT: before posting anything, the script GETs
 # the currently active rate / policy from the ledger and SKIPS the POST when
 # the active values already equal the targets below. A second run therefore
 # creates zero new rows. This is the only correct shape here because there
@@ -13,13 +13,11 @@
 # needed (no active record, or the active values differ from the targets);
 # re-using a fixed ID would fail with "already exists" on the update path.
 #
-# LIVE VALUES (verified 2026-11-19, ~19:02 EAT, before this fix):
-#   GET /forex/rates/USD/current -> HTTP 200, active rate
-#   rateId RATE1795102539724XTIF887F0, buyingRate 57, sellingRate 57.5,
-#   midRate 57.25, status ACTIVE (mid = (57 + 57.5) / 2, computed by the
-#   chaincode). The old 118.50 / 119.50 / mid 119.00 values were stale and
-#   would have posted a wrong rate. COFFEE retention was already 40% ACTIVE
-#   (policyId POLICY-COFFEE-1794717382226), which is the target kept here.
+# The USD buying and selling rates are never hard-coded. Supply the current,
+# approved rates as NBE_USD_BUYING_RATE and NBE_USD_SELLING_RATE. The midpoint
+# is calculated from those inputs. NBE's daily indicative rate is a reference
+# weighted average, not a guaranteed transaction buy/sell quote; use the
+# current NBE-approved or relevant bank quote for this ledger update.
 #
 # FAIL-LOUD: every curl is checked for transport failure AND for its HTTP
 # status AND for the API's .success flag. A failed login, a failed POST, or
@@ -32,12 +30,11 @@ API_BASE="${API_BASE:-http://localhost:3001/api/v1}"
 NBE_USERNAME="${NBE_USERNAME:-nbe_admin}"
 NBE_PASSWORD="${NBE_PASSWORD:-password123}"
 
-# Targets — the verified live NBE values (see header). Do not change these
-# without re-verifying GET /forex/rates/USD/current on the live system.
+# Current approved rates supplied by the operator; do not replace them with
+# a stale example or a single indicative rate treated as both buy and sell.
 TARGET_CURRENCY="USD"
-TARGET_BUYING="57"
-TARGET_SELLING="57.50"
-TARGET_MID="57.25"
+TARGET_BUYING="${NBE_USD_BUYING_RATE:-}"
+TARGET_SELLING="${NBE_USD_SELLING_RATE:-}"
 TARGET_COMMODITY="COFFEE"
 TARGET_RETENTION="40"
 
@@ -48,6 +45,15 @@ die() {
   echo "❌ $*" >&2
   exit 1
 }
+
+if [ -z "$TARGET_BUYING" ] || [ -z "$TARGET_SELLING" ]; then
+  die "Set NBE_USD_BUYING_RATE and NBE_USD_SELLING_RATE to current approved USD buy/sell rates before running this script; no exchange rate was posted."
+fi
+if ! jq -ne --arg buying "$TARGET_BUYING" --arg selling "$TARGET_SELLING" \
+    '($buying | tonumber) > 0 and ($selling | tonumber) > 0 and ($buying | tonumber) <= ($selling | tonumber)' >/dev/null 2>&1; then
+  die "USD rates must be positive numbers, with selling rate greater than or equal to buying rate; no exchange rate was posted."
+fi
+TARGET_MID="$(jq -n --argjson buying "$TARGET_BUYING" --argjson selling "$TARGET_SELLING" '($buying + $selling) / 2')"
 
 # api_call <METHOD> <URL> [JSON_BODY]
 # On success sets API_CODE (HTTP status) and API_BODY (response body) and
@@ -96,19 +102,25 @@ require_success() {
   fi
 }
 
-# rate_matches_target <response-body> — 0 when .data is buying 57 / selling 57.5.
+# rate_matches_target <response-body> — 0 when the active rates match inputs.
 rate_matches_target() {
   echo "$1" | jq -e \
     --argjson buying "$TARGET_BUYING" \
     --argjson selling "$TARGET_SELLING" \
-    '.data.buyingRate == $buying and .data.sellingRate == $selling' >/dev/null 2>&1
+    '(.data.buyingRate | tonumber) == $buying and (.data.sellingRate | tonumber) == $selling' >/dev/null 2>&1
+}
+
+mid_matches_target() {
+  echo "$1" | jq -e --argjson expected "$TARGET_MID" \
+    '(.data.midRate // .data.MidRate | tonumber) as $actual
+     | (($actual - $expected) <= 0.000001) and (($actual - $expected) >= -0.000001)' >/dev/null 2>&1
 }
 
 # policy_matches_target <response-body> — 0 when .data.retentionRate is 40.
 policy_matches_target() {
   echo "$1" | jq -e \
     --argjson retention "$TARGET_RETENTION" \
-    '.data.retentionRate == $retention' >/dev/null 2>&1
+    '(.data.retentionRate | tonumber) == $retention' >/dev/null 2>&1
 }
 
 echo ""
@@ -261,7 +273,7 @@ if ! rate_matches_target "$API_BODY"; then
   die "exchange rate verification failed: active USD rate is buying $(echo "$API_BODY" | jq -r '.data.buyingRate') / selling $(echo "$API_BODY" | jq -r '.data.sellingRate'), expected $TARGET_BUYING / $TARGET_SELLING"
 fi
 mid_rate="$(echo "$API_BODY" | jq -r '.data.midRate // .data.MidRate // "N/A"')"
-if [ "$mid_rate" != "$TARGET_MID" ]; then
+if ! mid_matches_target "$API_BODY"; then
   die "exchange rate verification failed: mid rate is $mid_rate, expected $TARGET_MID"
 fi
 echo "✅ Exchange rate verified: $mid_rate ETB/USD"

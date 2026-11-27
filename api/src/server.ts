@@ -90,6 +90,7 @@ import marketRoutes from './routes/market'; // ECX market analytics
 import shippingRoutes from './routes/shipping'; // Complete shipping management
 import certificatesRoutes from './routes/certificates'; // Phyto & COO certificates
 import nbeRoutes from './routes/nbe'; // NBE forex and repatriation management
+import serviceChargesRoutes from './routes/serviceCharges'; // Configurable portal fees and manual bank-transfer verification
 
 // Load environment variables
 dotenv.config();
@@ -411,6 +412,7 @@ class CECBSServer {
     
     // V4.0 Unified Portal Dashboards (January 2027)
     apiV1.use('/portals', authMiddleware, portalsRoutes); // Single endpoint per portal dashboard
+    apiV1.use('/service-charges', serviceChargesRoutes); // Service charge catalog, invoices and reconciliation
     
     // V4.1 Missing Portal Endpoints (October 2026)
     apiV1.use('/compliance', authMiddleware, complianceRoutes); // NBE compliance reports

@@ -23,6 +23,54 @@ const forexService = ForexService.getInstance();
 const postgresDb = DatabaseService.getInstance();
 const signatureService = BlockchainSignatureService.getInstance();
 
+async function findOpenForexRequest(contractId: string, exporterId: string) {
+  return postgresDb.get(
+    `SELECT forex_id, status, lc_id
+     FROM forex_allocations
+     WHERE contract_id = $1
+       AND LOWER(exporter_id) = LOWER($2)
+       AND UPPER(COALESCE(status, '')) IN ('REQUESTED', 'CONFIRMED', 'APPROVED', 'ALLOCATED', 'UTILIZED')
+     ORDER BY CASE UPPER(status)
+       WHEN 'ALLOCATED' THEN 0
+       WHEN 'UTILIZED' THEN 1
+       WHEN 'CONFIRMED' THEN 2
+       WHEN 'APPROVED' THEN 3
+       ELSE 4
+     END, updated_at DESC
+     LIMIT 1`,
+    [contractId, exporterId]
+  );
+}
+
+function existingForexRequestResponse(existingForex: any, submittedForexId: string, contractId: string) {
+  const existingForexId = String(existingForex.forex_id || '');
+  const existingStatus = String(existingForex.status || 'REQUESTED').toUpperCase();
+  if (existingForexId === submittedForexId) {
+    return {
+      status: 200,
+      body: {
+        success: true,
+        message: 'This forex request already exists; its current status was reused.',
+        data: { forexID: existingForexId, forexId: existingForexId, status: existingStatus, reused: true },
+        timestamp: new Date().toISOString(),
+      },
+    };
+  }
+  return {
+    status: 409,
+    body: {
+      success: false,
+      error: {
+        code: 'FOREX_REQUEST_ALREADY_EXISTS',
+        message: `Contract ${contractId} already has an active forex request ${existingForexId} (${existingStatus}). Track or complete that request instead of creating another one.`,
+        existingForexId,
+        existingStatus,
+      },
+      timestamp: new Date().toISOString(),
+    },
+  };
+}
+
 // ==================== FOREX ALLOCATION ROUTES ====================
 
 // POST /api/v1/forex — Create forex request (wrapper for /request endpoint)
@@ -95,6 +143,12 @@ router.post('/', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN', 'BANK OFFIC
     const signingOrg = String(user?.role || '').toUpperCase() === 'EXPORTER'
       ? 'ECTAMSP'
       : (user?.org || 'BanksMSP');
+
+    const existingOpenForex = await findOpenForexRequest(contractId, finalExporterId);
+    if (existingOpenForex) {
+      const response = existingForexRequestResponse(existingOpenForex, forexId, contractId);
+      return res.status(response.status).json(response.body);
+    }
 
     // Use ForexService which handles both blockchain AND PostgreSQL
     const result = await forexService.requestForex({
@@ -831,6 +885,15 @@ router.post('/request', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN', 'BAN
     // Exporters are not Fabric members: RequestForex accepts only
     // ECTAMSP / bank MSPs, so the API signs exporter requests as ECTA.
     const requestSigningOrg = isExporterRequester ? 'ECTAMSP' : 'BanksMSP';
+
+    // LC issuance already creates the forex request. Reject a second open
+    // request for the same contract/exporter so timestamp-based IDs cannot
+    // leave one allocated row beside a redundant REQUESTED sibling.
+    const existingOpenForex = await findOpenForexRequest(contractId, finalExporterId);
+    if (existingOpenForex) {
+      const response = existingForexRequestResponse(existingOpenForex, forexId, contractId);
+      return res.status(response.status).json(response.body);
+    }
 
     // Retry logic for peer synchronization issues
     let result;

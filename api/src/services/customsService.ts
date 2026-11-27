@@ -58,22 +58,23 @@ export class CustomsService {
         ? normalizeHsCode(String(declarationData.hsCode))
         : '090111';
 
-      // Connect as ECTA (submitting on behalf of exporter after quality pass)
+      // Legacy service entry point. Workflow routes do not invoke this during
+      // quality approval or permit issuance; exporters submit declarations
+      // through POST /customs/declaration/submit in the Exporter Portal.
       await this.fabricService.connectAsOrg('ECTAMSP');
 
       // Submit to blockchain. SubmitCustomsDeclaration takes exactly 11
       // args (customs.go:244-247); the old call passed 14 (exporterName,
       // invoiceNumber, packingListNumber, certificateOfOrigin and a
       // timestamp), which the Fabric Go dispatcher rejects, so the
-      // quality-pass auto-declaration (shipmentService.
-      // triggerCustomsDeclaration, called from quality.ts) could never
-      // land on-chain and always fell into its silent best-effort catch.
+      // former quality-pass auto-declaration could never land on-chain and
+      // always fell into its silent best-effort catch.
       // The dropped values are NOT persisted anywhere: customs_declarations
       // has no invoice_number / packing_list_number / certificate_of_origin
       // columns (schema: migration 000 + 031) and nothing in the API or UI
       // reads them — the old INSERT below referenced them and threw
       // 42703 on every call whose chain write succeeded, so the
-      // auto-declaration could never complete end-to-end in EITHER order.
+      // service submission could never complete end-to-end.
       // The INSERT now mirrors the working manual route (routes/customs.ts)
       // and uses only columns that exist.
       const blockchainResult = await this.fabricService.submitTransaction(

@@ -128,7 +128,7 @@ func TestCreateShipmentOnlyPhantomLCRefuses(t *testing.T) {
 }
 
 // faForexJSON is an ALLOCATED allocation stored at the real ledger key
-// FOREX_FOREX_<lcID>_REQUEST, with the live ledger rates (57.25/40).
+// FOREX_FOREX_<lcID>_REQUEST, with fixed legacy test-fixture rates (57.25/40).
 const faForexJSON = `{
 	"forexId": "FOREX_LC-VERIFY-FA-1_REQUEST", "contractId": "CONT-VERIFY-FA-1",
 	"exporterId": "EXP-FA-1", "lcId": "LC-VERIFY-FA-1",

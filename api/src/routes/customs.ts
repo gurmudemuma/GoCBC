@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { body, param, validationResult } from 'express-validator';
-import { authMiddleware, requireRole } from '../middleware/auth';
+import { authMiddleware, AuthenticatedRequest, requireRole } from '../middleware/auth';
 import { DatabaseService } from '../services/databaseService';
 import { FabricService } from '../services/fabricService';
 import { CustomsService } from '../services/customsService';
@@ -34,8 +34,8 @@ const validateRequest = (req: Request, res: Response, next: any) => {
  */
 router.post('/',
   authMiddleware,
-  requireRole('EXPORTER', 'CUSTOMS', 'CUSTOMS_ADMIN', 'ECTA', 'ECTA_ADMIN'),
-  async (req: Request, res: Response) => {
+  requireRole('EXPORTER'),
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         customsID,
@@ -104,6 +104,38 @@ router.post('/',
         return res.status(404).json({
           success: false,
           error: { code: 'SHIPMENT_NOT_FOUND', message: shipmentCheck.message },
+          timestamp: new Date().toISOString()
+        });
+      }
+
+      const shipmentExporterId = String(shipmentCheck.pg.exporter_id || '').trim().toUpperCase();
+      const requestedExporterId = String(exporterId || '').trim().toUpperCase();
+      const authenticatedExporterId = String(req.user?.exporterId || req.user?.username || '').trim().toUpperCase();
+      if (!shipmentExporterId || requestedExporterId !== shipmentExporterId || authenticatedExporterId !== shipmentExporterId) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'EXPORTER_SHIPMENT_MISMATCH', message: 'Only the exporter that owns this shipment can submit its customs declaration from the Exporter Portal.' },
+          timestamp: new Date().toISOString()
+        });
+      }
+
+      const existingDeclarations = await postgresDb.all(
+        `SELECT declaration_number, status FROM customs_declarations
+         WHERE shipment_id = $1 ORDER BY created_at DESC`,
+        [shipmentId]
+      );
+      const liveDeclaration = existingDeclarations.find((declaration: any) =>
+        !['REJECTED', 'CANCELLED'].includes(String(declaration.status || '').toUpperCase())
+      );
+      if (liveDeclaration) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'DECLARATION_EXISTS',
+            message: `Declaration ${liveDeclaration.declaration_number} already exists for this shipment (status: ${liveDeclaration.status}). Open the existing declaration to continue its review.`,
+            declarationID: liveDeclaration.declaration_number,
+            status: liveDeclaration.status,
+          },
           timestamp: new Date().toISOString()
         });
       }
@@ -820,17 +852,16 @@ router.get('/declarations',
 
 /**
  * POST /api/v1/customs/declaration/submit
- * Submit a new customs declaration for a shipment with export permit
+ * Exporter Portal submission for a shipment with an export permit
  */
 router.post('/declaration/submit',
   authMiddleware,
-  requireRole('EXPORTER', 'CUSTOMS', 'CUSTOMS_ADMIN', 'ECTA', 'ECTA_ADMIN'),
+  requireRole('EXPORTER'),
   [
     body('declarationID').notEmpty(),
     body('shipmentID').notEmpty(),
     body('exporterID').notEmpty(),
-    // Quantity is optional here (the permit-issuance auto-declaration
-    // path and the suite submit without one), but when supplied it must
+    // Quantity is optional for older clients, but when supplied it must
     // be a positive number: the old code coerced "abc" to 0 and stored
     // -5 kg on the ledger (SubmitCustomsDeclaration has no range check).
     body('quantity').optional().isFloat({ gt: 0 }).withMessage('Quantity must be a number greater than 0'),
@@ -842,7 +873,7 @@ router.post('/declaration/submit',
     body('hsCode').optional().custom(hsCodeValidator),
   ],
   validateRequest,
-  async (req: Request, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         declarationID,
@@ -894,6 +925,34 @@ router.post('/declaration/submit',
         });
       }
 
+      // A declaration is created by the shipment's exporter, not by a
+      // customs officer or another exporter. Tie both the request and the
+      // authenticated exporter identity to the shipment owner.
+      const shipmentExporterId = String(shipmentCheck.pg.exporter_id || '').trim().toUpperCase();
+      const requestedExporterId = String(exporterID || '').trim().toUpperCase();
+      const authenticatedExporterId = String(req.user?.exporterId || req.user?.username || '').trim().toUpperCase();
+      if (!shipmentExporterId || requestedExporterId !== shipmentExporterId || authenticatedExporterId !== shipmentExporterId) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'EXPORTER_SHIPMENT_MISMATCH', message: 'Only the exporter that owns this shipment can submit its customs declaration from the Exporter Portal.' },
+          timestamp: new Date().toISOString()
+        });
+      }
+
+      // If the ledger commit succeeded but the PostgreSQL mirror failed,
+      // a retry with the same declaration ID must repair the mirror rather
+      // than fail on the ledger's duplicate-key guard.
+      let existingLedgerDeclaration: any = null;
+      try {
+        const ledgerRead = await fabricService.queryChaincode('ReadCustomsDeclaration', [declarationID]);
+        if (ledgerRead.success && ledgerRead.data) {
+          existingLedgerDeclaration = ledgerRead.data;
+          logger.warn('[CUSTOMS] ReadCustomsDeclaration found ' + declarationID + ' on Fabric; checking for a missing PostgreSQL mirror');
+        }
+      } catch (ledgerReadError: any) {
+        logger.debug('[CUSTOMS] No existing ledger declaration found by ID ' + declarationID + ': ' + ledgerReadError.message);
+      }
+
       // F-7: a REJECTED (or CANCELLED) declaration is terminal and no
       // longer blocks a fresh declaration for the same shipment — the
       // old behaviour blocked every re-submit with DECLARATION_EXISTS
@@ -915,11 +974,13 @@ router.post('/declaration/submit',
 
       if (liveDeclaration) {
         logger.warn(`[CUSTOMS] Declaration for shipment ${shipmentID} already exists (${liveDeclaration.declaration_number}, status ${liveDeclaration.status})`);
-        return res.status(400).json({
+        return res.status(409).json({
           success: false,
           error: {
             code: 'DECLARATION_EXISTS',
-            message: 'A customs declaration has already been submitted for this shipment. Please contact customs if you need to update it.'
+            message: `Declaration ${liveDeclaration.declaration_number} already exists for this shipment (status: ${liveDeclaration.status}). Open the existing declaration to continue its review.`,
+            declarationID: liveDeclaration.declaration_number,
+            status: liveDeclaration.status,
           },
           timestamp: new Date().toISOString()
         });
@@ -973,6 +1034,36 @@ router.post('/declaration/submit',
         });
       }
 
+      if (existingLedgerDeclaration) {
+        const ledgerFields: Array<[string, unknown, unknown]> = [
+          ['declarationId', existingLedgerDeclaration.declarationId, declarationID],
+          ['shipmentId', existingLedgerDeclaration.shipmentId, shipmentID],
+          ['exporterId', existingLedgerDeclaration.exporterId, exporterID],
+          ['declarationType', existingLedgerDeclaration.declarationType, declarationType || 'STANDARD'],
+          ['hsCode', existingLedgerDeclaration.hsCode, normalizedHsCode],
+          ['quantity', Number(existingLedgerDeclaration.quantity), Number(quantity || 0)],
+          ['totalValue', Number(existingLedgerDeclaration.totalValue), Number(resolvedSubmitValue)],
+          ['currency', existingLedgerDeclaration.currency, currency || 'USD'],
+          ['destination', existingLedgerDeclaration.destination, destination || 'Unknown'],
+          ['portOfExit', existingLedgerDeclaration.portOfExit, portOfExit || 'Djibouti Port'],
+          ['eudrCompliant', Boolean(existingLedgerDeclaration.eudrCompliant), Boolean(eudrCompliant || false)],
+        ];
+        const mismatches = ledgerFields
+          .filter(([, actual, expected]) => actual !== expected)
+          .map(([field, actual, expected]) => String(field) + ': ledger=' + String(actual) + ', request=' + String(expected));
+        if (mismatches.length > 0) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'DECLARATION_ID_CONFLICT',
+              message: 'Declaration ' + declarationID + ' already exists on Fabric with different data',
+              details: mismatches,
+            },
+            timestamp: new Date().toISOString()
+          });
+        }
+      }
+
       // Chaincode sync is ledger-first, not best-effort: the Postgres
       // SUBMITTED row must only exist for a declaration the ledger
       // accepted. A failed chain call returns 503 and inserts nothing —
@@ -986,7 +1077,10 @@ router.post('/declaration/submit',
       let blockchainResult: any = null;
       let blockchainError: string | null = null;
       try {
-        blockchainResult = await fabricService.invokeChaincode(
+        if (existingLedgerDeclaration) {
+          blockchainResult = { success: true, txId: null };
+        } else {
+          blockchainResult = await fabricService.invokeChaincode(
           'SubmitCustomsDeclaration',
           [
             declarationID,
@@ -1001,7 +1095,8 @@ router.post('/declaration/submit',
             portOfExit || 'Djibouti Port',
             String(eudrCompliant || false)
           ]
-        );
+          );
+        }
         if (!blockchainResult?.success) {
           blockchainError = blockchainResult?.error || 'Chaincode call did not succeed';
         }
@@ -1988,34 +2083,83 @@ router.post('/declaration/:declarationId/calculate-duty',
       // failed with "column does not exist". calculated_by is INTEGER
       // REFERENCES users(id); req.user.userId is a string, parse it.
       const userIdInt = /^\d+$/.test(String(user?.userId || '')) ? parseInt(user.userId, 10) : null;
-      const inserted = await postgresDb.run(`
-        INSERT INTO duty_calculations (
-          declaration_id, calculation_method, customs_value, currency,
-          exchange_rate, basic_duty_rate, basic_duty_amount,
-          vat_rate, vat_amount, excise_rate, excise_amount,
-          total_duties, total_taxes, total_payable,
-          preference_applied, calculated_by
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-        RETURNING calculation_id
-      `, [
-        declaration.declaration_id,
-        preference ? 'preferential' : 'standard',
-        valueInUSD,
-        'USD',
-        rate,
-        effectiveDutyRate,
-        dutyAmount,
-        vatRate,
-        vatAmount,
-        exciseRate,
-        exciseAmount,
-        dutyAmount,
-        vatAmount + exciseAmount,
-        totalDuty,
-        preference ? preference.agreement_name : null,
-        userIdInt
-      ]);
-      const calculationId = inserted.rows[0].calculation_id;
+      // A prior attempt can commit this calculation and then fail while
+      // mirroring duty_amount onto customs_declarations. Reuse an identical
+      // calculation on retry so recovering the declaration does not add a
+      // duplicate audit row.
+      const preferenceApplied = preference ? preference.agreement_name : null;
+      const existingCalculation = await postgresDb.get(`
+        SELECT calculation_id FROM duty_calculations
+        WHERE declaration_id = $1
+          AND customs_value = $2
+          AND currency = 'USD'
+          AND exchange_rate = $3
+          AND basic_duty_rate = $4
+          AND vat_rate = $5
+          AND excise_rate = $6
+          AND preference_applied IS NOT DISTINCT FROM $7
+        ORDER BY calculated_at DESC
+        LIMIT 1
+      `, [declaration.declaration_id, valueInUSD, rate, effectiveDutyRate, vatRate, exciseRate, preferenceApplied]);
+
+      let calculationId: number;
+      if (existingCalculation) {
+        calculationId = existingCalculation.calculation_id;
+        await postgresDb.run(`
+          UPDATE duty_calculations
+          SET calculation_method = $1,
+              customs_value = $2,
+              exchange_rate = $3,
+              basic_duty_rate = $4,
+              basic_duty_amount = $5,
+              vat_rate = $6,
+              vat_amount = $7,
+              excise_rate = $8,
+              excise_amount = $9,
+              total_duties = $10,
+              total_taxes = $11,
+              total_payable = $12,
+              preference_applied = $13,
+              calculated_by = $14,
+              calculated_at = CURRENT_TIMESTAMP,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE calculation_id = $15
+        `, [
+          preference ? 'preferential' : 'standard', valueInUSD, rate,
+          effectiveDutyRate, dutyAmount, vatRate, vatAmount,
+          exciseRate, exciseAmount, dutyAmount, vatAmount + exciseAmount,
+          totalDuty, preferenceApplied, userIdInt, calculationId
+        ]);
+      } else {
+        const inserted = await postgresDb.run(`
+          INSERT INTO duty_calculations (
+            declaration_id, calculation_method, customs_value, currency,
+            exchange_rate, basic_duty_rate, basic_duty_amount,
+            vat_rate, vat_amount, excise_rate, excise_amount,
+            total_duties, total_taxes, total_payable,
+            preference_applied, calculated_by
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+          RETURNING calculation_id
+        `, [
+          declaration.declaration_id,
+          preference ? 'preferential' : 'standard',
+          valueInUSD,
+          'USD',
+          rate,
+          effectiveDutyRate,
+          dutyAmount,
+          vatRate,
+          vatAmount,
+          exciseRate,
+          exciseAmount,
+          dutyAmount,
+          vatAmount + exciseAmount,
+          totalDuty,
+          preferenceApplied,
+          userIdInt
+        ]);
+        calculationId = inserted.rows[0].calculation_id;
+      }
 
       // Update declaration with calculated duty
       await postgresDb.run(`

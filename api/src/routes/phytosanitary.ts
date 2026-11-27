@@ -9,6 +9,7 @@ import { logAuditBestEffort } from '../utils/auditBestEffort';
 import { validateRequest } from '../middleware/validation';
 import { authMiddleware, requireRole } from '../middleware/auth';
 import { body, param } from 'express-validator';
+import { requireServiceCharge } from '../services/serviceChargeService';
 
 const router = express.Router();
 const fabricService = FabricService.getInstance();
@@ -238,6 +239,11 @@ router.post('/request',
     body('validityPeriod').optional().isString(),
   ],
   validateRequest,
+  requireServiceCharge((req) => ({
+    serviceCode: 'ECTA_PHYTO_CERTIFICATE',
+    referenceId: String(req.body.certificateID || ''),
+    payerId: String(req.body.exporterID || ''),
+  })),
   async (req, res) => {
     try {
       const {

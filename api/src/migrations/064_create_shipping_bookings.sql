@@ -85,14 +85,15 @@ INSERT INTO shipping_bookings (
   created_at, updated_at
 )
 SELECT
-  shipment_id, contract_id, carrier, container_number, seal_number,
-  origin, destination, estimated_departure, actual_departure,
-  estimated_arrival, actual_arrival, delivery_date,
-  COALESCE(status, 'BOOKED'), created_at, updated_at
-FROM shipments
-WHERE shipment_id LIKE 'BOOK-%'
-  AND contract_id IS NOT NULL
-  AND contract_id != ''
+  s.shipment_id, s.contract_id::TEXT, s.carrier, s.container_number, s.seal_number,
+  COALESCE(to_jsonb(s)->>'origin', to_jsonb(s)->>'port_of_loading'),
+  COALESCE(to_jsonb(s)->>'destination', to_jsonb(s)->>'port_of_discharge'),
+  s.estimated_departure, s.actual_departure,
+  s.estimated_arrival, s.actual_arrival, s.delivery_date,
+  COALESCE(s.status, 'BOOKED'), s.created_at, s.updated_at
+FROM shipments AS s
+WHERE s.shipment_id LIKE 'BOOK-%'
+  AND NULLIF(BTRIM(s.contract_id::TEXT), '') IS NOT NULL
 ON CONFLICT (booking_id) DO NOTHING;
 
 DELETE FROM shipments WHERE shipment_id LIKE 'BOOK-%';

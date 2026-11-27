@@ -102,7 +102,7 @@ const getDocumentCategoriesForEntity = (entityType?: string) => {
       return DOCUMENT_CATEGORIES.filter(cat => 
         ['BILL_OF_LADING', 'COMMERCIAL_INVOICE', 'PACKING_LIST', 'QUALITY_CERTIFICATE',
          'PHYTOSANITARY_CERTIFICATE', 'CERTIFICATE_OF_ORIGIN', 'INSURANCE_CERTIFICATE',
-         'ICO_CERTIFICATE', 'OTHER'].includes(cat.value)
+         'ICO_CERTIFICATE', 'EXPORT_PERMIT', 'EUDR_STATEMENT', 'OTHER'].includes(cat.value)
       );
     
     case 'LC':

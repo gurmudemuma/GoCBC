@@ -71,6 +71,36 @@ router.post('/due-diligence',
         });
       }
 
+      if (documents !== undefined && !Array.isArray(documents)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_DOCUMENTS', message: 'Documents must be an array of references or document objects' },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const documentReferences = (documents || []).map((document: any) => {
+        if (typeof document === 'string') return document.trim();
+        if (!document || typeof document !== 'object' || Array.isArray(document)) return '';
+
+        const documentId = document.documentId || document.documentID || document.id;
+        if (documentId) return String(documentId).trim();
+
+        const type = document.documentType || document.type;
+        const reference = document.reference || document.url || document.name;
+        if (!reference) return '';
+        return type ? String(type).trim() + ':' + String(reference).trim() : String(reference).trim();
+      });
+      if (documentReferences.some((reference: string) => !reference)) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'INVALID_DOCUMENTS',
+            message: 'Each document must be a non-empty string or include a document ID or reference',
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+
       const result = await fabricService.invokeChaincode('SubmitEUDRDueDiligence', [
         dueDiligenceID,
         shipmentID,
@@ -83,7 +113,7 @@ router.post('/due-diligence',
         legalHarvest.toString(),
         harvestDate || new Date().toISOString().split('T')[0],
         landRights || 'DOCUMENTED',
-        JSON.stringify(documents || []),
+        JSON.stringify(documentReferences),
       ]);
 
       if (result.success) {

@@ -8,6 +8,7 @@ import { logger } from '../utils/logger';
 import { logAuditBestEffort, logAuditBestEffortForUser } from '../utils/auditBestEffort';
 import notificationService from '../services/notificationService';
 import { resolveDocumentPath } from '../utils/fileUtils';
+import { requireServiceCharge } from '../services/serviceChargeService';
 
 const router = Router();
 const postgresDb = DatabaseService.getInstance();
@@ -428,6 +429,11 @@ router.post('/inspections',
     body('quantity').isNumeric().withMessage('Quantity must be a number'),
   ],
   validateRequest,
+  requireServiceCharge((req) => ({
+    serviceCode: 'ECTA_QUALITY_INSPECTION',
+    referenceId: String(req.body.inspectionID || ''),
+    payerId: String(req.body.exporterID || ''),
+  })),
   async (req: Request, res: Response) => {
     try {
       const { inspectionID, exporterID, contractID, shipmentID, coffeeType, quantity, sampleSize, requestedDate } = req.body;
@@ -1175,28 +1181,9 @@ router.post('/inspections/:inspectionID/approve',
         // Don't fail the approval if document signing fails
       }
 
-      // 🔥 WORKFLOW TRIGGER: Auto-create customs declaration after quality approval
-      try {
-        const inspectionWithShipment = await postgresDb.get(
-          'SELECT shipment_id FROM quality_inspections WHERE inspection_id = $1',
-          [inspectionID]
-        );
-
-        if (inspectionWithShipment?.shipment_id) {
-          const customsResult = await shipmentService.triggerCustomsDeclaration(
-            inspectionWithShipment.shipment_id,
-            inspectionID,
-            user?.username || approvedBy || 'quality_director'
-          );
-
-          if (customsResult.success) {
-            logger.info(`✅ Customs declaration auto-triggered: ${customsResult.declarationID}`);
-          }
-        }
-      } catch (customsError) {
-        logger.error('Failed to auto-create customs declaration:', customsError);
-        // Don't fail the approval if customs declaration fails
-      }
+      // Quality approval completes the inspection only. The exporter
+      // submits the customs declaration from the Exporter Portal after
+      // the export permit is issued.
 
       res.json({
         success: true,
@@ -1486,10 +1473,14 @@ router.post('/inspections/:inspectionID/issue-permit',
     param('inspectionID').notEmpty(),
   ],
   validateRequest,
+  requireServiceCharge(async (req) => {
+    const inspection = await postgresDb.get('SELECT exporter_id FROM quality_inspections WHERE inspection_id = $1', [req.params.inspectionID]);
+    return { serviceCode: 'ECTA_EXPORT_PERMIT', referenceId: String(req.params.inspectionID), payerId: inspection?.exporter_id || '' };
+  }),
   async (req: Request, res: Response) => {
     try {
       const { inspectionID } = req.params;
-      const { exportPermitNo, issuedBy, autoCreateCustomsDeclaration } = req.body;
+      const { exportPermitNo, issuedBy } = req.body;
 
       // Check inspection exists and is approved
       const inspection = await postgresDb.get(
@@ -1644,13 +1635,8 @@ router.post('/inspections/:inspectionID/issue-permit',
       // stale — and it is BanksMSP-only on-chain (permit.go:64-66), so
       // pin BanksMSP per invoke (cb12f0b4 precedent, as in permits.ts).
       // A chain failure fails honestly with 503 and writes nothing to
-      // Postgres. The customs declaration IS auto-created after success
-      // below (maybeTriggerCustomsDeclarationAfterPermit): the inspection
-      // is already APPROVED here, so permit issuance is the first moment
-      // both preconditions hold — the quality-approval trigger fires too
-      // early in this literal order and is never retried.
-      // autoCreateCustomsDeclaration is accepted but the trigger does not
-      // depend on it.
+      // Postgres. Customs declaration submission is left to the exporter
+      // after this permit is issued.
       await fabricService.connectAsOrg('BanksMSP');
       const chainResult = await fabricService.invokeChaincode(
         'IssueCBEExportPermit',
@@ -1796,16 +1782,8 @@ router.post('/inspections/:inspectionID/issue-permit',
         shipmentMirror.error = reReadErr?.message || String(reReadErr);
       }
 
-      // Auto-create the customs declaration now that the permit exists.
-      // The inspection row was just mirrored to PERMIT_ISSUED above, so
-      // the helper accepts APPROVED or PERMIT_ISSUED (E2E-FULL-20261114:
-      // the old APPROVED-only check skipped every literal-order permit).
-      // Best-effort, never duplicates.
-      await shipmentService.maybeTriggerCustomsDeclarationAfterPermit(
-        inspection.shipment_id,
-        issuedBy || 'ECTA Export Permit Office'
-      );
-
+      // Permit issuance completes the ECTA step. The exporter submits the
+      // customs declaration separately from the Exporter Portal.
       logger.info(`Export permit issued: ${permitNumber} for inspection ${inspectionID}, shipment ${inspection.shipment_id}, TX: ${blockchain_tx_id}`);
       // Audit: this inline chain move never wrote an audit_trail row.
       // Best-effort — a failed audit write must not fail the move.

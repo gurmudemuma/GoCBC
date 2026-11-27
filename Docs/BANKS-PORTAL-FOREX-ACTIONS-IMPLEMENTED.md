@@ -102,13 +102,13 @@ const handleAllocateForex = async () => {
 };
 ```
 
-**API Payload**:
+**API Payload** (sample only; replace the placeholder with the numeric current NBE-approved rate for the transaction):
 ```json
 {
   "forexId": "FOREX_123",
   "lcId": "LC_456",
   "amount": 100000.00,
-  "exchangeRate": 57.50,
+  "exchangeRate": "CURRENT_APPROVED_RATE",
   "retentionRate": 50,
   "officer": "John Doe",
   "approvalRef": "FOREX-2026-001",

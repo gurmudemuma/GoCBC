@@ -33,6 +33,7 @@ import { apiFetch } from '@/config/api.config';
 import { useAuth } from '@/contexts/AuthContext';
 import { BlockchainBadge } from '@/components/blockchain';
 import BlockchainSignatureVerification from '@/components/documents/BlockchainSignatureVerification';
+import ServiceChargesPanel from './ServiceChargesPanel';
 
 
 interface CoffeeLot {
@@ -453,7 +454,7 @@ const ECXPortal: React.FC = () => {
         releaseDate: new Date().toISOString(), note: releaseNote,
       });
       if (res.data?.success) {
-        showSuccess('Lot Released', `${selectedLot.ecxLotNumber} released for export`, 'Exporter can now proceed with customs declaration and shipping.', extractTxId(res));
+        showSuccess('Lot Released', `${selectedLot.ecxLotNumber} released for export`, 'ECTA has been notified. The exporter must register a shipment and request inspection before it appears in Quality Control.', extractTxId(res));
         setReleaseOpen(false); setSelectedLot(null); loadData();
       } else {
         showError('Release Failed', res.data?.error?.message || 'Could not release lot');
@@ -500,6 +501,7 @@ const ECXPortal: React.FC = () => {
       { index: 0, label: `Coffee Lots`, icon: <Coffee sx={{ fontSize: 20 }} />, roles: ['ECX', 'ADMIN', 'ECX Officer', 'Grading Officer', 'Warehouse Officer', 'Registration Officer', 'Release Officer'] },
       { index: 1, label: 'Market Prices', icon: <TrendingUp sx={{ fontSize: 20 }} />, roles: ['ECX', 'ADMIN', 'ECX Officer'] },
       { index: 2, label: 'Grading Standards', icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECX', 'ADMIN', 'ECX Officer', 'Grading Officer'] },
+      { index: 4, label: 'Service Charges', icon: <AttachMoney sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_ADMIN', 'ADMIN'] },
       // User Management used to be tab 3 here. It moved to the account
       // menu (Settings → User Management, /settings?section=users); the
       // ?tab= redirect below keeps old deep-links working.
@@ -770,6 +772,9 @@ const ECXPortal: React.FC = () => {
           <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
             Source: GET /ecx/grading-standards (ECX Grading Manual 2024). Chaincode: moisture above 12% rejects the lot for every grade — there is no grade with a 13% limit.
           </Typography>
+        </PortalTabPanel>
+        <PortalTabPanel value={tabValue} index={4}>
+          <ServiceChargesPanel portal="ECX" />
         </PortalTabPanel>
       </PortalCard>
 

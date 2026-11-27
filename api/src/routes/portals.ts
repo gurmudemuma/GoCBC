@@ -125,7 +125,7 @@ async function getECTADashboard(req: Request, res: Response) {
       db.all(
         `SELECT * FROM exporter_applications 
          WHERE status = $1 
-         ORDER BY created_at DESC LIMIT 10`,
+         ORDER BY submitted_at DESC LIMIT 10`,
         ['pending']
       ),
       

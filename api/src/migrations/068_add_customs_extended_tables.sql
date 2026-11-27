@@ -2,6 +2,27 @@
 -- Created: 2026-11-10
 -- Purpose: Support declaration amendments, duty calculations, customs valuations, and cancellations
 
+-- Migration 031 adds declaration_id to older customs schemas without the
+-- UNIQUE constraint present in the base schema. These foreign keys require
+-- declaration_id to be a unique reference target.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint c
+        JOIN pg_attribute a
+          ON a.attrelid = c.conrelid
+         AND a.attname = 'declaration_id'
+         AND NOT a.attisdropped
+        WHERE c.conrelid = 'customs_declarations'::regclass
+          AND c.contype IN ('p', 'u')
+          AND c.conkey = ARRAY[a.attnum]::smallint[]
+    ) THEN
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_customs_declarations_declaration_id
+            ON customs_declarations(declaration_id);
+    END IF;
+END $$;
+
 -- ============================================================================
 -- 1. Declaration Amendments Table
 -- ============================================================================

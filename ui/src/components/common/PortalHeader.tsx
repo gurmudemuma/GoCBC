@@ -76,9 +76,6 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
           <OrganizationLogo
             role={organization}
             height={config.logoHeight}
-            width={config.logoHeight * 3}
-            variant="professional"
-            showBorder={true}
           />
         </Box>
 
@@ -139,9 +136,6 @@ export const CompactPortalHeader: React.FC<{
       <OrganizationLogo
         role={organization}
         height={40}
-        width={120}
-        variant="professional"
-        showBorder={true}
       />
       <Typography
         variant="h5"

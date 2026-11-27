@@ -7,6 +7,7 @@ import { DatabaseService } from '../services/databaseService';
 import { authMiddleware, requireRole } from '../middleware/auth';
 import { logger } from '../utils/logger';
 import { logAuditBestEffort } from '../utils/auditBestEffort';
+import { requireServiceCharge } from '../services/serviceChargeService';
 
 const router = express.Router();
 const fabricService = FabricService.getInstance();
@@ -127,7 +128,12 @@ router.post('/resync',
 
 // POST /api/v1/inspection — Create inspection (wrapper for /request endpoint)
 router.post('/', authMiddleware,
-  requireRole('EXPORTER', 'ECTA', 'ECTA_ADMIN'), async (req, res) => {
+  requireRole('EXPORTER', 'ECTA', 'ECTA_ADMIN'),
+  requireServiceCharge((req) => ({
+    serviceCode: 'ECTA_PRE_SHIPMENT_INSPECTION',
+    referenceId: String(req.body.inspectionID || req.body.inspectionId || ''),
+    payerId: String(req.body.exporterID || req.body.exporterId || ''),
+  })), async (req, res) => {
   try {
     const {
       inspectionID,
@@ -355,7 +361,12 @@ router.get('/status/:status', authMiddleware, async (req, res) => {
 
 // POST /api/v1/inspection/request — Request new inspection
 router.post('/request', authMiddleware,
-  requireRole('EXPORTER', 'ECTA', 'ECTA_ADMIN'), async (req, res) => {
+  requireRole('EXPORTER', 'ECTA', 'ECTA_ADMIN'),
+  requireServiceCharge((req) => ({
+    serviceCode: 'ECTA_PRE_SHIPMENT_INSPECTION',
+    referenceId: String(req.body.inspectionId || req.body.inspectionID || ''),
+    payerId: String(req.body.exporterId || req.body.exporterID || ''),
+  })), async (req, res) => {
   try {
     const {
       inspectionId,

@@ -15,6 +15,18 @@
     "docker:build": "docker build -t cecbs-api:latest .",
     "docker:run": "docker run -p 3001:3001 cecbs-api:latest"
   },
+  "jest": {
+    "preset": "ts-jest",
+    "testEnvironment": "node",
+    "testMatch": [
+      "<rootDir>/tests/integration/complete-workflow.test.ts",
+      "<rootDir>/tests/routes/portals.test.ts",
+      "<rootDir>/tests/services/**/*.test.ts"
+    ],
+    "moduleNameMapper": {
+      "^@/(.*)$": "<rootDir>/src/$1"
+    }
+  },
   "dependencies": {
     "@types/bcryptjs": "^2.4.6",
     "@types/nodemailer": "^8.0.1",

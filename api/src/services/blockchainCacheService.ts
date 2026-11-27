@@ -39,7 +39,10 @@ class BlockchainCacheService {
     this.cache = new Map();
     
     // Cleanup expired entries every minute
-    setInterval(() => this.cleanupExpired(), 60000);
+    const cleanupTimer = setInterval(() => this.cleanupExpired(), 60000);
+    // Cache maintenance is opportunistic and should not keep short-lived
+    // processes (for example the Jest runner) alive during shutdown.
+    cleanupTimer.unref?.();
   }
 
   /**

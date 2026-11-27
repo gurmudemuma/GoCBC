@@ -1,5 +1,5 @@
 // Test Suite for Unified Portal Dashboards
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll } from '@jest/globals';
 
 describe('Portal Dashboards', () => {
   const baseURL = process.env.API_URL || 'http://localhost:3001';

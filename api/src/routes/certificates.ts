@@ -7,6 +7,7 @@ import { DatabaseService } from '../services/databaseService';
 import { FabricService } from '../services/fabricService';
 import { logger } from '../utils/logger';
 import { logAuditBestEffort } from '../utils/auditBestEffort';
+import { requireServiceCharge } from '../services/serviceChargeService';
 
 const router = Router();
 const dbService = DatabaseService.getInstance();
@@ -160,7 +161,15 @@ router.get('/origin', authMiddleware, async (req: Request, res: Response) => {
  * Create phytosanitary certificate
  */
 router.post('/phyto', authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'), async (req: Request, res: Response) => {
+  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireServiceCharge(async (req) => {
+    let payerId = String(req.body.exporterId || '');
+    if (!payerId && req.body.contractId) {
+      const contract = await dbService.get('SELECT exporter_id FROM contracts WHERE contract_id = $1', [req.body.contractId]);
+      payerId = contract?.exporter_id || '';
+    }
+    return { serviceCode: 'ECTA_PHYTO_CERTIFICATE', referenceId: String(req.body.certificateId || ''), payerId };
+  }), async (req: Request, res: Response) => {
   try {
     const { certificateId, contractId, shipmentId, exporterId, status, treatmentType, inspectionResult, quantity: bodyQuantity } = req.body;
 
@@ -288,7 +297,15 @@ router.post('/phyto', authMiddleware,
  * Request certificate of origin (alias)
  */
 router.post('/coo/request', authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'), async (req: Request, res: Response) => {
+  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireServiceCharge(async (req) => {
+    let payerId = String(req.body.exporterID || req.body.exporterId || '');
+    if (!payerId && req.body.shipmentID) {
+      const shipment = await dbService.get('SELECT exporter_id FROM shipments WHERE shipment_id = $1', [req.body.shipmentID]);
+      payerId = shipment?.exporter_id || '';
+    }
+    return { serviceCode: 'ECTA_ORIGIN_CERTIFICATE', referenceId: String(req.body.certificateID || req.body.certificateId || ''), payerId };
+  }), async (req: Request, res: Response) => {
   try {
     const { certificateID, shipmentID, exporterID, origin } = req.body;
 
@@ -347,7 +364,11 @@ router.post('/coo/request', authMiddleware,
  * Create certificate of origin
  */
 router.post('/origin', authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'), async (req: Request, res: Response) => {
+  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireServiceCharge(async (req) => {
+    const contract = await dbService.get('SELECT exporter_id FROM contracts WHERE contract_id = $1', [req.body.contractId]);
+    return { serviceCode: 'ECTA_ORIGIN_CERTIFICATE', referenceId: String(req.body.certificateId || ''), payerId: contract?.exporter_id || '' };
+  }), async (req: Request, res: Response) => {
   try {
     const { certificateId, contractId, status, origin, certifyingAuthority } = req.body;
 

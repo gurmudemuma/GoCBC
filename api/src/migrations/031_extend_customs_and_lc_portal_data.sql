@@ -2,7 +2,9 @@
 
 ALTER TABLE customs_declarations
   ADD COLUMN IF NOT EXISTS contract_id VARCHAR(100),
+  ADD COLUMN IF NOT EXISTS declaration_id VARCHAR(100),
   ADD COLUMN IF NOT EXISTS exporter_id VARCHAR(100),
+  ADD COLUMN IF NOT EXISTS declared_value DECIMAL(15, 2),
   ADD COLUMN IF NOT EXISTS declaration_type VARCHAR(100),
   ADD COLUMN IF NOT EXISTS hs_code VARCHAR(50),
   ADD COLUMN IF NOT EXISTS description TEXT,
@@ -12,6 +14,9 @@ ALTER TABLE customs_declarations
   ADD COLUMN IF NOT EXISTS destination VARCHAR(255),
   ADD COLUMN IF NOT EXISTS destination_country VARCHAR(255),
   ADD COLUMN IF NOT EXISTS port_of_exit VARCHAR(255),
+  ADD COLUMN IF NOT EXISTS status VARCHAR(50),
+  ADD COLUMN IF NOT EXISTS clearance_status VARCHAR(50),
+  ADD COLUMN IF NOT EXISTS cleared_date TIMESTAMP,
   ADD COLUMN IF NOT EXISTS eudr_compliant BOOLEAN DEFAULT false,
   ADD COLUMN IF NOT EXISTS additional_notes TEXT,
   ADD COLUMN IF NOT EXISTS customs_officer VARCHAR(255),
@@ -23,9 +28,13 @@ ALTER TABLE customs_declarations
   ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
 
 UPDATE customs_declarations
-SET declaration_number = COALESCE(NULLIF(BTRIM(declaration_number), ''), declaration_id),
+SET declaration_id = COALESCE(NULLIF(BTRIM(declaration_id), ''), declaration_number),
+    declaration_number = COALESCE(NULLIF(BTRIM(declaration_number), ''), declaration_id),
+    declared_value = COALESCE(declared_value, customs_value_usd),
     customs_value_usd = COALESCE(customs_value_usd, declared_value),
+    cleared_date = COALESCE(cleared_date, clearance_date),
     clearance_date = COALESCE(clearance_date, cleared_date),
+    status = COALESCE(status, clearance_status),
     updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP);
 
 CREATE INDEX IF NOT EXISTS idx_customs_declarations_exporter
@@ -57,7 +66,7 @@ SET lc_id = COALESCE(NULLIF(BTRIM(lc_id), ''), lc_number),
     request_date = COALESCE(request_date, created_at);
 
 UPDATE letters_of_credit lc
-SET contract_id = COALESCE(lc.contract_id, s.contract_id),
+SET contract_id = COALESCE(lc.contract_id, s.contract_id::VARCHAR),
     exporter_id = COALESCE(lc.exporter_id, s.exporter_id)
 FROM shipments s
 WHERE lc.shipment_id = s.shipment_id

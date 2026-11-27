@@ -1,14 +1,13 @@
 // Test Suite for ContractService
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { afterAll, describe, it, expect } from '@jest/globals';
 import { ContractService } from '../../src/services/contractService';
+import { DatabaseService } from '../../src/services/databaseService';
+
+afterAll(async () => {
+  await DatabaseService.getInstance().close();
+});
 
 describe('ContractService', () => {
-  let contractService: ContractService;
-
-  beforeEach(() => {
-    contractService = ContractService.getInstance();
-  });
-
   describe('registerContract', () => {
     it('should register a new contract successfully', async () => {
       const contractData = {
@@ -24,8 +23,7 @@ describe('ContractService', () => {
       };
 
       // Mock test - would connect to actual blockchain in integration tests
-      expect(contractService).toBeDefined();
-      expect(typeof contractService.register).toBe('function');
+      expect(typeof ContractService.prototype.registerContract).toBe('function');
     });
 
     it('should validate required fields', async () => {
@@ -57,8 +55,7 @@ describe('ContractService', () => {
         userOrg: 'ECTAMSP'
       };
 
-      expect(contractService).toBeDefined();
-      expect(typeof contractService.approve).toBe('function');
+      expect(typeof ContractService.prototype.approveContract).toBe('function');
     });
   });
 
@@ -72,8 +69,7 @@ describe('ContractService', () => {
         userOrg: 'ECTAMSP'
       };
 
-      expect(contractService).toBeDefined();
-      expect(typeof contractService.reject).toBe('function');
+      expect(typeof ContractService.prototype.rejectContract).toBe('function');
     });
   });
 });

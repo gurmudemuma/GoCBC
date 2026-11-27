@@ -416,6 +416,40 @@ CREATE TABLE IF NOT EXISTS sync_status (
     UNIQUE(couch_instance, database_name)
 );
 
+-- Align legacy tables created before schema migrations were tracked. The
+-- CREATE TABLE IF NOT EXISTS statements above cannot add columns to them.
+ALTER TABLE shipments ADD COLUMN IF NOT EXISTS shipment_id VARCHAR(100);
+ALTER TABLE shipments ADD COLUMN IF NOT EXISTS exporter_id VARCHAR(100);
+ALTER TABLE customs_declarations ADD COLUMN IF NOT EXISTS shipment_id VARCHAR(100);
+ALTER TABLE audit_trail ADD COLUMN IF NOT EXISTS user_id INTEGER;
+ALTER TABLE audit_trail ADD COLUMN IF NOT EXISTS timestamp TIMESTAMP;
+
+-- Preserve legacy shipment identifiers and audit chronology where available.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'shipments'
+          AND column_name = 'shipment_number'
+    ) THEN
+        UPDATE shipments
+        SET shipment_id = shipment_number
+        WHERE shipment_id IS NULL AND shipment_number IS NOT NULL;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'audit_trail'
+          AND column_name = 'created_at'
+    ) THEN
+        UPDATE audit_trail
+        SET timestamp = created_at
+        WHERE timestamp IS NULL AND created_at IS NOT NULL;
+    END IF;
+END $$;
+
 -- ============================================================================
 -- COMMENTS (Before indexes to ensure all tables exist first)
 -- ============================================================================
