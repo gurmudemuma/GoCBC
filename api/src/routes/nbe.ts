@@ -12,6 +12,7 @@ import { logAuditBestEffort } from '../utils/auditBestEffort';
 import { backfillRepatriation } from '../utils/healLedger';
 import { validateBankAccount } from '../utils/fieldValidation';
 import notificationService from '../services/notificationService';
+import { assertConsortiumChainSuccess, chainTxId } from '../utils/consortiumLedger';
 
 const router = Router();
 const postgresDb = DatabaseService.getInstance();
@@ -789,6 +790,28 @@ router.post('/retention-accounts', authMiddleware, requireRole('NBE'), async (re
     const { DatabaseService } = await import('../services/databaseService');
     const db = DatabaseService.getInstance();
     const user = (req as any).user;
+    const accountRef = sanitizeChainId(`${exporterId}-${accountNumber}`);
+    const recordedBy = user?.username || 'nbe_admin';
+    const recordedAt = new Date().toISOString();
+
+    await fabricService.connectAsOrg('NBEMSP');
+    const chainResult = await fabricService.invokeChaincode('RecordRetentionAccount', [
+      accountRef,
+      exporterId,
+      accountNumber,
+      accountType || 'FOREX_RETENTION',
+      currency,
+      String(retentionPct),
+      String(minimumBalance || 0),
+      holdsPolicy || 'STANDARD',
+      'ACTIVE',
+      recordedBy,
+      recordedAt,
+    ]);
+    if (!assertConsortiumChainSuccess(res, chainResult, 'Retention account registration')) {
+      return;
+    }
+    const blockchainTxId = chainTxId(chainResult);
     
     // Get user_id for created_by
     const userRecord = await db.get('SELECT id FROM users WHERE username = $1', [user?.username || 'nbe_admin']);
@@ -859,26 +882,6 @@ router.post('/retention-accounts', authMiddleware, requireRole('NBE'), async (re
       logger.info(`[NBE] ✅ Retention account created: ${accountId}`);
     }
     
-    // Optional: Record on blockchain
-    let blockchainSynced = false;
-    let blockchainTxId: string | undefined;
-    try {
-      const chainResult = await fabricService.invokeChaincode('RecordRetentionAccount', [
-        String(accountId),
-        exporterId,
-        accountNumber,
-        currency,
-        String(retentionPct),
-        user?.username || 'NBE Officer',
-        new Date().toISOString()
-      ]);
-      if (chainResult.success) {
-        blockchainSynced = true;
-        blockchainTxId = (chainResult as any)?.txId;
-      }
-    } catch (chainError: any) {
-      logger.warn(`[NBE] Blockchain sync failed for retention account: ${chainError.message}`);
-    }
     // Audit: this chain move never wrote an audit_trail row.
     // Best-effort — a failed audit write must not fail the move.
     await logAuditBestEffort(req, {
@@ -886,7 +889,7 @@ router.post('/retention-accounts', authMiddleware, requireRole('NBE'), async (re
       entityId: String(accountId),
       action: 'RECORD_RETENTION_ACCOUNT',
       blockchainTxId: blockchainTxId || undefined,
-      metadata: { exporterId, accountNumber, operation, blockchainSynced, blockchainTxId: blockchainTxId || null },
+      metadata: { exporterId, accountNumber, operation, accountRef, blockchainSynced: true, blockchainTxId: blockchainTxId || null },
     }, `retention account ${accountId} record`);
 
     
@@ -901,8 +904,9 @@ router.post('/retention-accounts', authMiddleware, requireRole('NBE'), async (re
         retentionPercentage: retentionPct,
         status: 'ACTIVE',
         operation,
-        blockchainSynced,
-        ...(blockchainTxId ? { blockchainTxId } : {})
+        accountRef,
+        blockchainSynced: true,
+        blockchainTxId,
       },
       timestamp: new Date().toISOString()
     });
@@ -1022,8 +1026,27 @@ router.post('/retention-accounts/:accountId/calculate-penalty', authMiddleware, 
     const baseAmount = violationType === 'UNDER_RETENTION' ? shortfall : required;
     const penaltyAmount = +(baseAmount * penaltyRate * months).toFixed(2);
     const totalOwed = +(shortfall + penaltyAmount).toFixed(2);
+    const accountRef = sanitizeChainId(`${account.exporter_id}-${account.account_number}`);
+    const penaltyRef = sanitizeChainId(`RPEN-${accountId}-${Date.now()}`);
+    const calculatedAt = new Date().toISOString();
+
+    await fabricService.connectAsOrg('NBEMSP');
+    const chainResult = await fabricService.invokeChaincode('RecordRetentionPenalty', [
+      penaltyRef,
+      accountRef,
+      account.exporter_id,
+      violationType,
+      String(penaltyAmount),
+      account.currency,
+      user?.username || 'NBE Officer',
+      calculatedAt,
+    ]);
+    if (!assertConsortiumChainSuccess(res, chainResult, 'Retention penalty calculation')) {
+      return;
+    }
+    const blockchainTxId = chainTxId(chainResult);
     
-    // Record penalty in database
+    // Record penalty in database (mirror of ledger anchor)
     const result = await db.run(`
       INSERT INTO retention_penalties (
         account_id, violation_type, required_amount, actual_amount,
@@ -1054,27 +1077,6 @@ router.post('/retention-accounts/:accountId/calculate-penalty', authMiddleware, 
     
     logger.info(`[NBE] ✅ Penalty calculated: ${penaltyId}, Amount: ${penaltyAmount}`);
     
-    // Optional: Record on blockchain
-    let blockchainSynced = false;
-    let blockchainTxId: string | undefined;
-    try {
-      const chainResult = await fabricService.invokeChaincode('RecordRetentionPenalty', [
-        String(penaltyId),
-        String(accountId),
-        account.exporter_id,
-        violationType,
-        String(penaltyAmount),
-        account.currency,
-        user?.username || 'NBE Officer',
-        new Date().toISOString()
-      ]);
-      if (chainResult.success) {
-        blockchainSynced = true;
-        blockchainTxId = (chainResult as any)?.txId;
-      }
-    } catch (chainError: any) {
-      logger.warn(`[NBE] Blockchain sync failed for penalty: ${chainError.message}`);
-    }
     // Audit: this chain move never wrote an audit_trail row.
     // Best-effort — a failed audit write must not fail the move.
     await logAuditBestEffort(req, {
@@ -1082,7 +1084,7 @@ router.post('/retention-accounts/:accountId/calculate-penalty', authMiddleware, 
       entityId: String(penaltyId),
       action: 'RECORD_RETENTION_PENALTY',
       blockchainTxId: blockchainTxId || undefined,
-      metadata: { accountId, violationType, penaltyAmount, blockchainSynced, blockchainTxId: blockchainTxId || null },
+      metadata: { accountId, violationType, penaltyAmount, penaltyRef, blockchainSynced: true, blockchainTxId: blockchainTxId || null },
     }, `penalty ${penaltyId} record`);
 
     
@@ -1090,6 +1092,7 @@ router.post('/retention-accounts/:accountId/calculate-penalty', authMiddleware, 
       success: true,
       data: {
         penaltyId,
+        penaltyRef,
         accountId,
         exporterId: account.exporter_id,
         violationType,
@@ -1103,7 +1106,8 @@ router.post('/retention-accounts/:accountId/calculate-penalty', authMiddleware, 
         penaltyDescription,
         currency: account.currency,
         status: 'CALCULATED',
-        blockchainSynced
+        blockchainSynced: true,
+        blockchainTxId,
       },
       timestamp: new Date().toISOString()
     });
@@ -1206,7 +1210,39 @@ router.post('/waiver-requests', authMiddleware, async (req: Request, res: Respon
       }
     }
     
-    // Create waiver request
+    const waiverRef = sanitizeChainId(`RWAIVER-${exporterId}-${Date.now()}`);
+    let accountRef = '';
+    if (accountId) {
+      const acct = await db.get(
+        'SELECT exporter_id, account_number FROM retention_accounts WHERE account_id = $1',
+        [accountId]
+      );
+      if (acct?.exporter_id && acct?.account_number) {
+        accountRef = sanitizeChainId(`${acct.exporter_id}-${acct.account_number}`);
+      }
+    }
+    const penaltyRef = penaltyId ? sanitizeChainId(`RPEN-DB-${penaltyId}`) : '';
+    const requestedAt = new Date().toISOString();
+
+    const submitterOrg =
+      user?.role === 'NBE' || user?.organization === 'NBE' ? 'NBEMSP' : 'ECTAMSP';
+    await fabricService.connectAsOrg(submitterOrg);
+    const chainResult = await fabricService.invokeChaincode('RecordRetentionWaiverRequest', [
+      waiverRef,
+      requestType,
+      exporterId,
+      accountRef,
+      penaltyRef,
+      justification.substring(0, 500),
+      user?.username || 'Exporter',
+      requestedAt,
+    ]);
+    if (!assertConsortiumChainSuccess(res, chainResult, 'Retention waiver request')) {
+      return;
+    }
+    const blockchainTxId = chainTxId(chainResult);
+
+    // Create waiver request (Postgres mirror)
     const result = await db.run(`
       INSERT INTO retention_waivers (
         request_type, exporter_id, account_id, penalty_id,
@@ -1229,26 +1265,6 @@ router.post('/waiver-requests', authMiddleware, async (req: Request, res: Respon
     const waiverId = result?.lastID || result?.waiver_id;
     
     logger.info(`[NBE] ✅ Waiver request submitted: ${waiverId}`);
-    
-    // Optional: Record on blockchain
-    let blockchainSynced = false;
-    let blockchainTxId: string | undefined;
-    try {
-      const chainResult = await fabricService.invokeChaincode('RecordWaiverRequest', [
-        String(waiverId),
-        requestType,
-        exporterId,
-        justification.substring(0, 200), // Limit justification length for chain
-        user?.username || 'Exporter',
-        new Date().toISOString()
-      ]);
-      if (chainResult.success) {
-        blockchainSynced = true;
-        blockchainTxId = (chainResult as any)?.txId;
-      }
-    } catch (chainError: any) {
-      logger.warn(`[NBE] Blockchain sync failed for waiver request: ${chainError.message}`);
-    }
     // Audit: this chain move never wrote an audit_trail row.
     // Best-effort — a failed audit write must not fail the move.
     await logAuditBestEffort(req, {
@@ -1256,7 +1272,7 @@ router.post('/waiver-requests', authMiddleware, async (req: Request, res: Respon
       entityId: String(waiverId),
       action: 'RECORD_WAIVER_REQUEST',
       blockchainTxId: blockchainTxId || undefined,
-      metadata: { requestType, exporterId, blockchainSynced, blockchainTxId: blockchainTxId || null },
+      metadata: { requestType, exporterId, waiverRef, blockchainSynced: true, blockchainTxId: blockchainTxId || null },
     }, `waiver ${waiverId} record`);
 
     
@@ -1264,6 +1280,7 @@ router.post('/waiver-requests', authMiddleware, async (req: Request, res: Respon
       success: true,
       data: {
         waiverId,
+        waiverRef,
         requestType,
         exporterId,
         accountId,
@@ -1271,8 +1288,9 @@ router.post('/waiver-requests', authMiddleware, async (req: Request, res: Respon
         waiverAmount,
         requestStatus: 'PENDING',
         submittedBy: user?.username,
-        submittedAt: new Date().toISOString(),
-        blockchainSynced
+        submittedAt: requestedAt,
+        blockchainSynced: true,
+        blockchainTxId,
       },
       timestamp: new Date().toISOString()
     });

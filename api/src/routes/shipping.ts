@@ -10,6 +10,7 @@ import { ShipmentService } from '../services/shipmentService';
 import { logger } from '../utils/logger';
 import { logAuditBestEffort } from '../utils/auditBestEffort';
 import notificationService from '../services/notificationService';
+import { assertConsortiumChainSuccess, chainTxId, respondConsortiumLedgerFailure } from '../utils/consortiumLedger';
 
 const router = Router();
 const dbService = DatabaseService.getInstance();
@@ -517,10 +518,66 @@ router.post('/bookings', authMiddleware,
       });
     }
 
-    // Insert the booking into shipping_bookings (not shipments — the
-    // old phantom-row shape). The request fields the old INSERT silently
-    // dropped (exporterID, vesselName, voyageNumber, containerType,
-    // numberOfContainers) are now persisted. Response shape unchanged.
+    // Ledger-first: sea freight after customs clearance must move the shipment
+    // to FREIGHT_BOOKED on Fabric before we persist the booking mirror.
+    let blockchainSynced = false;
+    let blockchainWarning: string | null = null;
+    let bookingChainTxId: string | null = null;
+    let shipmentStatus: string | null = null;
+
+    let ledgerStatus: string | null = null;
+    let ledgerMode: string | null = null;
+    try {
+      const ledgerShipment = await fabricService.getShipment(shipmentID);
+      if (ledgerShipment?.success && ledgerShipment?.data) {
+        ledgerStatus = String(ledgerShipment.data.status || ledgerShipment.data.Status || '');
+        ledgerMode = String(ledgerShipment.data.transportMode || ledgerShipment.data.TransportMode || '');
+      }
+    } catch (ledgerError: any) {
+      respondConsortiumLedgerFailure(
+        res,
+        `Cannot book freight — consortium ledger read failed for shipment ${shipmentID}: ${ledgerError.message}`
+      );
+      return;
+    }
+
+    shipmentStatus = ledgerStatus;
+    const gateStatus = String(ledgerStatus || '').trim().toUpperCase();
+    const isAir = ledgerMode ? ledgerMode.trim().toUpperCase() === 'AIR' : false;
+
+    if (!ledgerStatus) {
+      respondConsortiumLedgerFailure(
+        res,
+        `Cannot book freight — shipment ${shipmentID} was not found on the consortium ledger`
+      );
+      return;
+    }
+    if (isAir) {
+      blockchainWarning = `Shipment ${shipmentID} uses air transport; a sea freight booking does not advance its shipment status`;
+      logger.warn(`[SHIPPING] ${blockchainWarning}`);
+    } else if (gateStatus === 'CUSTOMS_CLEARED') {
+      await fabricService.connectAsOrg('ShippingMSP');
+      const chainResult = await fabricService.updateShipmentStatus(shipmentID, 'FREIGHT_BOOKED');
+      if (!assertConsortiumChainSuccess(res, chainResult, 'Freight booking (FREIGHT_BOOKED)')) {
+        return;
+      }
+      blockchainSynced = true;
+      bookingChainTxId = chainTxId(chainResult) || null;
+      await dbService.run(
+        `UPDATE shipments
+         SET status = 'FREIGHT_BOOKED', updated_at = NOW()
+         WHERE shipment_id = $1 AND status IN ('CREATED', 'CUSTOMS_CLEARED')`,
+        [shipmentID]
+      );
+      try {
+        const { CacheInvalidation } = await import('../services/blockchainCacheService');
+        CacheInvalidation.shipment(shipmentID);
+      } catch { /* best-effort */ }
+    } else {
+      blockchainWarning = `Shipment ${shipmentID} is ${gateStatus}; freight lifecycle advance applies only after customs clearance`;
+      logger.warn(`[SHIPPING] ${blockchainWarning}`);
+    }
+
     await dbService.run(`
       INSERT INTO shipping_bookings (
         booking_id, shipment_id, exporter_id, carrier, vessel_name,
@@ -530,8 +587,6 @@ router.post('/bookings', authMiddleware,
       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
     `, [
       bookingID,
-      // shipmentID is validated non-empty above (400 VALIDATION_ERROR),
-      // so this can never be null — never leak the NOT NULL constraint.
       shipmentID,
       exporterID || null,
       shippingLine,
@@ -548,112 +603,6 @@ router.post('/bookings', authMiddleware,
     ]);
 
     logger.info(`[SHIPPING] ✅ Booking created: ${bookingID}`);
-
-    // The booking is stored in shipping_bookings (status BOOKED), but
-    // the shipping portal's freightBookings list reads shipments WHERE
-    // status = 'FREIGHT_BOOKED' — and nothing ever moved the real shipment
-    // there, so bookings were invisible in the portal. Mirror the booked
-    // shipment to FREIGHT_BOOKED ONLY when the shipment's lifecycle and
-    // transport mode support it (M2/M3):
-    //  - FROM-STATE: only a ledger-confirmed CUSTOMS_CLEARED shipment
-    //    advances to FREIGHT_BOOKED. The chaincode enforces the same
-    //    edge. A carrier booking recorded after delivery remains a
-    //    booking record and does not rewrite the terminal shipment state.
-    //  - TRANSPORT MODE: a freight booking is a sea-freight booking
-    //    (vessel/voyage/container). An AIR shipment never takes
-    //    FREIGHT_BOOKED — its air paperwork is the airway bill (LOADED).
-    //    The ledger's TransportMode (SEA/AIR) is authoritative: the
-    //    Postgres transport_mode column is the migration-029 default
-    //    'LAND_SEA' (the create-shipment insert never writes it), so it
-    //    cannot tell SEA from AIR.
-    // The ledger is the source of truth for the lifecycle transition.
-    // When it cannot be read or the shipment is at another state, the
-    // booking record is retained as BOOKED and the response includes a
-    // warning; no shipment status is written to either store.
-    let blockchainSynced = false;
-    let blockchainWarning: string | null = null;
-    // The chain write that moves the shipment to FREIGHT_BOOKED. Its
-    // txId is the booking's chain proof (there is no standalone
-    // BOOKING_* ledger doc — the chain state lives on the shipment
-    // doc), so capture it for the response instead of dropping it.
-    let bookingChainTxId: string | null = null;
-    let shipmentStatus: string | null = null;
-    if (shipmentID) {
-      // Ledger state first: status + transport mode (authoritative).
-      let ledgerStatus: string | null = null;
-      let ledgerMode: string | null = null;
-      try {
-        const ledgerShipment = await fabricService.getShipment(shipmentID);
-        if (ledgerShipment?.success && ledgerShipment?.data) {
-          ledgerStatus = String(ledgerShipment.data.status || ledgerShipment.data.Status || '');
-          ledgerMode = String(ledgerShipment.data.transportMode || ledgerShipment.data.TransportMode || '');
-        } else {
-          logger.warn(`[SHIPPING] Could not read shipment ${shipmentID} from the ledger: ${ledgerShipment?.error || 'not found'}; Postgres status will gate the PG mirror only`);
-        }
-      } catch (ledgerError: any) {
-        logger.warn(`[SHIPPING] Ledger read failed for shipment ${shipmentID}: ${ledgerError.message}; Postgres status will gate the PG mirror only`);
-      }
-
-      // Postgres status (fallback signal for the PG mirror only).
-      let pgStatus: string | null = null;
-      try {
-        const pgRow: any = await dbService.get(
-          'SELECT status FROM shipments WHERE shipment_id = $1',
-          [shipmentID]
-        );
-        pgStatus = pgRow?.status ? String(pgRow.status) : null;
-      } catch (pgError: any) {
-        logger.warn(`[SHIPPING] Postgres shipment lookup failed for ${shipmentID}: ${pgError.message}`);
-      }
-
-      const gateStatus = String(ledgerStatus || pgStatus || '').trim().toUpperCase();
-      shipmentStatus = ledgerStatus || pgStatus;
-      const isAir = ledgerMode ? ledgerMode.trim().toUpperCase() === 'AIR' : false;
-      if (!ledgerStatus) {
-        blockchainWarning = `Ledger status for shipment ${shipmentID} could not be verified, so no chain or shipment-mirror update was attempted`;
-        logger.warn(`[SHIPPING] ${blockchainWarning}`);
-      } else if (isAir) {
-        blockchainWarning = `Shipment ${shipmentID} uses air transport; a sea freight booking cannot advance its shipment status`;
-        logger.warn(`[SHIPPING] ${blockchainWarning}`);
-      } else if (gateStatus !== 'CUSTOMS_CLEARED') {
-        blockchainWarning = `Shipment ${shipmentID} is ${gateStatus || 'unknown'}; freight can only be booked after customs clearance`;
-        logger.warn(`[SHIPPING] ${blockchainWarning}`);
-      } else {
-        try {
-          await fabricService.connectAsOrg('ShippingMSP');
-          const chainResult = await fabricService.updateShipmentStatus(shipmentID, 'FREIGHT_BOOKED');
-          blockchainSynced = !!chainResult?.success;
-          if (!blockchainSynced) {
-            blockchainWarning = `Chaincode status update did not succeed: ${chainResult?.error || 'unknown error'}`;
-            logger.warn(`[SHIPPING] ${blockchainWarning}`);
-          } else {
-            bookingChainTxId = chainResult?.txId || null;
-            const mirrored = await dbService.run(
-              `UPDATE shipments
-               SET status = 'FREIGHT_BOOKED', updated_at = NOW()
-               WHERE shipment_id = $1 AND status IN ('CREATED', 'CUSTOMS_CLEARED')`,
-              [shipmentID]
-            );
-            if ((mirrored as any)?.rowCount === 0) {
-              const currentMirror = await dbService.get('SELECT status FROM shipments WHERE shipment_id = $1', [shipmentID]);
-              if (String(currentMirror?.status || '').toUpperCase() !== 'FREIGHT_BOOKED') {
-                blockchainWarning = `Shipment ${shipmentID} advanced on Fabric, but its PostgreSQL mirror is already at ${currentMirror?.status || 'an unknown state'} and was left unchanged`;
-                logger.warn(`[SHIPPING] ${blockchainWarning}`);
-              }
-            }
-            try {
-              const { CacheInvalidation } = await import('../services/blockchainCacheService');
-              CacheInvalidation.shipment(shipmentID);
-            } catch { /* best-effort */ }
-          }
-        } catch (chainError: any) {
-          blockchainWarning = `Fabric freight booking failed; the shipment status was not changed in PostgreSQL: ${chainError.message}`;
-          logger.warn(`[SHIPPING] ${blockchainWarning}`);
-        }
-      }
-    } else {
-      blockchainWarning = 'No shipmentID was supplied, so no shipment status was updated';
-    }
     // Audit: this inline chain move never wrote an audit_trail row.
     // Best-effort — a failed audit write must not fail the move.
     await logAuditBestEffort(req, {

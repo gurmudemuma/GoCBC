@@ -343,13 +343,8 @@ export class CustomsService {
         throw new Error(`Declaration not found: ${clearanceData.declarationID}`);
       }
 
-      // Chaincode sync is best-effort (cf. submit/review/complete in
-      // customs.ts and quality.ts syncQualityDecisionBestEffort): the
-      // Postgres CLEARED row is the record of the clearance. A failed
-      // chain call must never produce a fabricated blockchain_tx_id, must
-      // never be logged as recorded on-chain, and must not block the
-      // workflow in dev mode — otherwise no dev-mode path to CLEARED
-      // exists at all (the old plural PG-only route was removed).
+      // Ledger-first: ClearCustomsDeclaration on Fabric is authoritative;
+      // Postgres mirrors only after a confirmed chain transaction id.
       // submitTransaction throws on failure and returns {txId,
       // transactionId} on success.
       let blockchainTxId: string | null = null;

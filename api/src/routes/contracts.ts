@@ -733,15 +733,13 @@ router.post('/',
           timestamp: new Date().toISOString(),
         });
       } else {
-        // Contract is saved but blockchain sync is pending
-        logger.warn(`Contract ${contractID} saved to database but blockchain write failed. Will retry later.`);
-        res.status(202).json({
-          success: true,
-          warning: 'Contract saved but blockchain sync pending',
-          data: { contractID, status: 'pending', blockchainSynced: false, txId: null },
-          txId: null,
-          documentsLinked: documentIDs.length,
-          paymentMethod: paymentMethod || 'LC',
+        logger.error(`Contract ${contractID}: ledger write did not succeed — refusing Postgres-only registration`);
+        return res.status(503).json({
+          success: false,
+          error: {
+            code: 'CONSORTIUM_LEDGER_REQUIRED',
+            message: 'Sales contract registration must be committed on the consortium ledger before it is mirrored to Postgres.',
+          },
           timestamp: new Date().toISOString(),
         });
       }

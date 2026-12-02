@@ -391,6 +391,11 @@ export class FabricService {
     }
 
     if (process.env.FABRIC_ENABLED === 'false') {
+      if (process.env.FABRIC_REQUIRED === 'true') {
+        throw new Error(
+          'Consortium mode requires Hyperledger Fabric (FABRIC_REQUIRED=true) but FABRIC_ENABLED=false'
+        );
+      }
       if (!this.connectCalled) {
         logger.warn('Fabric integration disabled by configuration; continuing without blockchain connectivity');
         this.connectCalled = true;

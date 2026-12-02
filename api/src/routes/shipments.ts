@@ -642,7 +642,7 @@ router.post('/',
         }
       }
 
-      // ✅ FIX: Always save to PostgreSQL regardless of blockchain status
+      // PostgreSQL mirror only after a successful consortium ledger CreateShipment
       const { DatabaseService } = await import('../services/databaseService');
       const db = DatabaseService.getInstance();
       
@@ -800,24 +800,6 @@ router.post('/',
           qualityInspectionCreated: true,
           qualityInspectionId: shipmentID,
           txId: result.txId,
-          timestamp: new Date().toISOString(),
-        });
-      } else {
-        // ✅ FIX: Return 202 Accepted instead of 400
-        logger.warn(`Shipment ${shipmentID} saved to database but blockchain write failed. Will retry later.`);
-        res.status(202).json({
-          success: true,
-          warning: 'Shipment saved but blockchain sync pending',
-          data: { shipmentID, status: 'CREATED', blockchainSynced: false, txId: null },
-          autoMapped: {
-            exporterID: finalExporterID,
-            buyerID: finalBuyerID,
-            quantity: finalQuantity,
-            grade: finalGrade,
-            valueUSD: finalValueUSD,
-          },
-          documentsLinked: documentIDs.length,
-          txId: null,
           timestamp: new Date().toISOString(),
         });
       }
