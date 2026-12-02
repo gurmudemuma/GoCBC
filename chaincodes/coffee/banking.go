@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +39,7 @@ type LetterOfCredit struct {
 	PortOfLoading      string `json:"portOfLoading,omitempty" metadata:",optional"`
 	PortOfDischarge    string `json:"portOfDischarge,omitempty" metadata:",optional"`
 	PaymentTerms       string `json:"paymentTerms,omitempty" metadata:",optional"`
+	ShipmentID         string `json:"shipmentId,omitempty" metadata:",optional"`
 	// LC Amendments (real-world LCs frequently amended)
 	Amendments     []LCAmendment `json:"amendments"`     // Amendment history
 	AmendmentCount int           `json:"amendmentCount"` // Total amendments
@@ -49,12 +51,12 @@ type LetterOfCredit struct {
 	NegotiationDate   string `json:"negotiationDate"`   // Date negotiation started
 	NegotiatingBank   string `json:"negotiatingBank"`   // Bank negotiating documents
 	// ✅ MSP Identity Fields
-	ApprovedBy              string    `json:"approvedBy"`       // X.509 certificate of approver
-	ApprovedByMSP           string    `json:"approvedByMsp"`    // MSP ID of approver
-	IssuedBy                string    `json:"issuedBy"`         // X.509 certificate of issuer
-	IssuedByMSP             string    `json:"issuedByMsp"`      // MSP ID of issuer
-	LastUpdatedBy           string    `json:"lastUpdatedBy"`    // X.509 certificate of last updater
-	LastUpdatedByMSP        string    `json:"lastUpdatedByMsp"` // MSP ID of last updater
+	ApprovedBy       string `json:"approvedBy"`       // X.509 certificate of approver
+	ApprovedByMSP    string `json:"approvedByMsp"`    // MSP ID of approver
+	IssuedBy         string `json:"issuedBy"`         // X.509 certificate of issuer
+	IssuedByMSP      string `json:"issuedByMsp"`      // MSP ID of issuer
+	LastUpdatedBy    string `json:"lastUpdatedBy"`    // X.509 certificate of last updater
+	LastUpdatedByMSP string `json:"lastUpdatedByMsp"` // MSP ID of last updater
 	// Rejection fields are only populated when an LC (or its documents) is
 	// rejected. They MUST be marked metadata:",optional": the
 	// fabric-contract-api-go response schema treats every struct field as
@@ -111,6 +113,17 @@ func isBankMSP(mspID string) bool {
 	default:
 		return false
 	}
+}
+
+func requireBankMSP(ctx contractapi.TransactionContextInterface, operation string) error {
+	mspID, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("%s: failed to get caller MSP ID: %w", operation, err)
+	}
+	if !isBankMSP(mspID) {
+		return fmt.Errorf("%s: unauthorized - only bank members may perform this action, got: %s", operation, mspID)
+	}
+	return nil
 }
 
 // ==================== LC FUNCTIONS ====================
@@ -340,10 +353,10 @@ func (c *CoffeeContract) RequestLC(ctx contractapi.TransactionContextInterface,
 		PortOfLoading:      portOfLoading,
 		PortOfDischarge:    portOfDischarge,
 		PaymentTerms:       paymentTerms,
-		RequestDate:  txTime,
-		Documents:    []string{},
-		CreatedAt:    txTime,
-		UpdatedAt:    txTime,
+		RequestDate:        txTime,
+		Documents:          []string{},
+		CreatedAt:          txTime,
+		UpdatedAt:          txTime,
 	}
 
 	lcJSON, err := json.Marshal(lc)
@@ -973,28 +986,28 @@ func (c *CoffeeContract) CreateAndIssueLC(ctx contractapi.TransactionContextInte
 
 	// Create LC with ISSUED status directly
 	lc := LetterOfCredit{
-		LCID:                    lcID,
-		ContractID:              contractID,
-		ExporterID:              exporterID,
-		IssuingBank:             issuingBank,
-		AdvisingBank:            advisingBank,
-		Beneficiary:             beneficiary,
-		Amount:                  amount,
-		Currency:                currency,
-		Status:                  "ISSUED",
-		ExpiryDate:              expiryDate,
-		Terms:                   paymentTerms,
-		IssueDate:               txTime.Format(time.RFC3339),
-		IssuedBy:                issuerID,
-		IssuedByMSP:             issuerMSP,
-		Documents:               []string{},
-		Amendments:              []LCAmendment{},
-		AmendmentCount:          0,
-		Discrepancies:           []LCDiscrepancy{},
-		DiscrepancyResolved:     true,
-		NegotiationStatus:       "NOT_STARTED",
-		CreatedAt:               txTime,
-		UpdatedAt:               txTime,
+		LCID:                lcID,
+		ContractID:          contractID,
+		ExporterID:          exporterID,
+		IssuingBank:         issuingBank,
+		AdvisingBank:        advisingBank,
+		Beneficiary:         beneficiary,
+		Amount:              amount,
+		Currency:            currency,
+		Status:              "ISSUED",
+		ExpiryDate:          expiryDate,
+		Terms:               paymentTerms,
+		IssueDate:           txTime.Format(time.RFC3339),
+		IssuedBy:            issuerID,
+		IssuedByMSP:         issuerMSP,
+		Documents:           []string{},
+		Amendments:          []LCAmendment{},
+		AmendmentCount:      0,
+		Discrepancies:       []LCDiscrepancy{},
+		DiscrepancyResolved: true,
+		NegotiationStatus:   "NOT_STARTED",
+		CreatedAt:           txTime,
+		UpdatedAt:           txTime,
 	}
 
 	lcJSON, err := json.Marshal(lc)
@@ -1069,18 +1082,12 @@ func (c *CoffeeContract) ReadLC(ctx contractapi.TransactionContextInterface,
 }
 
 // UpdateLCStatus - Update LC status
-// validLCTransitions is the single LC status machine, shared by
-// UpdateLCStatus and UpdateLC so the two writers cannot disagree.
-// ISSUED -> AMENDED is the AmendLC edge (banking.go AmendLC sets AMENDED);
-// AMENDED -> ISSUED/FOREX_ALLOCATED/UTILIZED/EXPIRED is the re-issue path.
+// validLCTransitions is only for generic LC edits. Guarded lifecycle steps
+// (forex allocation, payment-document verification, payment release, and
+// settlement) are written by their dedicated methods after validating their
+// linked records; a generic status update must never impersonate those steps.
 var validLCTransitions = map[string]map[string]bool{
-	"REQUESTED":        {"APPROVED": true, "REJECTED": true},
-	"APPROVED":         {"ISSUED": true, "EXPIRED": true},
-	"ISSUED":           {"FOREX_ALLOCATED": true, "UTILIZED": true, "AMENDED": true, "EXPIRED": true},
-	"FOREX_ALLOCATED":  {"UTILIZED": true, "EXPIRED": true},
-	"AMENDED":          {"ISSUED": true, "FOREX_ALLOCATED": true, "UTILIZED": true, "EXPIRED": true},
-	"UTILIZED":         {"PAYMENT_RELEASED": true, "EXPIRED": true}, // EXPIRED: RejectLCDocuments performs UTILIZED -> EXPIRED (banking.go:1913); the table previously rejected it
-	"PAYMENT_RELEASED": {"SETTLED": true},
+	"AMENDED": {"ISSUED": true},
 }
 
 func validateLCStatusTransition(currentStatus, newStatus string) error {
@@ -1573,312 +1580,291 @@ func (c *CoffeeContract) queryLCs(ctx contractapi.TransactionContextInterface,
 	return lcs, nil
 }
 
-// ExamineLCDocuments - Bank examines shipping documents against LC terms
-// Workflow: Bank verifies document compliance (UCP 600 Article 14)
+// ExamineLCDocuments is retained as a compatibility entrypoint, but the old
+// LC-only review is disabled. LC readiness can only advance when the bank
+// verifies the exporter's linked payment-document submission.
 func (c *CoffeeContract) ExamineLCDocuments(ctx contractapi.TransactionContextInterface,
 	lcID string, compliant string, discrepancies string, examinationDate string, examiner string) error {
-	ledgerNow, err := ledgerTransactionTime(ctx)
+	actorMSP, err := ctx.GetClientIdentity().GetMSPID()
 	if err != nil {
-		return fmt.Errorf("ExamineLCDocuments: failed to read Fabric transaction timestamp: %w", err)
+		return fmt.Errorf("ExamineLCDocuments: failed to get examiner MSP ID: %w", err)
 	}
-
-	fmt.Printf("=== ExamineLCDocuments called: lcID=%s, compliant=%s ===\n", lcID, compliant)
-
-	// Validate inputs
+	if !isBankMSP(actorMSP) {
+		return fmt.Errorf("ExamineLCDocuments: unauthorized - only bank members can examine LC documents, got: %s", actorMSP)
+	}
 	if err := ValidateID(lcID, "lcID"); err != nil {
 		return fmt.Errorf("ExamineLCDocuments: %w", err)
 	}
-
-	// Fetch LC
-	lcJSON, err := ctx.GetStub().GetState("LC_" + lcID)
-	if err != nil {
-		return fmt.Errorf("failed to read LC %s: %w", lcID, err)
-	}
-	if lcJSON == nil {
-		return fmt.Errorf("LC %s does not exist", lcID)
-	}
-
-	var lc LetterOfCredit
-	if err := json.Unmarshal(lcJSON, &lc); err != nil {
-		return fmt.Errorf("failed to unmarshal LC: %w", err)
-	}
-
-	// ✅ FOREX_ALLOCATED is REQUIRED for document examination
-	// This ensures forex is allocated before documents can be examined
-	// Enforces linear workflow: ISSUED → Allocate Forex → FOREX_ALLOCATED → Examine Docs
-	if lc.Status != "FOREX_ALLOCATED" {
-		return fmt.Errorf("LC must be FOREX_ALLOCATED before document examination (current: %s). Please allocate forex first in Forex Allocations tab.", lc.Status)
-	}
-
-	// Update LC with examination results - move to UTILIZED if compliant
-	if compliant == "true" {
-		lc.Status = "UTILIZED" // Documents verified, ready for payment
-		fmt.Printf("ExamineLCDocuments: Documents COMPLIANT for LC %s, status set to UTILIZED\n", lcID)
-	} else {
-		// Keep current status (FOREX_ALLOCATED) if discrepant, exporter must resubmit
-		fmt.Printf("ExamineLCDocuments: Documents DISCREPANT for LC %s: %s (status remains %s)\n", lcID, discrepancies, lc.Status)
-	}
-
-	lc.UpdatedAt = ledgerNow
-
-	// Save updated LC
-	lcJSON, err = json.Marshal(lc)
-	if err != nil {
-		return fmt.Errorf("failed to marshal LC: %w", err)
-	}
-
-	if err := ctx.GetStub().PutState("LC_"+lcID, lcJSON); err != nil {
-		return fmt.Errorf("failed to update LC: %w", err)
-	}
-
-	// Emit event
-	eventPayload := map[string]interface{}{
-		"lcID":            lcID,
-		"compliant":       compliant,
-		"discrepancies":   discrepancies,
-		"examinationDate": examinationDate,
-		"examiner":        examiner,
-		"status":          lc.Status,
-	}
-	eventJSON, _ := json.Marshal(eventPayload)
-	ctx.GetStub().SetEvent("DocumentExaminationCompleted", eventJSON)
-
-	fmt.Printf("ExamineLCDocuments: LC %s documents examined, status=%s\n", lcID, lc.Status)
-	return nil
+	return fmt.Errorf("ExamineLCDocuments: disabled; review the exporter's submitted payment documents with VerifyPaymentDocuments")
 }
 
-// ReleaseLCPayment - Bank releases payment to exporter after document compliance
-// Workflow: Final step - bank transfers funds via SWIFT (UCP 600 Article 7)
+// ReleaseLCPayment is retained only as a compatibility endpoint. Creating a
+// payment from an LC alone loses the exporter shipment link; all releases must
+// advance the verified payment created by the exporter payment workflow.
 func (c *CoffeeContract) ReleaseLCPayment(ctx contractapi.TransactionContextInterface,
 	lcID string, amount string, currency string, paymentDate string, payingBank string) error {
+	actorMSP, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("ReleaseLCPayment: failed to get bank MSP ID: %w", err)
+	}
+	if actorMSP != "BanksMSP" {
+		return fmt.Errorf("ReleaseLCPayment: unauthorized - only BanksMSP can release LC payments, got: %s", actorMSP)
+	}
+	return fmt.Errorf("ReleaseLCPayment: LC-only payment creation is disabled; release the exporter-initiated verified payment with ReleasePaymentForLC")
+}
+
+// ReleasePaymentForLC advances an already-created exporter shipment payment.
+// It links the bank's LC release to that same payment record instead of
+// creating a second PAY_<lcID> record beside PAY-<shipmentID>.
+func (c *CoffeeContract) ReleasePaymentForLC(ctx contractapi.TransactionContextInterface,
+	lcID, paymentID, amount, currency, paymentDate, payingBank string) error {
+	actorMSP, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: failed to get bank MSP ID: %w", err)
+	}
+	if actorMSP != "BanksMSP" {
+		return fmt.Errorf("ReleasePaymentForLC: unauthorized - only BanksMSP can release LC payments, got: %s", actorMSP)
+	}
+	if err := ValidateID(lcID, "lcID"); err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: %w", err)
+	}
+	if err := ValidateID(paymentID, "paymentID"); err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: %w", err)
+	}
+	amountValue, err := strconv.ParseFloat(amount, 64)
+	if err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: invalid amount: %w", err)
+	}
+	if err := ValidateAmount(amountValue, "amount"); err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: %w", err)
+	}
+	if err := ValidateCurrency(currency); err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: %w", err)
+	}
+	if err := ValidateNonEmptyString(paymentDate, "paymentDate", MaxStringLen); err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: %w", err)
+	}
+	if err := ValidateNonEmptyString(payingBank, "payingBank", MaxStringLen); err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: %w", err)
+	}
 	ledgerNow, err := ledgerTransactionTime(ctx)
 	if err != nil {
-		return fmt.Errorf("ReleaseLCPayment: failed to read Fabric transaction timestamp: %w", err)
+		return fmt.Errorf("ReleasePaymentForLC: failed to read Fabric transaction timestamp: %w", err)
 	}
 
-	fmt.Printf("=== ReleaseLCPayment called: lcID=%s, amount=%s %s ===\n", lcID, amount, currency)
-
-	// Validate inputs
-	if err := ValidateID(lcID, "lcID"); err != nil {
-		return fmt.Errorf("ReleaseLCPayment: %w", err)
-	}
-
-	paymentAmount, err := strconv.ParseFloat(amount, 64)
-	if err != nil {
-		return fmt.Errorf("invalid amount: %w", err)
-	}
-
-	if err := ValidateAmount(paymentAmount, "amount"); err != nil {
-		return fmt.Errorf("ReleaseLCPayment: %w", err)
-	}
-
-	if err := ValidateCurrency(currency); err != nil {
-		return fmt.Errorf("ReleaseLCPayment: %w", err)
-	}
-
-	// Fetch LC
 	lcJSON, err := ctx.GetStub().GetState("LC_" + lcID)
 	if err != nil {
-		return fmt.Errorf("failed to read LC %s: %w", lcID, err)
+		return fmt.Errorf("ReleasePaymentForLC: failed to read LC %s: %w", lcID, err)
 	}
 	if lcJSON == nil {
-		return fmt.Errorf("LC %s does not exist", lcID)
+		return fmt.Errorf("ReleasePaymentForLC: LC %s does not exist", lcID)
 	}
-
 	var lc LetterOfCredit
 	if err := json.Unmarshal(lcJSON, &lc); err != nil {
-		return fmt.Errorf("failed to unmarshal LC: %w", err)
+		return fmt.Errorf("ReleasePaymentForLC: failed to unmarshal LC: %w", err)
 	}
-
-	// Only UTILIZED LCs can proceed to payment (documents already verified)
 	if lc.Status != "UTILIZED" {
-		return fmt.Errorf("LC must be UTILIZED (documents verified) before payment release (current status: %s)", lc.Status)
+		return fmt.Errorf("ReleasePaymentForLC: LC must be UTILIZED before payment release, current status: %s", lc.Status)
+	}
+	if !strings.EqualFold(strings.TrimSpace(currency), strings.TrimSpace(lc.Currency)) {
+		return fmt.Errorf("ReleasePaymentForLC: payment currency %s does not match LC currency %s", currency, lc.Currency)
+	}
+	if amountValue > lc.Amount {
+		return fmt.Errorf("ReleasePaymentForLC: payment amount (%.2f) exceeds LC amount (%.2f)", amountValue, lc.Amount)
+	}
+	// Recheck the allocation at release time as well as during document
+	// submission. Release must consume the same NBE-approved allocation that
+	// authorized the exporter payment.
+	forexKey := "FOREX_FOREX_" + lcID + "_REQUEST"
+	forexJSON, err := ctx.GetStub().GetState(forexKey)
+	if err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: failed to read linked NBE forex allocation: %w", err)
+	}
+	if forexJSON == nil {
+		return fmt.Errorf("ReleasePaymentForLC: linked NBE forex allocation does not exist")
+	}
+	var forex ForexAllocation
+	if err := json.Unmarshal(forexJSON, &forex); err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: failed to decode linked NBE forex allocation: %w", err)
+	}
+	if forex.Status != "ALLOCATED" || forex.LCID != lcID || forex.ContractID != lc.ContractID || forex.ExporterID != lc.ExporterID {
+		return fmt.Errorf("ReleasePaymentForLC: linked NBE forex allocation must be ALLOCATED and match LC %s", lcID)
+	}
+	if !strings.EqualFold(strings.TrimSpace(forex.Currency), strings.TrimSpace(currency)) || forex.AllocatedAmount+0.01 < amountValue {
+		return fmt.Errorf("ReleasePaymentForLC: linked NBE forex allocation does not cover the payment amount and currency")
+	}
+	if forex.ExchangeRate <= 0 || forex.RetentionRate < 0 || forex.RetentionRate > 100 || strings.TrimSpace(forex.NBEApprovalRef) == "" {
+		return fmt.Errorf("ReleasePaymentForLC: linked NBE forex allocation is missing valid rate, retention, or approval terms")
+	}
+	if strings.TrimSpace(forex.ExchangeRateID) == "" || strings.TrimSpace(forex.RetentionPolicyID) == "" {
+		return fmt.Errorf("ReleasePaymentForLC: linked forex allocation must retain its NBE rate and policy snapshot IDs")
+	}
+	if forex.ExchangeRateID != "" {
+		rateJSON, err := ctx.GetStub().GetState("RATE_" + forex.ExchangeRateID)
+		if err != nil {
+			return fmt.Errorf("ReleasePaymentForLC: failed to read allocated NBE rate snapshot: %w", err)
+		}
+		if rateJSON == nil {
+			return fmt.Errorf("ReleasePaymentForLC: allocated NBE rate snapshot %s does not exist", forex.ExchangeRateID)
+		}
+		var rate ExchangeRate
+		if err := json.Unmarshal(rateJSON, &rate); err != nil {
+			return fmt.Errorf("ReleasePaymentForLC: failed to decode allocated NBE rate: %w", err)
+		}
+		if !strings.EqualFold(rate.Currency, forex.Currency) || math.Abs(rate.MidRate-forex.ExchangeRate) > 0.0001 {
+			return fmt.Errorf("ReleasePaymentForLC: allocated NBE rate snapshot does not match the stored currency and rate")
+		}
+	}
+	if forex.RetentionPolicyID != "" {
+		policyJSON, err := ctx.GetStub().GetState("POLICY_" + forex.RetentionPolicyID)
+		if err != nil {
+			return fmt.Errorf("ReleasePaymentForLC: failed to read allocated NBE policy snapshot: %w", err)
+		}
+		if policyJSON == nil {
+			return fmt.Errorf("ReleasePaymentForLC: allocated NBE policy snapshot %s does not exist", forex.RetentionPolicyID)
+		}
+		var policy RetentionPolicy
+		if err := json.Unmarshal(policyJSON, &policy); err != nil {
+			return fmt.Errorf("ReleasePaymentForLC: failed to decode allocated NBE policy: %w", err)
+		}
+		if policy.CommodityType != "COFFEE" || math.Abs(policy.RetentionRate-forex.RetentionRate) > 0.0001 {
+			return fmt.Errorf("ReleasePaymentForLC: allocated NBE policy snapshot does not match the stored retention terms")
+		}
 	}
 
-	// Verify amount does not exceed LC amount
-	if paymentAmount > lc.Amount {
-		return fmt.Errorf("payment amount (%.2f) exceeds LC amount (%.2f)", paymentAmount, lc.Amount)
+	paymentJSON, err := ctx.GetStub().GetState("PAYMENT_" + paymentID)
+	if err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: failed to read payment %s: %w", paymentID, err)
+	}
+	if paymentJSON == nil {
+		return fmt.Errorf("ReleasePaymentForLC: payment %s does not exist", paymentID)
+	}
+	var payment PaymentSettlement
+	if err := json.Unmarshal(paymentJSON, &payment); err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: failed to unmarshal payment: %w", err)
+	}
+	if payment.LCID != lcID {
+		return fmt.Errorf("ReleasePaymentForLC: payment %s belongs to LC %s, not %s", paymentID, payment.LCID, lcID)
+	}
+	if payment.ContractID != lc.ContractID || payment.ExporterID != lc.ExporterID {
+		return fmt.Errorf("ReleasePaymentForLC: payment %s contract/exporter does not match LC %s", paymentID, lcID)
+	}
+	if strings.TrimSpace(payment.ShipmentID) == "" {
+		return fmt.Errorf("ReleasePaymentForLC: payment %s is not linked to a shipment", paymentID)
+	}
+	if paymentID != "PAY-"+payment.ShipmentID {
+		return fmt.Errorf("ReleasePaymentForLC: payment %s does not use the canonical ID for shipment %s", paymentID, payment.ShipmentID)
+	}
+	shipment, err := c.ReadShipment(ctx, payment.ShipmentID)
+	if err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: failed to read linked shipment %s: %w", payment.ShipmentID, err)
+	}
+	if shipment.Status != "DELIVERED" || shipment.ContractID != payment.ContractID || shipment.ExporterID != payment.ExporterID {
+		return fmt.Errorf("ReleasePaymentForLC: linked shipment %s must be DELIVERED and match the payment contract/exporter", payment.ShipmentID)
+	}
+	if lc.ShipmentID != payment.ShipmentID {
+		return fmt.Errorf("ReleasePaymentForLC: LC shipment %s does not match payment shipment %s", lc.ShipmentID, payment.ShipmentID)
+	}
+	if payment.Status != "VERIFIED" {
+		return fmt.Errorf("ReleasePaymentForLC: payment %s must be VERIFIED before release, current status: %s", paymentID, payment.Status)
+	}
+	if math.Abs(payment.Amount-amountValue) > 0.01 {
+		return fmt.Errorf("ReleasePaymentForLC: amount %.2f does not match verified payment amount %.2f", amountValue, payment.Amount)
+	}
+	if !strings.EqualFold(strings.TrimSpace(payment.Currency), strings.TrimSpace(currency)) {
+		return fmt.Errorf("ReleasePaymentForLC: currency %s does not match verified payment currency %s", currency, payment.Currency)
 	}
 
-	// Documents were verified (UTILIZED); releasing payment moves LC to PAYMENT_RELEASED
-	// so the Settlements tab / KPIs can pick it up. Settlement will later move it to SETTLED.
+	// Refuse the legacy bridge ID if it already exists as a different payment.
+	legacyID := "PAY_" + lcID
+	if legacyID != paymentID {
+		legacyPayment, err := ctx.GetStub().GetState("PAYMENT_" + legacyID)
+		if err != nil {
+			return fmt.Errorf("ReleasePaymentForLC: failed to check legacy payment %s: %w", legacyID, err)
+		}
+		if legacyPayment != nil {
+			return fmt.Errorf("ReleasePaymentForLC: legacy payment %s already exists for this LC", legacyID)
+		}
+	}
+
+	actorID, err := ctx.GetClientIdentity().GetID()
+	if err != nil {
+		actorID = actorMSP
+	}
+	oldLCStatus := lc.Status
+	oldPaymentStatus := payment.Status
 	lc.Status = "PAYMENT_RELEASED"
 	lc.UtilizationDate = paymentDate
 	lc.UpdatedAt = ledgerNow
+	payment.PayingBank = payingBank
+	payment.PaymentDate = paymentDate
+	payment.ReleasedBy = actorID
+	payment.ReleasedByMSP = actorMSP
+	payment.ReleasedAt = ledgerNow.Format(time.RFC3339Nano)
+	payment.UpdatedAt = ledgerNow
 
-	// Save updated LC
+	paymentJSON, err = json.Marshal(payment)
+	if err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: failed to marshal payment: %w", err)
+	}
 	lcJSON, err = json.Marshal(lc)
 	if err != nil {
-		return fmt.Errorf("failed to marshal LC: %w", err)
-	}
-
-	if err := ctx.GetStub().PutState("LC_"+lcID, lcJSON); err != nil {
-		return fmt.Errorf("failed to update LC: %w", err)
-	}
-
-	// BRIDGE: Create a Payment entity so the Payment lifecycle (SettlePayment) can
-	// later cascade this LC to SETTLED. PaymentID is deterministic: "PAY_<lcID>".
-	paymentID := "PAY_" + lcID
-	existingPayment, err := ctx.GetStub().GetState("PAYMENT_" + paymentID)
-	if err != nil {
-		return fmt.Errorf("ReleaseLCPayment: failed to check existing payment %s: %w", paymentID, err)
-	}
-	if existingPayment != nil {
-		return fmt.Errorf("ReleaseLCPayment: payment %s already exists", paymentID)
-	}
-
-	// Fetch exporter MSP for initiator field.
-	initiatorMSP, _ := ctx.GetClientIdentity().GetMSPID()
-	initiatorID, idErr := ctx.GetClientIdentity().GetID()
-	if idErr != nil {
-		initiatorID = initiatorMSP
-	}
-
-	payment := PaymentSettlement{
-		PaymentID:        paymentID,
-		ContractID:       lc.ContractID,
-		ExporterID:       lc.ExporterID,
-		LCID:             lcID,
-		Amount:           paymentAmount,
-		Currency:         currency,
-		ReceivingBank:    lc.AdvisingBank,
-		PayingBank:       payingBank,
-		BeneficiaryName:  lc.Beneficiary,
-		PaymentMethod:    "LC",
-		Status:           "VERIFIED", // Documents already verified (LC was UTILIZED)
-		PaymentDate:      paymentDate,
-		Documents:        lc.Documents,
-		InitiatedBy:      initiatorID,
-		DocumentsHeldBy:  "EXPORTER_BANK",
-		RiskProfile:      "LOW",
-		BankGuarantee:    true,
-		UCP600Compliance: true,
-		CreatedAt:        ledgerNow,
-		UpdatedAt:        ledgerNow,
-	}
-
-	paymentJSON, err := json.Marshal(payment)
-	if err != nil {
-		return fmt.Errorf("ReleaseLCPayment: failed to marshal payment: %w", err)
+		return fmt.Errorf("ReleasePaymentForLC: failed to marshal LC: %w", err)
 	}
 	if err := ctx.GetStub().PutState("PAYMENT_"+paymentID, paymentJSON); err != nil {
-		return fmt.Errorf("ReleaseLCPayment: failed to create payment %s: %w", paymentID, err)
+		return fmt.Errorf("ReleasePaymentForLC: failed to update payment: %w", err)
 	}
-
-	changes := []FieldChange{
-		{FieldName: "status", OldValue: "UTILIZED", NewValue: "PAYMENT_RELEASED", DataType: "string"},
+	if err := ctx.GetStub().PutState("LC_"+lcID, lcJSON); err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: failed to update LC: %w", err)
+	}
+	if err := c.CreateAuditLog(ctx, "RELEASE_PAYMENT", "LC", lcID, oldLCStatus, "PAYMENT_RELEASED", []FieldChange{
+		{FieldName: "status", OldValue: oldLCStatus, NewValue: "PAYMENT_RELEASED", DataType: "string"},
 		{FieldName: "paymentId", OldValue: "", NewValue: paymentID, DataType: "string"},
 		{FieldName: "amount", OldValue: "", NewValue: amount, DataType: "number"},
 		{FieldName: "currency", OldValue: "", NewValue: currency, DataType: "string"},
+		{FieldName: "releasedBy", OldValue: "", NewValue: actorID, DataType: "string"},
+	}, fmt.Sprintf("Existing shipment payment %s released for LC %s by %s", paymentID, lcID, payingBank), ComplianceMetadata{UCP600Check: true}); err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: failed to create LC audit log: %w", err)
+	}
+	if err := c.CreateAuditLog(ctx, "RELEASE_PAYMENT", "PAYMENT", paymentID, oldPaymentStatus, payment.Status, []FieldChange{
+		{FieldName: "paymentDate", OldValue: "", NewValue: paymentDate, DataType: "date"},
 		{FieldName: "payingBank", OldValue: "", NewValue: payingBank, DataType: "string"},
+		{FieldName: "releasedBy", OldValue: "", NewValue: actorID, DataType: "string"},
+	}, fmt.Sprintf("Payment %s released by %s", paymentID, payingBank), ComplianceMetadata{UCP600Check: true}); err != nil {
+		return fmt.Errorf("ReleasePaymentForLC: failed to create payment audit log: %w", err)
 	}
-	if err := c.CreateAuditLog(ctx, "RELEASE_PAYMENT", "LC", lcID, "UTILIZED", "PAYMENT_RELEASED", changes,
-		fmt.Sprintf("Payment %s released by %s", paymentID, payingBank), ComplianceMetadata{UCP600Check: true}); err != nil {
-		return fmt.Errorf("ReleaseLCPayment: failed to create audit log: %w", err)
-	}
-
-	// Emit payment event
-	eventPayload := map[string]interface{}{
-		"lcID":        lcID,
-		"paymentID":   paymentID,
-		"amount":      paymentAmount,
-		"currency":    currency,
-		"paymentDate": paymentDate,
-		"payingBank":  payingBank,
-		"status":      "PAID",
-	}
-	eventJSON, _ := json.Marshal(eventPayload)
-	ctx.GetStub().SetEvent("LCPaymentReleased", eventJSON)
-
-	fmt.Printf("ReleaseLCPayment: Payment released for LC %s: %s %.2f\n", lcID, currency, paymentAmount)
+	event, _ := json.Marshal(map[string]interface{}{
+		"lcID": lcID, "paymentID": paymentID, "amount": amountValue,
+		"currency": currency, "paymentDate": paymentDate,
+		"payingBank": payingBank, "status": "PAYMENT_RELEASED",
+	})
+	ctx.GetStub().SetEvent("LCPaymentReleased", event)
 	return nil
 }
 
-// ResetLCStatusForTesting - DEVELOPMENT ONLY: Reset LC status for testing purposes
-// This function allows resetting an LC back to a previous status to test workflows
-// WARNING: This bypasses normal workflow validation and should ONLY be used in development/testing
+// ResetLCStatusForTesting is retained for ABI compatibility but is disabled:
+// arbitrary LC status writes bypass the guarded payment workflow.
 func (c *CoffeeContract) ResetLCStatusForTesting(ctx contractapi.TransactionContextInterface,
 	lcID string, targetStatus string) error {
-	
-	fmt.Printf("=== ResetLCStatusForTesting called: lcID=%s, targetStatus=%s ===\n", lcID, targetStatus)
-	
-	// Validate inputs
-	if err := ValidateID(lcID, "lcID"); err != nil {
-		return fmt.Errorf("ResetLCStatusForTesting: %w", err)
-	}
-	
-	// Validate target status is one of the allowed values
-	validStatuses := map[string]bool{
-		"REQUESTED":        true,
-		"APPROVED":         true,
-		"ISSUED":           true,
-		"FOREX_ALLOCATED":  true,
-		"SHIPPED":          true,
-		"UTILIZED":         true,
-		"PAYMENT_RELEASED": true,
-		"SETTLED":          true,
-		"COMPLETED":        true,
-		"REJECTED":         true,
-		"CANCELLED":        true,
-	}
-	
-	if !validStatuses[targetStatus] {
-		return fmt.Errorf("invalid target status: %s", targetStatus)
-	}
-	
-	// Fetch LC
-	lcJSON, err := ctx.GetStub().GetState("LC_" + lcID)
-	if err != nil {
-		return fmt.Errorf("failed to read LC %s: %w", lcID, err)
-	}
-	if lcJSON == nil {
-		return fmt.Errorf("LC %s does not exist", lcID)
-	}
-	
-	var lc LetterOfCredit
-	if err := json.Unmarshal(lcJSON, &lc); err != nil {
-		return fmt.Errorf("failed to unmarshal LC: %w", err)
-	}
-	
-	oldStatus := lc.Status
-	lc.Status = targetStatus
-	
-	// Update timestamp
-	ledgerNow, err := ledgerTransactionTime(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get ledger time: %w", err)
-	}
-	lc.UpdatedAt = ledgerNow
-	
-	// Save updated LC
-	lcJSON, err = json.Marshal(lc)
-	if err != nil {
-		return fmt.Errorf("failed to marshal LC: %w", err)
-	}
-	
-	if err := ctx.GetStub().PutState("LC_"+lcID, lcJSON); err != nil {
-		return fmt.Errorf("failed to update LC: %w", err)
-	}
-	
-	// Emit event
-	eventPayload := map[string]interface{}{
-		"lcID":        lcID,
-		"oldStatus":   oldStatus,
-		"newStatus":   targetStatus,
-		"resetReason": "TESTING",
-		"timestamp":   ledgerNow,
-	}
-	eventJSON, _ := json.Marshal(eventPayload)
-	ctx.GetStub().SetEvent("LCStatusResetForTesting", eventJSON)
-	
-	fmt.Printf("ResetLCStatusForTesting: LC %s status changed from %s to %s\n", lcID, oldStatus, targetStatus)
-	return nil
+	return fmt.Errorf("ResetLCStatusForTesting: disabled; use the guarded LC workflow transitions")
 }
 
-// LinkShipmentToLC - Update LC status when exporter creates shipment
-// This moves LC from FOREX_ALLOCATED to SHIPPED status
+// LinkShipmentToLC binds one newly registered shipment to its allocated LC.
 func (c *CoffeeContract) LinkShipmentToLC(ctx contractapi.TransactionContextInterface,
 	lcID, shipmentID string) error {
+	actorMSP, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("LinkShipmentToLC: failed to get caller MSP ID: %w", err)
+	}
+	if actorMSP != "ECTAMSP" {
+		return fmt.Errorf("LinkShipmentToLC: unauthorized - only ECTA exporters can link a shipment, got: %s", actorMSP)
+	}
+	if err := ValidateID(lcID, "lcID"); err != nil {
+		return fmt.Errorf("LinkShipmentToLC: %w", err)
+	}
+	if err := ValidateID(shipmentID, "shipmentID"); err != nil {
+		return fmt.Errorf("LinkShipmentToLC: %w", err)
+	}
 
 	// Read LC
 	lcJSON, err := ctx.GetStub().GetState("LC_" + lcID)
@@ -1895,9 +1881,18 @@ func (c *CoffeeContract) LinkShipmentToLC(ctx contractapi.TransactionContextInte
 		return fmt.Errorf("failed to unmarshal LC: %v", err)
 	}
 
-	// Only update if LC has forex allocated
-	if lc.Status != "FOREX_ALLOCATED" && lc.Status != "ISSUED" {
-		return fmt.Errorf("LC status must be FOREX_ALLOCATED or ISSUED to link shipment, current: %s", lc.Status)
+	if lc.Status != "FOREX_ALLOCATED" {
+		return fmt.Errorf("LinkShipmentToLC: LC must be FOREX_ALLOCATED before shipment linking, current: %s", lc.Status)
+	}
+	if lc.ShipmentID != "" && lc.ShipmentID != shipmentID {
+		return fmt.Errorf("LinkShipmentToLC: LC %s is already linked to shipment %s", lcID, lc.ShipmentID)
+	}
+	shipment, err := c.ReadShipment(ctx, shipmentID)
+	if err != nil {
+		return fmt.Errorf("LinkShipmentToLC: failed to read shipment %s: %w", shipmentID, err)
+	}
+	if shipment.ContractID != lc.ContractID || shipment.ExporterID != lc.ExporterID {
+		return fmt.Errorf("LinkShipmentToLC: shipment %s does not match LC %s contract/exporter", shipmentID, lcID)
 	}
 
 	// Get timestamp
@@ -1907,9 +1902,8 @@ func (c *CoffeeContract) LinkShipmentToLC(ctx contractapi.TransactionContextInte
 	}
 	txTime := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
 
-	// Keep LC status as ISSUED - do NOT change to SHIPPED (SHIPPED is not a valid LC status)
-	// LC status should remain ISSUED until documents are submitted (then UTILIZED)
-	// lc.Status = "SHIPPED" // ❌ REMOVED - Invalid LC status
+	// The LC remains FOREX_ALLOCATED while the exporter prepares/delivers the shipment.
+	lc.ShipmentID = shipmentID
 	lc.UpdatedAt = txTime
 
 	lcJSON, err = json.Marshal(lc)
@@ -1936,77 +1930,18 @@ func (c *CoffeeContract) LinkShipmentToLC(ctx contractapi.TransactionContextInte
 	return nil
 }
 
-// SubmitLCDocuments - Attach shipping documents to an LC.
-// F-D (2026-11-16): this deliberately does NOT change the LC status.
-// DOCUMENTS_SUBMITTED is a *payment* status (payment.go), not an LC
-// status: it appears nowhere in validLCTransitions (banking.go:1076),
-// FOREX_ALLOCATED may only go to UTILIZED/EXPIRED, and the downstream
-// gates require the old status — ExamineLCDocuments accepts only
-// ISSUED/FOREX_ALLOCATED (banking.go:1602) and ReleaseLCPayment requires
-// UTILIZED, reached via examination (banking.go:1696). Setting the
-// status here would strand the LC: examine would refuse it and release
-// could never be reached. The status stays ISSUED/FOREX_ALLOCATED and
-// the documents are attached; migrate.go:121 records the same rule
-// (DOCUMENTS_SUBMITTED -> ISSUED).
+// SubmitLCDocuments is retained for ABI compatibility. LC-only document
+// submission is disabled; submit through the delivered-shipment payment.
 func (c *CoffeeContract) SubmitLCDocuments(ctx contractapi.TransactionContextInterface,
-	lcID string, documentIDs []string) error {
-
-	// Read LC
-	lcJSON, err := ctx.GetStub().GetState("LC_" + lcID)
+	lcID, documentIDsJSON string) error {
+	actorMSP, err := ctx.GetClientIdentity().GetMSPID()
 	if err != nil {
-		return fmt.Errorf("failed to read LC: %v", err)
+		return fmt.Errorf("SubmitLCDocuments: failed to get caller MSP ID: %w", err)
 	}
-	if lcJSON == nil {
-		return fmt.Errorf("LC %s does not exist", lcID)
+	if actorMSP != "ECTAMSP" {
+		return fmt.Errorf("SubmitLCDocuments: unauthorized - only ECTAMSP exporters can submit shipment documents, got: %s", actorMSP)
 	}
-
-	var lc LetterOfCredit
-	err = json.Unmarshal(lcJSON, &lc)
-	if err != nil {
-		return fmt.Errorf("failed to unmarshal LC: %v", err)
-	}
-
-	// Only ISSUED or FOREX_ALLOCATED LCs can have documents submitted
-	// (documents can be submitted after shipment is linked)
-	if lc.Status != "ISSUED" && lc.Status != "FOREX_ALLOCATED" {
-		return fmt.Errorf("LC status must be ISSUED to submit documents, current: %s", lc.Status)
-	}
-
-	// Get timestamp
-	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
-	if err != nil {
-		return fmt.Errorf("failed to get tx timestamp: %v", err)
-	}
-	txTime := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
-
-	// Attach documents; the LC status is deliberately unchanged (see the
-	// function comment above — DOCUMENTS_SUBMITTED is a payment status,
-	// and examine/release require ISSUED/FOREX_ALLOCATED then UTILIZED).
-	lc.Documents = documentIDs
-	lc.UpdatedAt = txTime
-
-	lcJSON, err = json.Marshal(lc)
-	if err != nil {
-		return fmt.Errorf("failed to marshal LC: %v", err)
-	}
-
-	err = ctx.GetStub().PutState("LC_"+lcID, lcJSON)
-	if err != nil {
-		return fmt.Errorf("failed to save LC: %v", err)
-	}
-
-	// Emit event
-	event := map[string]interface{}{
-		"eventType":     "LCDocumentsSubmitted",
-		"lcID":          lcID,
-		"documentCount": len(documentIDs),
-		"timestamp":     txTime.Format(time.RFC3339),
-	}
-	eventJSON, _ := json.Marshal(event)
-	ctx.GetStub().SetEvent("LCDocumentsSubmitted", eventJSON)
-
-	fmt.Printf("SubmitLCDocuments: LC %s documents submitted, status remains %s (documents attached, not yet verified)\n", lcID, lc.Status)
-	return nil
+	return fmt.Errorf("SubmitLCDocuments: disabled; submit documents on the canonical delivered-shipment payment with SubmitPaymentDocuments")
 }
 
 // QueryLCsByContract - Get all LCs for a specific contract
@@ -2351,102 +2286,18 @@ func (c *CoffeeContract) WaiveLCDiscrepancy(ctx contractapi.TransactionContextIn
 	return nil
 }
 
-// RejectLCDocuments - Bank rejects LC documents due to unresolved discrepancies
-// FINAL DECISION: Payment will not be released
+// RejectLCDocuments is retained for ABI compatibility, but LC-only document
+// rejection is disabled. Rejections belong to the submitted payment record.
 func (c *CoffeeContract) RejectLCDocuments(ctx contractapi.TransactionContextInterface,
 	lcID, rejectionReason string) error {
-
-	fmt.Printf("=== RejectLCDocuments called: lcID=%s ===\n", lcID)
-
-	// Get existing LC
-	lcJSON, err := ctx.GetStub().GetState("LC_" + lcID)
+	actorMSP, err := ctx.GetClientIdentity().GetMSPID()
 	if err != nil {
-		return fmt.Errorf("RejectLCDocuments: failed to read LC: %w", err)
+		return fmt.Errorf("RejectLCDocuments: failed to get caller MSP ID: %w", err)
 	}
-	if lcJSON == nil {
-		return fmt.Errorf("RejectLCDocuments: LC %s does not exist", lcID)
+	if !isBankMSP(actorMSP) {
+		return fmt.Errorf("RejectLCDocuments: unauthorized - only banks can reject payment documents, got: %s", actorMSP)
 	}
-
-	var lc LetterOfCredit
-	err = json.Unmarshal(lcJSON, &lc)
-	if err != nil {
-		return fmt.Errorf("RejectLCDocuments: failed to unmarshal LC: %w", err)
-	}
-
-	// Get caller identity
-	clientID, err := ctx.GetClientIdentity().GetID()
-	if err != nil {
-		return fmt.Errorf("RejectLCDocuments: failed to get client identity: %w", err)
-	}
-	mspID, err := ctx.GetClientIdentity().GetMSPID()
-	if err != nil {
-		return fmt.Errorf("RejectLCDocuments: failed to get MSP ID: %w", err)
-	}
-
-	// RBAC: Only banks can reject documents
-	if mspID != "BanksMSP" && mspID != "BankMSP" && mspID != "CommercialBankOfEthiopiaMSP" &&
-		mspID != "AwashBankMSP" && mspID != "DashenBankMSP" {
-		return fmt.Errorf("RejectLCDocuments: unauthorized - only banks can reject documents")
-	}
-	rejectionReason = strings.TrimSpace(rejectionReason)
-	if len(rejectionReason) < 10 || len(rejectionReason) > MaxStringLen {
-		return fmt.Errorf("RejectLCDocuments: rejection reason must be between 10 and %d characters", MaxStringLen)
-	}
-	if lc.Status != "ISSUED" && lc.Status != "FOREX_ALLOCATED" && lc.Status != "UTILIZED" && lc.Status != "AMENDED" {
-		return fmt.Errorf("RejectLCDocuments: documents can only be rejected for active issued LCs, current status: %s", lc.Status)
-	}
-
-	// Update LC status
-	previousStatus := lc.Status
-	previousNegotiationStatus := lc.NegotiationStatus
-	lc.NegotiationStatus = "REJECTED"
-	lc.Status = "EXPIRED" // LC cannot be used for payment
-	lc.DocumentRejectionReason = rejectionReason
-	lc.DocumentRejectedBy = clientID
-	lc.DocumentRejectedByMSP = mspID
-	lc.LastUpdatedBy = clientID
-	lc.LastUpdatedByMSP = mspID
-	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
-	if err != nil {
-		return fmt.Errorf("RejectLCDocuments: failed to get transaction timestamp: %w", err)
-	}
-	txTime := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
-	lc.UpdatedAt = txTime
-
-	// Add rejection as system comment
-	for i := range lc.Discrepancies {
-		if lc.Discrepancies[i].Status == "OPEN" {
-			lc.Discrepancies[i].Status = "REJECTED"
-			lc.Discrepancies[i].Resolution = "REJECTED: " + rejectionReason
-			lc.Discrepancies[i].ResolvedDate = txTime.Format(time.RFC3339)
-			lc.Discrepancies[i].ResolvedBy = clientID
-			lc.Discrepancies[i].ResolvedByMSP = mspID
-		}
-	}
-	lc.DiscrepancyResolved = true
-	lc.DocumentRejectionDate = txTime.Format(time.RFC3339)
-
-	lcJSON, err = json.Marshal(lc)
-	if err != nil {
-		return fmt.Errorf("RejectLCDocuments: failed to marshal: %w", err)
-	}
-
-	err = ctx.GetStub().PutState("LC_"+lcID, lcJSON)
-	if err != nil {
-		return fmt.Errorf("RejectLCDocuments: failed to update state: %w", err)
-	}
-
-	log.Printf("❌ LC Documents rejected: %s - Reason: %s\n", lcID, rejectionReason)
-	changes := []FieldChange{
-		{FieldName: "status", OldValue: previousStatus, NewValue: "EXPIRED", DataType: "string"},
-		{FieldName: "negotiationStatus", OldValue: previousNegotiationStatus, NewValue: "REJECTED", DataType: "string"},
-		{FieldName: "documentRejectionReason", OldValue: "", NewValue: rejectionReason, DataType: "string"},
-	}
-	if err := c.CreateAuditLog(ctx, "REJECT_DOCUMENTS", "LC", lcID, previousStatus, "EXPIRED", changes, rejectionReason, ComplianceMetadata{UCP600Check: true, ComplianceNote: "Documents rejected; LC cannot be used for payment."}); err != nil {
-		return fmt.Errorf("RejectLCDocuments: failed to create audit log: %w", err)
-	}
-
-	return nil
+	return fmt.Errorf("RejectLCDocuments: disabled; reject the exporter's submitted payment documents with RejectPaymentDocuments")
 }
 
 // GetLCDiscrepancies - Query all discrepancies for an LC
@@ -2483,104 +2334,9 @@ func (c *CoffeeContract) QueryLCsWithDiscrepancies(ctx contractapi.TransactionCo
 // UpdateLC - Full LC update function (for forex allocation and complex updates)
 // This function allows updating any LC fields including forex allocation data
 func (c *CoffeeContract) UpdateLC(ctx contractapi.TransactionContextInterface, lcID string, lcDataJSON string) error {
-	log.Printf("=== UpdateLC called for LC: %s ===", lcID)
-
-	// ✅ CAPTURE MSP IDENTITY of updater
-	updaterMSP, err := ctx.GetClientIdentity().GetMSPID()
-	if err != nil {
-		return fmt.Errorf("UpdateLC: failed to get updater MSP ID: %w", err)
-	}
-
-	updaterID, err := ctx.GetClientIdentity().GetID()
-	if err != nil {
-		updaterID = updaterMSP // Fallback to MSP if cert not available
-	}
-
-	// Check if LC exists
-	existingLCJSON, err := ctx.GetStub().GetState("LC_" + lcID)
-	if err != nil {
-		return fmt.Errorf("failed to read LC: %v", err)
-	}
-	if existingLCJSON == nil {
-		return fmt.Errorf("LC %s does not exist", lcID)
-	}
-
-	// Parse existing LC
-	var existingLC LetterOfCredit
-	err = json.Unmarshal(existingLCJSON, &existingLC)
-	if err != nil {
-		return fmt.Errorf("failed to unmarshal existing LC: %v", err)
-	}
-
-	// Parse the updated LC data
-	var updatedLC LetterOfCredit
-	err = json.Unmarshal([]byte(lcDataJSON), &updatedLC)
-	if err != nil {
-		return fmt.Errorf("failed to unmarshal LC data: %v", err)
-	}
-
-	// Get transaction timestamp
-	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
-	if err != nil {
-		return fmt.Errorf("failed to get tx timestamp: %v", err)
-	}
-	txTime := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
-
-	// GUARD (status-transition audit §17): UpdateLC used to unmarshal
-	// caller JSON over the stored LC, so any Status string could be
-	// written from any state. A status change must now follow the same
-	// machine UpdateLCStatus enforces; an omitted status keeps the
-	// stored one, and non-status field updates are unaffected. The LC ID
-	// is forced to the key so the payload cannot re-key the record.
-	if updatedLC.Status == "" {
-		updatedLC.Status = existingLC.Status
-	} else if updatedLC.Status != existingLC.Status {
-		if err := validateLCStatusTransition(existingLC.Status, updatedLC.Status); err != nil {
-			return fmt.Errorf("UpdateLC: %w", err)
-		}
-	}
-	updatedLC.LCID = lcID
-
-	// Update audit fields
-	updatedLC.LastUpdatedBy = updaterID
-	updatedLC.LastUpdatedByMSP = updaterMSP
-	updatedLC.UpdatedAt = txTime
-
-	// Preserve creation metadata
-	updatedLC.RequestDate = existingLC.RequestDate
-	updatedLC.CreatedAt = existingLC.CreatedAt
-
-	// Save updated LC
-	updatedLCJSON, err := json.Marshal(updatedLC)
-	if err != nil {
-		return fmt.Errorf("failed to marshal updated LC: %v", err)
-	}
-
-	err = ctx.GetStub().PutState("LC_"+lcID, updatedLCJSON)
-	if err != nil {
-		return fmt.Errorf("failed to save updated LC: %v", err)
-	}
-
-	// ✅ CREATE AUDIT LOG
-	changes := []FieldChange{
-		{FieldName: "status", OldValue: existingLC.Status, NewValue: updatedLC.Status, DataType: "string"},
-	}
-
-	compliance := ComplianceMetadata{
-		ECTACompliance: false,
-		NBECompliance:  true,
-		UCP600Check:    true,
-		EUDRCompliance: false,
-		ICOCompliance:  false,
-		ComplianceNote: fmt.Sprintf("LC updated by %s. Status: %s -> %s", updaterMSP, existingLC.Status, updatedLC.Status),
-	}
-
-	auditErr := c.CreateAuditLog(ctx, "UPDATE", "LC", lcID, existingLC.Status, updatedLC.Status, changes,
-		fmt.Sprintf("LC updated by %s", updaterMSP), compliance)
-	if auditErr != nil {
-		return fmt.Errorf("UpdateLC: failed to create audit log: %w", auditErr)
-	}
-
-	log.Printf("✅ LC %s updated successfully. Status: %s", lcID, updatedLC.Status)
-	return nil
+	// Keep the transaction name for ABI compatibility. Replacing an entire
+	// LC from caller-supplied JSON can alter its exporter, shipment, amount,
+	// currency, allocation terms, and review history without the dedicated
+	// lifecycle checks. Supported LC changes use dedicated transactions.
+	return fmt.Errorf("UpdateLC: disabled; use the dedicated guarded LC lifecycle transactions")
 }

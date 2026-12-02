@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hyperledger/fabric-contract-api-go/contractapi"
@@ -60,7 +62,7 @@ func (c *CoffeeContract) IssueConsignmentPermit(ctx contractapi.TransactionConte
 	}
 
 	// Only Banks can issue consignment permits
-	if mspID != "BanksMSP" {
+	if !isBankMSP(mspID) {
 		return fmt.Errorf("unauthorized: only Banks can issue consignment permits (caller: %s)", mspID)
 	}
 
@@ -232,6 +234,9 @@ func (c *CoffeeContract) RecordConsignmentShipment(ctx contractapi.TransactionCo
 	if err != nil {
 		return fmt.Errorf("failed to get MSP ID: %v", err)
 	}
+	if !isBankMSP(recorderMSP) {
+		return fmt.Errorf("unauthorized: only bank members can record consignment shipment (caller: %s)", recorderMSP)
+	}
 
 	recorderID, err := ctx.GetClientIdentity().GetID()
 	if err != nil {
@@ -241,6 +246,9 @@ func (c *CoffeeContract) RecordConsignmentShipment(ctx contractapi.TransactionCo
 	shippedValue, err := strconv.ParseFloat(shippedValueStr, 64)
 	if err != nil {
 		return fmt.Errorf("invalid shipped value: %v", err)
+	}
+	if math.IsNaN(shippedValue) || math.IsInf(shippedValue, 0) || shippedValue <= 0 {
+		return fmt.Errorf("shipped value must be a finite amount greater than zero")
 	}
 
 	consignmentJSON, err := ctx.GetStub().GetState("CONSIGN_" + consignmentID)
@@ -259,6 +267,9 @@ func (c *CoffeeContract) RecordConsignmentShipment(ctx contractapi.TransactionCo
 
 	if consignment.Status != "PERMIT_ISSUED" {
 		return fmt.Errorf("shipment can only be recorded after permit issuance, current status: %s", consignment.Status)
+	}
+	if consignment.PermitAmount <= 0 || shippedValue > consignment.PermitAmount+0.01 {
+		return fmt.Errorf("shipped value %.2f must be greater than zero and no more than permit amount %.2f", shippedValue, consignment.PermitAmount)
 	}
 
 	// Get transaction timestamp
@@ -280,7 +291,7 @@ func (c *CoffeeContract) RecordConsignmentShipment(ctx contractapi.TransactionCo
 	if consignment.PermitID != "" {
 		err = c.UtilizeExportPermit(ctx, consignment.PermitID)
 		if err != nil {
-			fmt.Printf("Warning: failed to utilize permit: %v\n", err)
+			return fmt.Errorf("RecordConsignmentShipment: could not utilize linked export permit %s: %w", consignment.PermitID, err)
 		}
 	}
 
@@ -309,7 +320,7 @@ func (c *CoffeeContract) RecordPartialPayment(ctx contractapi.TransactionContext
 	}
 
 	// Only Banks can record payments
-	if mspID != "BanksMSP" {
+	if !isBankMSP(mspID) {
 		return fmt.Errorf("unauthorized: only Banks can record consignment payments (caller: %s)", mspID)
 	}
 
@@ -320,6 +331,12 @@ func (c *CoffeeContract) RecordPartialPayment(ctx contractapi.TransactionContext
 
 	if amount <= 0 {
 		return fmt.Errorf("amount must be greater than zero")
+	}
+	if math.IsNaN(amount) || math.IsInf(amount, 0) {
+		return fmt.Errorf("amount must be finite")
+	}
+	if err := ValidateNonEmptyString(strings.TrimSpace(swiftReference), "swiftReference", MaxIDLen); err != nil {
+		return fmt.Errorf("RecordPartialPayment: %w", err)
 	}
 
 	consignmentJSON, err := ctx.GetStub().GetState("CONSIGN_" + consignmentID)
@@ -339,6 +356,14 @@ func (c *CoffeeContract) RecordPartialPayment(ctx contractapi.TransactionContext
 	if consignment.Status != "SHIPPED" && consignment.Status != "PARTIAL" {
 		return fmt.Errorf("payment can only be recorded after shipment, current status: %s", consignment.Status)
 	}
+	if consignment.OutstandingAmount <= 0 || amount > consignment.OutstandingAmount+0.01 {
+		return fmt.Errorf("payment amount %.2f exceeds outstanding consignment balance %.2f", amount, consignment.OutstandingAmount)
+	}
+	for _, priorPayment := range consignment.PartialPayments {
+		if strings.EqualFold(strings.TrimSpace(priorPayment.SWIFTReference), strings.TrimSpace(swiftReference)) {
+			return fmt.Errorf("SWIFT reference %s has already been recorded for this consignment", swiftReference)
+		}
+	}
 
 	// Get transaction timestamp
 	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
@@ -352,7 +377,7 @@ func (c *CoffeeContract) RecordPartialPayment(ctx contractapi.TransactionContext
 		PaymentDate:    txTime.Format(time.RFC3339),
 		Amount:         amount,
 		Currency:       consignment.Currency,
-		SWIFTReference: swiftReference,
+		SWIFTReference: strings.TrimSpace(swiftReference),
 		ReceivedBy:     receiverID, // ✅ Record WHO received payment
 		ReceivedByMSP:  mspID,      // ✅ Record organization
 	}
@@ -371,7 +396,7 @@ func (c *CoffeeContract) RecordPartialPayment(ctx contractapi.TransactionContext
 		if consignment.PermitID != "" {
 			err = c.SettleExportPermit(ctx, consignment.PermitID, fmt.Sprintf("%.2f", consignment.SettledAmount))
 			if err != nil {
-				fmt.Printf("Warning: failed to settle permit: %v\n", err)
+				return fmt.Errorf("RecordPartialPayment: could not settle linked export permit %s: %w", consignment.PermitID, err)
 			}
 		}
 	} else {

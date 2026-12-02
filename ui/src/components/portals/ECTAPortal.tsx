@@ -266,6 +266,7 @@ const ECTA_LIVE_TYPES = new Set([
   'ecx_lot_released',
   'inspection_passed', 'inspection_failed', 'inspection_required', 'inspection_completed',
   'shipment_created', 'shipment_status_updated', 'shipment_delivered',
+  'post_delivery_milestone_updated',
   'customs_submitted', 'customs_inspection_started', 'customs_rejected', 'customs_cleared',
   'permit_issued',
 ]);
@@ -314,6 +315,7 @@ const ECTAPortal: React.FC = () => {
   const [shipments, setShipments] = useState<CoffeeShipment[]>([]);
   const [allShipments, setAllShipments] = useState<CoffeeShipment[]>([]);
   const [deliveredShipments, setDeliveredShipments] = useState<CoffeeShipment[]>([]);
+  const [postDeliveryAuditFilter, setPostDeliveryAuditFilter] = useState<'ALL' | 'COMPLETED' | 'PENDING'>('ALL');
   const [inspectionRecords, setInspectionRecords] = useState<any[]>([]);
   const [allInspectionRecords, setAllInspectionRecords] = useState<any[]>([]);
   const [contracts, setContracts] = useState<any[]>([]);
@@ -1953,6 +1955,17 @@ The exporter can reapply once all requirements are met.`,
     selected?: boolean;
   }
 
+  // A failed audit is still a completed examination, so only work without
+  // a final audit result belongs in the pending filter.
+  const isPostDeliveryAuditComplete = (shipment: CoffeeShipment) =>
+    shipment.post_delivery_audit_status === 'COMPLETED' || shipment.post_delivery_audit_status === 'FAILED';
+
+  const filteredDeliveredShipments = deliveredShipments.filter((shipment) => {
+    if (postDeliveryAuditFilter === 'COMPLETED') return isPostDeliveryAuditComplete(shipment);
+    if (postDeliveryAuditFilter === 'PENDING') return !isPostDeliveryAuditComplete(shipment);
+    return true;
+  });
+
   const getDynamicKpis = (): EctaKpi[] => {
     switch (tabValue) {
       case 0: // Pending Applications
@@ -2019,9 +2032,9 @@ The exporter can reapply once all requirements are met.`,
       
       case 9: // Post-Delivery Audits
         return [
-          { icon: <DirectionsBoat />, label: 'Delivered Shipments', value: deliveredShipments.length, color: BRAND_COLOR, onClick: undefined, selected: false },
-          { icon: <CheckCircle />, label: 'Audits Completed', value: deliveredShipments.filter(s => s.post_delivery_audit_status === 'COMPLETED').length, color: '#4caf50', onClick: undefined, selected: false },
-          { icon: <HourglassEmpty />, label: 'Audits Pending', value: deliveredShipments.filter(s => !s.post_delivery_audit_status || s.post_delivery_audit_status === 'PENDING').length, color: '#ff9800', onClick: undefined, selected: false },
+          { icon: <DirectionsBoat />, label: 'Delivered Shipments', value: deliveredShipments.length, color: BRAND_COLOR, onClick: () => setPostDeliveryAuditFilter('ALL'), selected: postDeliveryAuditFilter === 'ALL' },
+          { icon: <CheckCircle />, label: 'Audits Completed', value: deliveredShipments.filter(isPostDeliveryAuditComplete).length, color: '#4caf50', onClick: () => setPostDeliveryAuditFilter('COMPLETED'), selected: postDeliveryAuditFilter === 'COMPLETED' },
+          { icon: <HourglassEmpty />, label: 'Audits Pending', value: deliveredShipments.filter(s => !isPostDeliveryAuditComplete(s)).length, color: '#ff9800', onClick: () => setPostDeliveryAuditFilter('PENDING'), selected: postDeliveryAuditFilter === 'PENDING' },
         ];
       
       default:
@@ -3281,13 +3294,22 @@ The exporter can reapply once all requirements are met.`,
               Review and complete final audits for delivered shipments requiring ECTA sign-off.
             </Typography>
             
-            {deliveredShipments.length === 0 ? (
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Showing {filteredDeliveredShipments.length} of {deliveredShipments.length} delivered shipment{deliveredShipments.length === 1 ? '' : 's'}
+              {postDeliveryAuditFilter === 'COMPLETED' ? ' with completed audits.' : postDeliveryAuditFilter === 'PENDING' ? ' awaiting audit.' : '.'}
+            </Typography>
+
+            {filteredDeliveredShipments.length === 0 ? (
               <Alert severity="info">
-                No delivered shipments pending audit at this time.
+                {deliveredShipments.length === 0
+                  ? 'No delivered shipments are available for post-delivery audit.'
+                  : postDeliveryAuditFilter === 'COMPLETED'
+                    ? 'No completed audits are available yet.'
+                    : 'All delivered shipments have completed their audits.'}
               </Alert>
             ) : (
               <Grid container spacing={3}>
-                {deliveredShipments.map((shipment: any) => {
+                {filteredDeliveredShipments.map((shipment: any) => {
                   const shipmentId = shipment.shipmentId || shipment.shipmentID;
                   const contractId = shipment.contractId || shipment.contractID;
                   const contract = allContracts.find(c => c.contractId === contractId || c.contractID === contractId);
@@ -3319,6 +3341,7 @@ The exporter can reapply once all requirements are met.`,
                             onRefresh={() => {
                               loadData();
                             }}
+                            onAuditCompleted={() => setPostDeliveryAuditFilter('COMPLETED')}
                           />
                         </CardContent>
                       </Card>

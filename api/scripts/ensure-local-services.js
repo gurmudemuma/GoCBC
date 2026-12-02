@@ -1,0 +1,109 @@
+#!/usr/bin/env node
+
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { Pool } = require('pg');
+const dotenv = require('dotenv');
+
+const apiDir = path.resolve(__dirname, '..');
+const projectRoot = path.resolve(apiDir, '..');
+dotenv.config({ path: path.join(apiDir, '.env') });
+
+const ipfsEnvPath = path.join(apiDir, '.env.ipfs');
+const composeFile = path.join(projectRoot, 'docker-compose-fabric.yml');
+const databaseUrl = process.env.DATABASE_URL || 'postgresql://cecbs:cecbs123@localhost:5432/cecbs';
+const insideCompose = process.env.IPFS_HOST === 'ipfs' || fs.existsSync('/.dockerenv');
+
+function ensureIpfsEnvironment() {
+  const contents = fs.existsSync(ipfsEnvPath) ? fs.readFileSync(ipfsEnvPath, 'utf8') : '';
+  const required = {
+    USE_IPFS: 'true',
+    IPFS_HOST: 'localhost',
+    IPFS_PORT: '5001',
+    IPFS_GATEWAY: 'http://localhost:8080/ipfs/',
+    DOCUMENT_ENCRYPTION_KEY: crypto.randomBytes(32).toString('hex'),
+  };
+  const missing = Object.entries(required)
+    .filter(([key]) => !new RegExp(`^${key}=`, 'm').test(contents))
+    .map(([key, value]) => `${key}=${value}`);
+  if (missing.length) {
+    fs.appendFileSync(ipfsEnvPath, `${contents && !contents.endsWith('\n') ? '\n' : ''}${missing.join('\n')}\n`, {
+      mode: 0o600,
+      flag: fs.existsSync(ipfsEnvPath) ? 'a' : 'wx',
+    });
+  }
+  try {
+    fs.chmodSync(ipfsEnvPath, 0o600);
+  } catch {
+    // Windows ACLs replace POSIX mode bits; the file remains ignored locally.
+  }
+}
+
+async function databaseResponds() {
+  const pool = new Pool({ connectionString: databaseUrl, connectionTimeoutMillis: 1500, max: 1 });
+  try {
+    await pool.query('SELECT 1');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await pool.end().catch(() => {});
+  }
+}
+
+async function ipfsResponds() {
+  try {
+    const response = await fetch('http://127.0.0.1:5001/api/v0/id', {
+      method: 'POST',
+      signal: AbortSignal.timeout(2500),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+function startComposeDependencies() {
+  const result = spawnSync('docker', ['compose', '-f', composeFile, 'up', '-d', 'postgres', 'ipfs'], {
+    cwd: projectRoot,
+    stdio: 'inherit',
+    windowsHide: true,
+  });
+  if (result.error || result.status !== 0) {
+    const reason = result.error ? result.error.message : `exit code ${result.status}`;
+    throw new Error(`Could not start local PostgreSQL/IPFS with Docker Compose (${reason}).`);
+  }
+}
+
+async function waitForDependencies() {
+  for (let attempt = 1; attempt <= 60; attempt += 1) {
+    const [databaseReady, ipfsReady] = await Promise.all([databaseResponds(), ipfsResponds()]);
+    if (databaseReady && ipfsReady) return;
+    if (attempt === 60) {
+      const missing = [!databaseReady && 'PostgreSQL', !ipfsReady && 'IPFS'].filter(Boolean).join(' and ');
+      throw new Error(`${missing} did not become ready after 120 seconds. Check Docker Compose logs.`);
+    }
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+}
+
+async function main() {
+  ensureIpfsEnvironment();
+
+  // Compose controls the API container's dependencies itself. On the host,
+  // `npm run dev` also prepares its local DB/IPFS prerequisites so the API
+  // does not start migrations against a stopped database.
+  if (insideCompose) return;
+
+  console.log('Preparing PostgreSQL and IPFS for the local API...');
+  startComposeDependencies();
+  await waitForDependencies();
+  console.log('PostgreSQL and IPFS are ready; starting the API.');
+}
+
+main().catch(error => {
+  console.error(`Local API prerequisites failed: ${error.message}`);
+  process.exitCode = 1;
+});

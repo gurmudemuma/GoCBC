@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -14,62 +15,74 @@ import (
 // ==================== PAYMENT SETTLEMENT STRUCTURE ====================
 
 type PaymentSettlement struct {
-	PaymentID            string       `json:"paymentId"`
-	ContractID           string       `json:"contractId"`
-	ExporterID           string       `json:"exporterId"`
-	LCID                 string       `json:"lcId"`
-	Amount               float64      `json:"amount"`
-	Currency             string       `json:"currency"`
-	ExchangeRate         float64      `json:"exchangeRate"`
-	AmountBirr           float64      `json:"amountBirr"`
-	RetentionRate        float64      `json:"retentionRate"`   // NBE retention percentage (NBE FXD/01/2024: 100% allowed)
-	RetainedAmount       float64      `json:"retainedAmount"`  // Amount retained in forex
-	ConvertedAmount      float64      `json:"convertedAmount"` // Amount converted to Birr
+	PaymentID       string  `json:"paymentId"`
+	ContractID      string  `json:"contractId"`
+	ExporterID      string  `json:"exporterId"`
+	LCID            string  `json:"lcId"`
+	Amount          float64 `json:"amount"`
+	Currency        string  `json:"currency"`
+	ExchangeRate    float64 `json:"exchangeRate"`
+	AmountBirr      float64 `json:"amountBirr"`
+	RetentionRate   float64 `json:"retentionRate"`   // NBE retention percentage (NBE FXD/01/2024: 100% allowed)
+	RetainedAmount  float64 `json:"retainedAmount"`  // Amount retained in forex
+	ConvertedAmount float64 `json:"convertedAmount"` // Amount converted to Birr
 	// ==================== RETENTION CONVERSION FIELDS ====================
-	// Set by ConvertRetention (LEG3 M-5): the retained (40%) USD converted
+	// Set by ConvertRetention (LEG3 M-5): the retained policy share converted
 	// to birr. The service had a convertRetention that called a
 	// ConvertRetention chaincode function which did not exist, and a PG
 	// update against columns that did not exist either (migration 073).
 	// PG mirrors these in payments.exchange_rate / amount_birr /
 	// converted_by / conversion_ref / conversion_date.
 	RetentionConverted      bool    `json:"retentionConverted"`
+	RetentionExchangeRate   float64 `json:"retentionExchangeRate"`
+	RetentionAmountBirr     float64 `json:"retentionAmountBirr"`
 	RetentionConvertedBy    string  `json:"retentionConvertedBy"`
 	RetentionConversionRef  string  `json:"retentionConversionRef"`
 	RetentionConversionDate string  `json:"retentionConversionDate"`
 	// ==================== RETENTION RELEASE FIELDS ====================
-	// Set by RecordRetentionRelease (LEG3 F4): the non-retained (60%)
+	// Set by RecordRetentionRelease (LEG3 F4): the non-retained policy share
 	// USD released to the exporter after settlement. Like
 	// ConvertRetention / RecordForexRepatriation, recording the release
 	// does NOT change Status — no value in the payment machine
 	// represents the disbursement, so the payment stays SETTLED (or
 	// CONFIRMED after ConfirmSettlement). PG mirrors this in
 	// payments.retention_status = 'RELEASED'.
-	RetentionReleased      bool    `json:"retentionReleased"`
-	RetentionReleaseAmount float64 `json:"retentionReleaseAmount"`
-	RetentionReleasedBy    string  `json:"retentionReleasedBy"`
-	RetentionReleasedByMSP string  `json:"retentionReleasedByMsp"`
-	RetentionReleaseRef    string  `json:"retentionReleaseRef"`
-	RetentionReleaseDate   string  `json:"retentionReleaseDate"`
-	Status               string       `json:"status"`          // PENDING, DOCUMENTS_SUBMITTED, VERIFIED, SWIFT_INITIATED, SWIFT_RECEIVED, SETTLED, CONFIRMED
-	PaymentMethod        string       `json:"paymentMethod"`   // LC, CAD, TT_ADVANCE, TT_POST, ADVANCE
-	PaymentDate          string       `json:"paymentDate"`
-	ReceivingBank        string       `json:"receivingBank"`      // Ethiopian bank
-	ReceivingBankBIC     string       `json:"receivingBankBic"`   // SWIFT BIC code
-	PayingBank           string       `json:"payingBank"`         // Foreign bank
-	PayingBankBIC        string       `json:"payingBankBic"`      // Foreign bank BIC
-	BeneficiaryName      string       `json:"beneficiaryName"`    // Exporter name
-	BeneficiaryAccount   string       `json:"beneficiaryAccount"` // Exporter account number
-	Documents            []string     `json:"documents"`          // B/L, Invoice, etc.
-	SWIFTDetails         SWIFTMessage `json:"swiftDetails"`       // SWIFT message details
-	VerifiedBy           string       `json:"verifiedBy"`
-	VerifiedByID         string       `json:"verifiedById"`   // ✅ X.509 certificate of verifier
-	NBEApprovalRef       string       `json:"nbeApprovalRef"` // NBE approval for payment
-	ApprovedBy           string       `json:"approvedBy"`     // ✅ X.509 certificate of NBE approver
-	ApprovedByMSP        string       `json:"approvedByMsp"`  // ✅ MSP ID of NBE approver
-	Comments             string       `json:"comments"`
-	InitiatedBy          string       `json:"initiatedBy"`          // ✅ X.509 certificate of initiator
-	DocumentsSubmittedBy string       `json:"documentsSubmittedBy"` // ✅ X.509 certificate of document submitter
-	SettledBy            string       `json:"settledBy"`            // ✅ X.509 certificate of settler
+	RetentionReleased       bool         `json:"retentionReleased"`
+	RetentionReleaseAmount  float64      `json:"retentionReleaseAmount"`
+	RetentionReleasedBy     string       `json:"retentionReleasedBy"`
+	RetentionReleasedByMSP  string       `json:"retentionReleasedByMsp"`
+	RetentionReleaseRef     string       `json:"retentionReleaseRef"`
+	RetentionReleaseDate    string       `json:"retentionReleaseDate"`
+	Status                  string       `json:"status"`        // PENDING, DOCUMENTS_SUBMITTED, VERIFIED, SWIFT_INITIATED, SWIFT_RECEIVED, SETTLED, CONFIRMED
+	PaymentMethod           string       `json:"paymentMethod"` // LC, CAD, TT_ADVANCE, TT_POST, ADVANCE
+	PaymentDate             string       `json:"paymentDate"`
+	ReceivingBank           string       `json:"receivingBank"`      // Ethiopian bank
+	ReceivingBankBIC        string       `json:"receivingBankBic"`   // SWIFT BIC code
+	PayingBank              string       `json:"payingBank"`         // Foreign bank
+	PayingBankBIC           string       `json:"payingBankBic"`      // Foreign bank BIC
+	BeneficiaryName         string       `json:"beneficiaryName"`    // Exporter name
+	BeneficiaryAccount      string       `json:"beneficiaryAccount"` // Exporter account number
+	Documents               []string     `json:"documents"`          // B/L, Invoice, etc.
+	SWIFTDetails            SWIFTMessage `json:"swiftDetails"`       // SWIFT message details
+	VerifiedBy              string       `json:"verifiedBy"`
+	VerifiedByID            string       `json:"verifiedById"`   // ✅ X.509 certificate of verifier
+	NBEApprovalRef          string       `json:"nbeApprovalRef"` // NBE approval for payment
+	ApprovedBy              string       `json:"approvedBy"`     // ✅ X.509 certificate of NBE approver
+	ApprovedByMSP           string       `json:"approvedByMsp"`  // ✅ MSP ID of NBE approver
+	Comments                string       `json:"comments"`
+	InitiatedBy             string       `json:"initiatedBy"`          // ✅ X.509 certificate of initiator
+	DocumentsSubmittedBy    string       `json:"documentsSubmittedBy"` // ✅ X.509 certificate of document submitter
+	DocumentsSubmittedAt    string       `json:"documentsSubmittedAt,omitempty" metadata:",optional"`
+	DocumentsReviewedAt     string       `json:"documentsReviewedAt,omitempty" metadata:",optional"`
+	DocumentReviewRejected  bool         `json:"documentReviewRejected"`
+	DocumentRejectionReason string       `json:"documentRejectionReason"`
+	DocumentRejectedBy      string       `json:"documentRejectedBy"`
+	DocumentRejectedByMSP   string       `json:"documentRejectedByMsp"`
+	DocumentRejectedAt      string       `json:"documentRejectedAt"`
+	ReleasedBy              string       `json:"releasedBy"`
+	ReleasedByMSP           string       `json:"releasedByMsp"`
+	ReleasedAt              string       `json:"releasedAt"`
+	SettledBy               string       `json:"settledBy"` // ✅ X.509 certificate of settler
 	// ✅ MSP Identity Fields for Rejection and Updates
 	RejectedBy       string `json:"rejectedBy"`       // ✅ X.509 certificate of rejecter
 	RejectedByMSP    string `json:"rejectedByMsp"`    // ✅ MSP ID of rejecter
@@ -261,11 +274,554 @@ func getPaymentMethodMetadata(method string) (string, bool, bool, bool) {
 func (c *CoffeeContract) InitiatePayment(ctx contractapi.TransactionContextInterface,
 	paymentID, contractID, exporterID, lcID, amountStr, currency, receivingBank,
 	receivingBankBIC, beneficiaryName, beneficiaryAccount, paymentMethod string) error {
+	return c.initiatePayment(ctx, paymentID, contractID, exporterID, lcID, amountStr,
+		currency, receivingBank, receivingBankBIC, beneficiaryName, beneficiaryAccount,
+		paymentMethod, "")
+}
+
+// InitiateShipmentPayment is the exporter path. It binds the payment to the
+// delivered shipment on-ledger before creating the canonical payment record.
+func (c *CoffeeContract) InitiateShipmentPayment(ctx contractapi.TransactionContextInterface,
+	shipmentID, paymentID, contractID, exporterID, lcID, amountStr, currency, receivingBank,
+	receivingBankBIC, beneficiaryName, beneficiaryAccount, paymentMethod string) error {
+	initiatorMSP, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("InitiateShipmentPayment: failed to get initiator MSP ID: %w", err)
+	}
+	if initiatorMSP != "ECTAMSP" {
+		return fmt.Errorf("InitiateShipmentPayment: unauthorized - only ECTA exporters can initiate a shipment payment, got: %s", initiatorMSP)
+	}
+	if err := ValidateID(shipmentID, "shipmentID"); err != nil {
+		return fmt.Errorf("InitiateShipmentPayment: %w", err)
+	}
+	if paymentID != "PAY-"+shipmentID {
+		return fmt.Errorf("InitiateShipmentPayment: payment ID must be PAY-<shipmentID>")
+	}
+	shipment, err := c.ReadShipment(ctx, shipmentID)
+	if err != nil {
+		return fmt.Errorf("InitiateShipmentPayment: %w", err)
+	}
+	if shipment.Status != "DELIVERED" {
+		return fmt.Errorf("InitiateShipmentPayment: shipment %s must be DELIVERED, current status: %s", shipmentID, shipment.Status)
+	}
+	if shipment.ContractID != contractID || shipment.ExporterID != exporterID {
+		return fmt.Errorf("InitiateShipmentPayment: shipment %s contract/exporter does not match the payment", shipmentID)
+	}
+	amount, err := strconv.ParseFloat(amountStr, 64)
+	if err != nil {
+		return fmt.Errorf("InitiateShipmentPayment: invalid payment amount: %w", err)
+	}
+	if math.Abs(amount-shipment.ValueUSD) > 0.01 {
+		return fmt.Errorf("InitiateShipmentPayment: payment amount %.2f must match shipment value %.2f", amount, shipment.ValueUSD)
+	}
+	existingPaymentJSON, err := ctx.GetStub().GetState("PAYMENT_" + paymentID)
+	if err != nil {
+		return fmt.Errorf("InitiateShipmentPayment: failed to read existing payment %s: %w", paymentID, err)
+	}
+	if existingPaymentJSON != nil {
+		var existing PaymentSettlement
+		if err := json.Unmarshal(existingPaymentJSON, &existing); err != nil {
+			return fmt.Errorf("InitiateShipmentPayment: failed to decode existing payment %s: %w", paymentID, err)
+		}
+		if existing.ContractID != contractID || existing.ExporterID != exporterID || existing.LCID != lcID ||
+			!strings.EqualFold(existing.Currency, currency) || math.Abs(existing.Amount-amount) > 0.01 ||
+			!strings.EqualFold(existing.PaymentMethod, paymentMethod) {
+			return fmt.Errorf("InitiateShipmentPayment: existing payment %s does not match the shipment transaction", paymentID)
+		}
+		if existing.ShipmentID != "" && existing.ShipmentID != shipmentID {
+			return fmt.Errorf("InitiateShipmentPayment: payment %s is already linked to shipment %s", paymentID, existing.ShipmentID)
+		}
+		if existing.ShipmentID == shipmentID {
+			return nil
+		}
+		ledgerNow, err := ledgerTransactionTime(ctx)
+		if err != nil {
+			return fmt.Errorf("InitiateShipmentPayment: failed to read Fabric transaction timestamp: %w", err)
+		}
+		previousStatus := existing.Status
+		existing.ShipmentID = shipmentID
+		existing.UpdatedAt = ledgerNow
+		updatedPaymentJSON, err := json.Marshal(existing)
+		if err != nil {
+			return fmt.Errorf("InitiateShipmentPayment: failed to marshal linked payment: %w", err)
+		}
+		if err := ctx.GetStub().PutState("PAYMENT_"+paymentID, updatedPaymentJSON); err != nil {
+			return fmt.Errorf("InitiateShipmentPayment: failed to link payment to shipment: %w", err)
+		}
+		if err := c.CreateAuditLog(ctx, "LINK_SHIPMENT", "PAYMENT", paymentID, previousStatus, existing.Status,
+			[]FieldChange{{FieldName: "shipmentId", OldValue: "", NewValue: shipmentID, DataType: "string"}},
+			fmt.Sprintf("Linked existing exporter payment %s to delivered shipment %s", paymentID, shipmentID), ComplianceMetadata{UCP600Check: paymentMethod == "LC"}); err != nil {
+			return fmt.Errorf("InitiateShipmentPayment: failed to create shipment-link audit record: %w", err)
+		}
+		return nil
+	}
+	return c.initiatePayment(ctx, paymentID, contractID, exporterID, lcID, amountStr,
+		currency, receivingBank, receivingBankBIC, beneficiaryName, beneficiaryAccount,
+		paymentMethod, shipmentID)
+}
+
+// LinkExistingPaymentToShipment repairs legacy exporter payments that were
+// created before shipment IDs were recorded on the ledger. It cannot create a
+// payment or change its financial terms; the canonical payment ID, shipment,
+// exporter, contract, amount, and LC must already agree.
+func (c *CoffeeContract) LinkExistingPaymentToShipment(ctx contractapi.TransactionContextInterface,
+	paymentID, shipmentID string) error {
+	actorMSP, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("LinkExistingPaymentToShipment: failed to get initiator MSP ID: %w", err)
+	}
+	if actorMSP != "BanksMSP" && actorMSP != "ECTAMSP" {
+		return fmt.Errorf("LinkExistingPaymentToShipment: unauthorized - only BanksMSP or ECTAMSP can link a legacy exporter payment, got: %s", actorMSP)
+	}
+	if err := ValidateID(paymentID, "paymentID"); err != nil {
+		return fmt.Errorf("LinkExistingPaymentToShipment: %w", err)
+	}
+	if err := ValidateID(shipmentID, "shipmentID"); err != nil {
+		return fmt.Errorf("LinkExistingPaymentToShipment: %w", err)
+	}
+	if paymentID != "PAY-"+shipmentID {
+		return fmt.Errorf("LinkExistingPaymentToShipment: payment ID must be PAY-<shipmentID>")
+	}
+
+	paymentJSON, err := ctx.GetStub().GetState("PAYMENT_" + paymentID)
+	if err != nil {
+		return fmt.Errorf("LinkExistingPaymentToShipment: failed to read payment %s: %w", paymentID, err)
+	}
+	if paymentJSON == nil {
+		return fmt.Errorf("LinkExistingPaymentToShipment: payment %s does not exist", paymentID)
+	}
+	var payment PaymentSettlement
+	if err := json.Unmarshal(paymentJSON, &payment); err != nil {
+		return fmt.Errorf("LinkExistingPaymentToShipment: failed to decode payment %s: %w", paymentID, err)
+	}
+	if payment.ShipmentID != "" && payment.ShipmentID != shipmentID {
+		return fmt.Errorf("LinkExistingPaymentToShipment: payment %s is already linked to shipment %s", paymentID, payment.ShipmentID)
+	}
+
+	shipment, err := c.ReadShipment(ctx, shipmentID)
+	if err != nil {
+		return fmt.Errorf("LinkExistingPaymentToShipment: %w", err)
+	}
+	if shipment.Status != "DELIVERED" {
+		return fmt.Errorf("LinkExistingPaymentToShipment: shipment %s must be DELIVERED, current status: %s", shipmentID, shipment.Status)
+	}
+	if shipment.ContractID != payment.ContractID || shipment.ExporterID != payment.ExporterID {
+		return fmt.Errorf("LinkExistingPaymentToShipment: shipment %s contract/exporter does not match payment %s", shipmentID, paymentID)
+	}
+	if math.Abs(payment.Amount-shipment.ValueUSD) > 0.01 {
+		return fmt.Errorf("LinkExistingPaymentToShipment: payment amount %.2f does not match shipment value %.2f", payment.Amount, shipment.ValueUSD)
+	}
+
+	if payment.LCID != "" {
+		lcJSON, err := ctx.GetStub().GetState("LC_" + payment.LCID)
+		if err != nil {
+			return fmt.Errorf("LinkExistingPaymentToShipment: failed to read LC %s: %w", payment.LCID, err)
+		}
+		if lcJSON == nil {
+			return fmt.Errorf("LinkExistingPaymentToShipment: linked LC %s does not exist", payment.LCID)
+		}
+		var lc LetterOfCredit
+		if err := json.Unmarshal(lcJSON, &lc); err != nil {
+			return fmt.Errorf("LinkExistingPaymentToShipment: failed to decode linked LC %s: %w", payment.LCID, err)
+		}
+		if lc.ContractID != payment.ContractID || lc.ExporterID != payment.ExporterID {
+			return fmt.Errorf("LinkExistingPaymentToShipment: payment %s contract/exporter does not match linked LC %s", paymentID, payment.LCID)
+		}
+		if lc.ShipmentID != "" && lc.ShipmentID != shipmentID {
+			return fmt.Errorf("LinkExistingPaymentToShipment: shipment %s does not match linked LC shipment %s", shipmentID, lc.ShipmentID)
+		}
+		if !strings.EqualFold(lc.Currency, payment.Currency) || payment.Amount > lc.Amount+0.01 {
+			return fmt.Errorf("LinkExistingPaymentToShipment: payment amount or currency exceeds linked LC terms")
+		}
+	}
+	if payment.ShipmentID == shipmentID {
+		return nil
+	}
+
+	ledgerNow, err := ledgerTransactionTime(ctx)
+	if err != nil {
+		return fmt.Errorf("LinkExistingPaymentToShipment: failed to read Fabric transaction timestamp: %w", err)
+	}
+	previousStatus := payment.Status
+	payment.ShipmentID = shipmentID
+	payment.UpdatedAt = ledgerNow
+	updatedPaymentJSON, err := json.Marshal(payment)
+	if err != nil {
+		return fmt.Errorf("LinkExistingPaymentToShipment: failed to marshal payment: %w", err)
+	}
+	if err := ctx.GetStub().PutState("PAYMENT_"+paymentID, updatedPaymentJSON); err != nil {
+		return fmt.Errorf("LinkExistingPaymentToShipment: failed to link payment to shipment: %w", err)
+	}
+	if err := c.CreateAuditLog(ctx, "LINK_SHIPMENT", "PAYMENT", paymentID, previousStatus, payment.Status,
+		[]FieldChange{{FieldName: "shipmentId", OldValue: "", NewValue: shipmentID, DataType: "string"}},
+		fmt.Sprintf("Linked legacy exporter payment %s to delivered shipment %s", paymentID, shipmentID), ComplianceMetadata{UCP600Check: payment.LCID != ""}); err != nil {
+		return fmt.Errorf("LinkExistingPaymentToShipment: failed to create shipment-link audit record: %w", err)
+	}
+	return nil
+}
+
+func forexSnapshotWindowIsValid(effectiveAt time.Time, status string, updatedAt time.Time, expiry string, allocatedAt time.Time) (bool, error) {
+	if effectiveAt.IsZero() || effectiveAt.After(allocatedAt) {
+		return false, nil
+	}
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "ACTIVE":
+	case "SUPERSEDED", "INACTIVE":
+		if updatedAt.IsZero() || !updatedAt.After(allocatedAt) {
+			return false, nil
+		}
+	default:
+		return false, nil
+	}
+	if strings.TrimSpace(expiry) != "" {
+		expiresAt, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(expiry))
+		if err != nil {
+			if dateOnly, dateErr := time.Parse("2006-01-02", strings.TrimSpace(expiry)); dateErr == nil {
+				expiresAt = dateOnly.Add(24 * time.Hour)
+			} else {
+				return false, fmt.Errorf("invalid snapshot expiry date %q: %w", expiry, err)
+			}
+		}
+		if !expiresAt.After(allocatedAt) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// resolveForexAllocationSnapshots validates any existing snapshot references
+// or restores the exact NBE rate and policy that were in force when this
+// allocation was made. It never substitutes today's active terms.
+func (c *CoffeeContract) resolveForexAllocationSnapshots(ctx contractapi.TransactionContextInterface,
+	forex *ForexAllocation, allocatedAt time.Time) ([]FieldChange, error) {
+	changes := make([]FieldChange, 0, 2)
+	if forex.ExchangeRate <= 0 || forex.RetentionRate < 0 || forex.RetentionRate > 100 {
+		return nil, fmt.Errorf("allocated forex rate or retention terms are invalid")
+	}
+	var selectedRate *ExchangeRate
+	if rateID := strings.TrimSpace(forex.ExchangeRateID); rateID != "" {
+		rateJSON, err := ctx.GetStub().GetState("RATE_" + rateID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read linked NBE rate %s: %w", rateID, err)
+		}
+		if rateJSON == nil {
+			return nil, fmt.Errorf("linked NBE rate %s does not exist", rateID)
+		}
+		var rate ExchangeRate
+		if err := json.Unmarshal(rateJSON, &rate); err != nil {
+			return nil, fmt.Errorf("failed to decode linked NBE rate %s: %w", rateID, err)
+		}
+		selectedRate = &rate
+	} else {
+		rates, err := c.QueryAllExchangeRates(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read NBE exchange-rate history: %w", err)
+		}
+		for _, candidate := range rates {
+			if !strings.EqualFold(candidate.Currency, forex.Currency) || math.Abs(candidate.MidRate-forex.ExchangeRate) > 0.0001 {
+				continue
+			}
+			validAtAllocation, err := forexSnapshotWindowIsValid(candidate.EffectiveDate, candidate.Status, candidate.UpdatedAt, "", allocatedAt)
+			if err != nil {
+				return nil, fmt.Errorf("failed to validate historical NBE rate %s: %w", candidate.RateID, err)
+			}
+			if !validAtAllocation {
+				continue
+			}
+			if selectedRate == nil || candidate.EffectiveDate.After(selectedRate.EffectiveDate) ||
+				(candidate.EffectiveDate.Equal(selectedRate.EffectiveDate) && candidate.RateID > selectedRate.RateID) {
+				selectedRate = candidate
+			}
+		}
+		if selectedRate == nil {
+			return nil, fmt.Errorf("no NBE rate snapshot matching %.4f %s was active at forex allocation time", forex.ExchangeRate, forex.Currency)
+		}
+		forex.ExchangeRateID = selectedRate.RateID
+		changes = append(changes, FieldChange{FieldName: "exchangeRateId", OldValue: "", NewValue: selectedRate.RateID, DataType: "string"})
+	}
+	rateValidAtAllocation, err := forexSnapshotWindowIsValid(selectedRate.EffectiveDate, selectedRate.Status, selectedRate.UpdatedAt, "", allocatedAt)
+	if err != nil || !rateValidAtAllocation || !strings.EqualFold(selectedRate.Currency, forex.Currency) || math.Abs(selectedRate.MidRate-forex.ExchangeRate) > 0.0001 {
+		return nil, fmt.Errorf("linked NBE rate snapshot does not match the forex currency, rate, and allocation date")
+	}
+
+	var selectedPolicy *RetentionPolicy
+	if policyID := strings.TrimSpace(forex.RetentionPolicyID); policyID != "" {
+		policyJSON, err := ctx.GetStub().GetState("POLICY_" + policyID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read linked NBE retention policy %s: %w", policyID, err)
+		}
+		if policyJSON == nil {
+			return nil, fmt.Errorf("linked NBE retention policy %s does not exist", policyID)
+		}
+		var policy RetentionPolicy
+		if err := json.Unmarshal(policyJSON, &policy); err != nil {
+			return nil, fmt.Errorf("failed to decode linked NBE retention policy %s: %w", policyID, err)
+		}
+		selectedPolicy = &policy
+	} else {
+		policies, err := ctx.GetStub().GetStateByRange("POLICY_", "POLICY_~")
+		if err != nil {
+			return nil, fmt.Errorf("failed to read NBE retention-policy history: %w", err)
+		}
+		defer policies.Close()
+		for policies.HasNext() {
+			entry, err := policies.Next()
+			if err != nil {
+				return nil, fmt.Errorf("failed to iterate NBE retention-policy history: %w", err)
+			}
+			var candidate RetentionPolicy
+			if err := json.Unmarshal(entry.Value, &candidate); err != nil {
+				return nil, fmt.Errorf("failed to decode NBE retention policy %s: %w", entry.Key, err)
+			}
+			if !strings.EqualFold(candidate.CommodityType, "COFFEE") || math.Abs(candidate.RetentionRate-forex.RetentionRate) > 0.0001 {
+				continue
+			}
+			validAtAllocation, err := forexSnapshotWindowIsValid(candidate.EffectiveDate, candidate.Status, candidate.UpdatedAt, candidate.ExpiryDate, allocatedAt)
+			if err != nil {
+				return nil, fmt.Errorf("failed to validate historical NBE policy %s: %w", candidate.PolicyID, err)
+			}
+			if !validAtAllocation {
+				continue
+			}
+			if selectedPolicy == nil || candidate.EffectiveDate.After(selectedPolicy.EffectiveDate) ||
+				(candidate.EffectiveDate.Equal(selectedPolicy.EffectiveDate) && candidate.PolicyID > selectedPolicy.PolicyID) {
+				copy := candidate
+				selectedPolicy = &copy
+			}
+		}
+		if selectedPolicy == nil {
+			return nil, fmt.Errorf("no COFFEE retention-policy snapshot matching %.4f%% was active at forex allocation time", forex.RetentionRate)
+		}
+		forex.RetentionPolicyID = selectedPolicy.PolicyID
+		changes = append(changes, FieldChange{FieldName: "retentionPolicyId", OldValue: "", NewValue: selectedPolicy.PolicyID, DataType: "string"})
+	}
+	policyValidAtAllocation, err := forexSnapshotWindowIsValid(selectedPolicy.EffectiveDate, selectedPolicy.Status, selectedPolicy.UpdatedAt, selectedPolicy.ExpiryDate, allocatedAt)
+	if err != nil || !policyValidAtAllocation || !strings.EqualFold(selectedPolicy.CommodityType, "COFFEE") || math.Abs(selectedPolicy.RetentionRate-forex.RetentionRate) > 0.0001 {
+		return nil, fmt.Errorf("linked NBE retention policy snapshot does not match the COFFEE retention terms and allocation date")
+	}
+	return changes, nil
+}
+
+// ReconcileVerifiedPaymentForRelease repairs the legacy state where a bank
+// review was recorded as VERIFIED but the payment/LC shipment links and LC
+// lifecycle transition were not committed with it. It never changes payment
+// terms, document review results, or funds. The standard release transaction
+// still performs the NBE rate, retention policy, amount, and status checks.
+func (c *CoffeeContract) ReconcileVerifiedPaymentForRelease(ctx contractapi.TransactionContextInterface,
+	lcID, paymentID, shipmentID string) error {
+	actorMSP, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to get bank MSP ID: %w", err)
+	}
+	if actorMSP != "BanksMSP" {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: unauthorized - only BanksMSP can reconcile a verified payment review, got: %s", actorMSP)
+	}
+	for _, item := range []struct{ field, value string }{{"lcID", lcID}, {"paymentID", paymentID}, {"shipmentID", shipmentID}} {
+		if err := ValidateID(item.value, item.field); err != nil {
+			return fmt.Errorf("ReconcileVerifiedPaymentForRelease: %w", err)
+		}
+	}
+	if paymentID != "PAY-"+shipmentID {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: payment ID must be PAY-<shipmentID>")
+	}
+
+	paymentJSON, err := ctx.GetStub().GetState("PAYMENT_" + paymentID)
+	if err != nil {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to read payment %s: %w", paymentID, err)
+	}
+	if paymentJSON == nil {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: payment %s does not exist", paymentID)
+	}
+	var payment PaymentSettlement
+	if err := json.Unmarshal(paymentJSON, &payment); err != nil {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to decode payment: %w", err)
+	}
+	verifiedDocumentCount := 0
+	for _, documentID := range payment.Documents {
+		if strings.TrimSpace(documentID) != "" {
+			verifiedDocumentCount++
+		}
+	}
+	if payment.Status != "VERIFIED" || payment.DocumentReviewRejected || strings.TrimSpace(payment.VerifiedBy) == "" || verifiedDocumentCount == 0 {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: payment must have a successful bank verification and submitted documents")
+	}
+	if payment.PaymentID != paymentID || payment.LCID != lcID || payment.PaymentMethod != "LC" {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: payment ID, LC, or payment method does not match the requested reconciliation")
+	}
+	if payment.ShipmentID != "" && payment.ShipmentID != shipmentID {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: payment is already linked to shipment %s", payment.ShipmentID)
+	}
+
+	shipment, err := c.ReadShipment(ctx, shipmentID)
+	if err != nil {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to read shipment %s: %w", shipmentID, err)
+	}
+	if shipment.Status != "DELIVERED" || shipment.ContractID != payment.ContractID || shipment.ExporterID != payment.ExporterID {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: shipment must be DELIVERED and match the payment contract/exporter")
+	}
+	if math.Abs(payment.Amount-shipment.ValueUSD) > 0.01 {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: payment amount %.2f does not match shipment value %.2f", payment.Amount, shipment.ValueUSD)
+	}
+
+	lcJSON, err := ctx.GetStub().GetState("LC_" + lcID)
+	if err != nil {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to read LC %s: %w", lcID, err)
+	}
+	if lcJSON == nil {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: LC %s does not exist", lcID)
+	}
+	var lc LetterOfCredit
+	if err := json.Unmarshal(lcJSON, &lc); err != nil {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to decode LC: %w", err)
+	}
+	if lc.LCID != lcID || lc.ContractID != payment.ContractID || lc.ExporterID != payment.ExporterID {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: payment contract/exporter does not match LC %s", lcID)
+	}
+	if lc.Status != "FOREX_ALLOCATED" && lc.Status != "UTILIZED" {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: LC must be FOREX_ALLOCATED or already UTILIZED, current status: %s", lc.Status)
+	}
+	if lc.ShipmentID != "" && lc.ShipmentID != shipmentID {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: shipment does not match the LC's existing shipment link")
+	}
+	if !strings.EqualFold(strings.TrimSpace(lc.Currency), strings.TrimSpace(payment.Currency)) || payment.Amount <= 0 || payment.Amount > lc.Amount+0.01 {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: payment amount or currency does not match LC terms")
+	}
+
+	forexID := "FOREX_" + lcID + "_REQUEST"
+	forexKey := "FOREX_" + forexID
+	forexJSON, err := ctx.GetStub().GetState(forexKey)
+	if err != nil {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to read linked NBE forex allocation: %w", err)
+	}
+	if forexJSON == nil {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: linked NBE forex allocation does not exist")
+	}
+	var forex ForexAllocation
+	if err := json.Unmarshal(forexJSON, &forex); err != nil {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to decode linked NBE forex allocation: %w", err)
+	}
+	if forex.ForexID != forexID || forex.Status != "ALLOCATED" || forex.LCID != lcID ||
+		forex.ContractID != payment.ContractID || forex.ExporterID != payment.ExporterID ||
+		!strings.EqualFold(strings.TrimSpace(forex.Currency), strings.TrimSpace(payment.Currency)) ||
+		forex.AllocatedAmount+0.01 < payment.Amount || strings.TrimSpace(forex.NBEApprovalRef) == "" {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: NBE forex allocation must be ALLOCATED, approved, and match the payment and LC terms")
+	}
+	allocationTime, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(forex.AllocationDate))
+	if err != nil || allocationTime.IsZero() {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: linked NBE forex allocation has no valid allocation date")
+	}
+	forexSnapshotChanges, err := c.resolveForexAllocationSnapshots(ctx, &forex, allocationTime)
+	if err != nil {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: %w", err)
+	}
+
+	ledgerNow, err := ledgerTransactionTime(ctx)
+	if err != nil {
+		return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to read Fabric transaction timestamp: %w", err)
+	}
+	actorID, err := ctx.GetClientIdentity().GetID()
+	if err != nil {
+		actorID = actorMSP
+	}
+	if len(forexSnapshotChanges) > 0 {
+		forex.UpdatedAt = ledgerNow
+		updatedForexJSON, err := json.Marshal(forex)
+		if err != nil {
+			return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to marshal linked NBE forex allocation: %w", err)
+		}
+		if err := ctx.GetStub().PutState(forexKey, updatedForexJSON); err != nil {
+			return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to restore original NBE snapshot references: %w", err)
+		}
+		if err := c.CreateAuditLog(ctx, "RECONCILE_ALLOCATION_SNAPSHOTS", "FOREX", forexID, "ALLOCATED", "ALLOCATED",
+			forexSnapshotChanges, fmt.Sprintf("Bank restored the original NBE rate and retention-policy snapshot references for allocation %s; allocation terms and status were preserved", forexID), ComplianceMetadata{NBECompliance: true, ComplianceNote: "Historical snapshots were matched to the original forex allocation time; no current terms were substituted"}); err != nil {
+			return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to audit restored NBE snapshot references: %w", err)
+		}
+	}
+	paymentChanged := payment.ShipmentID == ""
+	oldLCStatus := lc.Status
+	shipmentLinkMissing := lc.ShipmentID == ""
+	utilizationDateMissing := strings.TrimSpace(lc.UtilizationDate) == ""
+	lcChanged := lc.Status != "UTILIZED" || lc.ShipmentID == "" || utilizationDateMissing
+	if paymentChanged {
+		payment.ShipmentID = shipmentID
+		payment.UpdatedAt = ledgerNow
+		updatedPaymentJSON, err := json.Marshal(payment)
+		if err != nil {
+			return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to marshal payment: %w", err)
+		}
+		if err := ctx.GetStub().PutState("PAYMENT_"+paymentID, updatedPaymentJSON); err != nil {
+			return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to link payment to shipment: %w", err)
+		}
+		if err := c.CreateAuditLog(ctx, "RECONCILE_VERIFIED_PAYMENT", "PAYMENT", paymentID, payment.Status, payment.Status,
+			[]FieldChange{{FieldName: "shipmentId", OldValue: "", NewValue: shipmentID, DataType: "string"}},
+			fmt.Sprintf("Bank reconciled the canonical shipment link for previously verified payment %s", paymentID), ComplianceMetadata{UCP600Check: true}); err != nil {
+			return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to audit payment shipment link: %w", err)
+		}
+	}
+	seenDocuments := make(map[string]bool, len(lc.Documents))
+	for _, documentID := range lc.Documents {
+		seenDocuments[documentID] = true
+	}
+	addedDocuments := 0
+	for _, documentID := range payment.Documents {
+		if documentID = strings.TrimSpace(documentID); documentID != "" && !seenDocuments[documentID] {
+			lc.Documents = append(lc.Documents, documentID)
+			seenDocuments[documentID] = true
+			addedDocuments++
+		}
+	}
+	lcChanged = lcChanged || addedDocuments > 0
+	if lcChanged {
+		lc.Status = "UTILIZED"
+		lc.ShipmentID = shipmentID
+		if strings.TrimSpace(lc.UtilizationDate) == "" {
+			lc.UtilizationDate = ledgerNow.Format(time.RFC3339)
+		}
+		lc.LastUpdatedBy = actorID
+		lc.LastUpdatedByMSP = actorMSP
+		lc.UpdatedAt = ledgerNow
+		updatedLCJSON, err := json.Marshal(lc)
+		if err != nil {
+			return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to marshal LC: %w", err)
+		}
+		if err := ctx.GetStub().PutState("LC_"+lcID, updatedLCJSON); err != nil {
+			return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to repair LC workflow state: %w", err)
+		}
+		changes := []FieldChange{}
+		if oldLCStatus != "UTILIZED" {
+			changes = append(changes, FieldChange{FieldName: "status", OldValue: oldLCStatus, NewValue: "UTILIZED", DataType: "string"})
+		}
+		if utilizationDateMissing {
+			changes = append(changes, FieldChange{FieldName: "utilizationDate", OldValue: "", NewValue: lc.UtilizationDate, DataType: "date"})
+		}
+		if shipmentLinkMissing {
+			changes = append(changes, FieldChange{FieldName: "shipmentId", OldValue: "", NewValue: shipmentID, DataType: "string"})
+		}
+		if addedDocuments > 0 {
+			changes = append(changes, FieldChange{FieldName: "documents", OldValue: "", NewValue: fmt.Sprintf("%d verified payment documents linked", addedDocuments), DataType: "array"})
+		}
+		if err := c.CreateAuditLog(ctx, "RECONCILE_VERIFIED_PAYMENT", "LC", lcID, oldLCStatus, "UTILIZED", changes,
+			fmt.Sprintf("Bank reconciled LC %s to the already verified payment %s; no payment was released", lcID, paymentID), ComplianceMetadata{UCP600Check: true, ComplianceNote: "Existing payment review preserved; ledger links repaired for standard release checks"}); err != nil {
+			return fmt.Errorf("ReconcileVerifiedPaymentForRelease: failed to audit LC reconciliation: %w", err)
+		}
+	}
+	return nil
+}
+
+func (c *CoffeeContract) initiatePayment(ctx contractapi.TransactionContextInterface,
+	paymentID, contractID, exporterID, lcID, amountStr, currency, receivingBank,
+	receivingBankBIC, beneficiaryName, beneficiaryAccount, paymentMethod, shipmentID string) error {
 
 	// ✅ CAPTURE MSP IDENTITY of payment initiator
 	initiatorMSP, err := ctx.GetClientIdentity().GetMSPID()
 	if err != nil {
 		return fmt.Errorf("failed to get initiator MSP ID: %w", err)
+	}
+	if initiatorMSP != "ECTAMSP" && !isBankMSP(initiatorMSP) {
+		return fmt.Errorf("InitiatePayment: unauthorized - only ECTA exporters or bank members may initiate payments, got: %s", initiatorMSP)
+	}
+	if initiatorMSP == "ECTAMSP" && shipmentID == "" {
+		return fmt.Errorf("InitiatePayment: ECTA exporters must use InitiateShipmentPayment so the payment is linked to its delivered shipment")
 	}
 
 	initiatorID, err := ctx.GetClientIdentity().GetID()
@@ -277,6 +833,12 @@ func (c *CoffeeContract) InitiatePayment(ctx contractapi.TransactionContextInter
 
 	// VALIDATION: IDs
 	if err := ValidateID(paymentID, "paymentID"); err != nil {
+		return fmt.Errorf("InitiatePayment: %w", err)
+	}
+	if err := ValidateID(contractID, "contractID"); err != nil {
+		return fmt.Errorf("InitiatePayment: %w", err)
+	}
+	if err := ValidateID(exporterID, "exporterID"); err != nil {
 		return fmt.Errorf("InitiatePayment: %w", err)
 	}
 
@@ -306,18 +868,31 @@ func (c *CoffeeContract) InitiatePayment(ctx contractapi.TransactionContextInter
 	// Method-specific prerequisite checks
 	switch paymentMethod {
 	case "LC":
-		// LC method REQUIRES an LC that is active enough for payment processing.
-		// Accept ISSUED, FOREX_ALLOCATED, or UTILIZED — reject pre-issuance states.
+		// Exporter payment initiation follows forex allocation and delivery.
 		if !lcExists {
 			return fmt.Errorf("InitiatePayment: payment method LC requires valid Letter of Credit (LC ID: %s not found)", lcID)
 		}
-		switch lc.Status {
-		case "ISSUED", "FOREX_ALLOCATED", "UTILIZED":
-			fmt.Printf("✓ LC prerequisite validated: LC %s is %s\n", lcID, lc.Status)
-		case "REQUESTED", "APPROVED":
-			return fmt.Errorf("InitiatePayment: payment method LC requires LC to be at least ISSUED (current status: %s)", lc.Status)
-		default:
-			return fmt.Errorf("InitiatePayment: payment method LC not allowed for LC in status %s", lc.Status)
+		if lc.ContractID != contractID || lc.ExporterID != exporterID {
+			return fmt.Errorf("InitiatePayment: contract or exporter does not match linked LC %s", lcID)
+		}
+		if !strings.EqualFold(strings.TrimSpace(currency), strings.TrimSpace(lc.Currency)) && currency != "" && currency != "AUTO" {
+			return fmt.Errorf("InitiatePayment: currency %s does not match linked LC currency %s", currency, lc.Currency)
+		}
+		if lc.Status != "FOREX_ALLOCATED" {
+			return fmt.Errorf("InitiatePayment: LC payment requires forex allocation and must precede payment review (current status: %s)", lc.Status)
+		}
+		if strings.TrimSpace(shipmentID) == "" || paymentID != "PAY-"+shipmentID {
+			return fmt.Errorf("InitiatePayment: LC payment must use the canonical PAY-<shipmentID> link")
+		}
+		shipment, err := c.ReadShipment(ctx, shipmentID)
+		if err != nil {
+			return fmt.Errorf("InitiatePayment: failed to read shipment %s: %w", shipmentID, err)
+		}
+		if shipment.Status != "DELIVERED" || shipment.ContractID != contractID || shipment.ExporterID != exporterID {
+			return fmt.Errorf("InitiatePayment: linked shipment %s must be DELIVERED and match the LC payment contract/exporter", shipmentID)
+		}
+		if lc.ShipmentID != "" && lc.ShipmentID != shipmentID {
+			return fmt.Errorf("InitiatePayment: shipment %s does not match linked LC shipment %s", shipmentID, lc.ShipmentID)
 		}
 
 	case "CAD":
@@ -378,6 +953,29 @@ func (c *CoffeeContract) InitiatePayment(ctx contractapi.TransactionContextInter
 	// VALIDATION: Amount
 	if err := ValidateAmount(amount, "amount"); err != nil {
 		return fmt.Errorf("InitiatePayment: %w", err)
+	}
+	if paymentMethod == "LC" && amount > lc.Amount {
+		return fmt.Errorf("InitiatePayment: payment amount %.2f exceeds linked LC amount %.2f", amount, lc.Amount)
+	}
+	if paymentMethod == "LC" {
+		forexKey := "FOREX_FOREX_" + lcID + "_REQUEST"
+		forexJSON, err := ctx.GetStub().GetState(forexKey)
+		if err != nil {
+			return fmt.Errorf("InitiatePayment: failed to read linked forex allocation: %w", err)
+		}
+		if forexJSON == nil {
+			return fmt.Errorf("InitiatePayment: an allocated NBE forex record is required before payment initiation")
+		}
+		var forex ForexAllocation
+		if err := json.Unmarshal(forexJSON, &forex); err != nil {
+			return fmt.Errorf("InitiatePayment: failed to decode linked forex allocation: %w", err)
+		}
+		if forex.Status != "ALLOCATED" || forex.LCID != lcID || forex.ContractID != contractID || forex.ExporterID != exporterID {
+			return fmt.Errorf("InitiatePayment: linked forex allocation must be ALLOCATED for this LC, contract, and exporter")
+		}
+		if !strings.EqualFold(forex.Currency, currency) || forex.AllocatedAmount+0.01 < amount {
+			return fmt.Errorf("InitiatePayment: linked forex allocation currency or amount does not cover this payment")
+		}
 	}
 
 	// VALIDATION: Currency
@@ -446,6 +1044,7 @@ func (c *CoffeeContract) InitiatePayment(ctx contractapi.TransactionContextInter
 		BeneficiaryName:    beneficiaryName,
 		BeneficiaryAccount: beneficiaryAccount,
 		PaymentMethod:      paymentMethod,
+		ShipmentID:         shipmentID,
 		Status:             initialStatus,
 		InitiatedBy:        initiatorID, // ✅ RECORD WHO INITIATED
 		Documents:          []string{},
@@ -517,6 +1116,9 @@ func (c *CoffeeContract) SubmitPaymentDocuments(ctx contractapi.TransactionConte
 	if err != nil {
 		return fmt.Errorf("failed to get submitter MSP ID: %w", err)
 	}
+	if submitterMSP != "ECTAMSP" && submitterMSP != "BanksMSP" {
+		return fmt.Errorf("SubmitPaymentDocuments: unauthorized - only ECTAMSP exporters or BanksMSP officers may submit payment documents, got: %s", submitterMSP)
+	}
 
 	submitterID, err := ctx.GetClientIdentity().GetID()
 	if err != nil {
@@ -544,8 +1146,57 @@ func (c *CoffeeContract) SubmitPaymentDocuments(ctx contractapi.TransactionConte
 		return fmt.Errorf("failed to unmarshal payment: %v", err)
 	}
 
-	if payment.Status != "PENDING" {
+	previousStatus := payment.Status
+	if previousStatus != "PENDING" && !(previousStatus == "REJECTED" && payment.DocumentReviewRejected) {
 		return fmt.Errorf("SubmitPaymentDocuments: documents cannot be submitted for payment %s, current status: %s", paymentID, payment.Status)
+	}
+	if len(documents) == 0 {
+		return fmt.Errorf("SubmitPaymentDocuments: at least one linked payment document is required")
+	}
+	if payment.LCID != "" || strings.EqualFold(payment.PaymentMethod, "LC") {
+		if submitterMSP != "ECTAMSP" {
+			return fmt.Errorf("SubmitPaymentDocuments: LC payment documents must be submitted by the exporter")
+		}
+		if payment.LCID == "" || strings.TrimSpace(payment.ShipmentID) == "" || paymentID != "PAY-"+payment.ShipmentID {
+			return fmt.Errorf("SubmitPaymentDocuments: LC documents require the canonical exporter shipment payment link")
+		}
+		shipment, err := c.ReadShipment(ctx, payment.ShipmentID)
+		if err != nil {
+			return fmt.Errorf("SubmitPaymentDocuments: failed to read linked shipment %s: %w", payment.ShipmentID, err)
+		}
+		if shipment.Status != "DELIVERED" || shipment.ContractID != payment.ContractID || shipment.ExporterID != payment.ExporterID {
+			return fmt.Errorf("SubmitPaymentDocuments: linked shipment %s must be DELIVERED and match the payment", payment.ShipmentID)
+		}
+		lcJSON, err := ctx.GetStub().GetState("LC_" + payment.LCID)
+		if err != nil {
+			return fmt.Errorf("SubmitPaymentDocuments: failed to read linked LC %s: %w", payment.LCID, err)
+		}
+		if lcJSON == nil {
+			return fmt.Errorf("SubmitPaymentDocuments: linked LC %s does not exist", payment.LCID)
+		}
+		var lc LetterOfCredit
+		if err := json.Unmarshal(lcJSON, &lc); err != nil {
+			return fmt.Errorf("SubmitPaymentDocuments: failed to decode linked LC: %w", err)
+		}
+		if lc.Status != "FOREX_ALLOCATED" || lc.ContractID != payment.ContractID || lc.ExporterID != payment.ExporterID ||
+			(lc.ShipmentID != "" && lc.ShipmentID != payment.ShipmentID) {
+			return fmt.Errorf("SubmitPaymentDocuments: linked LC must be forex allocated and match the shipment, contract, and exporter")
+		}
+		forexJSON, err := ctx.GetStub().GetState("FOREX_FOREX_" + payment.LCID + "_REQUEST")
+		if err != nil {
+			return fmt.Errorf("SubmitPaymentDocuments: failed to read linked forex allocation: %w", err)
+		}
+		if forexJSON == nil {
+			return fmt.Errorf("SubmitPaymentDocuments: allocated NBE forex record is required before document submission")
+		}
+		var forex ForexAllocation
+		if err := json.Unmarshal(forexJSON, &forex); err != nil {
+			return fmt.Errorf("SubmitPaymentDocuments: failed to decode linked forex allocation: %w", err)
+		}
+		if forex.Status != "ALLOCATED" || forex.LCID != payment.LCID || forex.ContractID != payment.ContractID ||
+			forex.ExporterID != payment.ExporterID || !strings.EqualFold(forex.Currency, payment.Currency) || forex.AllocatedAmount+0.01 < payment.Amount {
+			return fmt.Errorf("SubmitPaymentDocuments: linked forex allocation does not match or cover this payment")
+		}
 	}
 
 	// Get transaction timestamp
@@ -558,6 +1209,15 @@ func (c *CoffeeContract) SubmitPaymentDocuments(ctx contractapi.TransactionConte
 	payment.Status = "DOCUMENTS_SUBMITTED"
 	payment.Documents = documents
 	payment.DocumentsSubmittedBy = submitterID // ✅ RECORD WHO SUBMITTED
+	payment.DocumentsSubmittedAt = txTime.Format(time.RFC3339Nano)
+	payment.DocumentsReviewedAt = ""
+	// A resubmission starts a new examination cycle. Keep the last rejection
+	// reason and actor on the payment for review history, while clearing the
+	// marker that allows another resubmission until the bank rejects this cycle.
+	payment.DocumentReviewRejected = false
+	payment.VerifiedBy = ""
+	payment.VerifiedByID = ""
+	payment.Comments = ""
 	payment.UpdatedAt = txTime
 
 	paymentJSON, err = json.Marshal(payment)
@@ -572,7 +1232,7 @@ func (c *CoffeeContract) SubmitPaymentDocuments(ctx contractapi.TransactionConte
 
 	// ✅ CREATE CRYPTOGRAPHIC AUDIT TRAIL
 	changes := []FieldChange{
-		{FieldName: "status", OldValue: "PENDING", NewValue: "DOCUMENTS_SUBMITTED", DataType: "string"},
+		{FieldName: "status", OldValue: previousStatus, NewValue: "DOCUMENTS_SUBMITTED", DataType: "string"},
 		{FieldName: "documents", OldValue: "[]", NewValue: fmt.Sprintf("%d documents", len(documents)), DataType: "array"},
 	}
 
@@ -585,12 +1245,101 @@ func (c *CoffeeContract) SubmitPaymentDocuments(ctx contractapi.TransactionConte
 		ComplianceNote: "Payment documents submitted for bank verification per UCP 600 Article 14",
 	}
 
-	err = c.CreateAuditLog(ctx, "SUBMIT", "PAYMENT", paymentID, "PENDING", "DOCUMENTS_SUBMITTED",
+	err = c.CreateAuditLog(ctx, "SUBMIT", "PAYMENT", paymentID, previousStatus, "DOCUMENTS_SUBMITTED",
 		changes, "Payment documents submitted by exporter", compliance)
 	if err != nil {
 		return fmt.Errorf("SubmitPaymentDocuments: failed to create audit log: %w", err)
 	}
 
+	return nil
+}
+
+// RejectPaymentDocuments - Bank rejects the current submitted document set.
+// This dedicated transition preserves the decision on-ledger and lets only a
+// document-review rejection be corrected and resubmitted by the exporter.
+func (c *CoffeeContract) RejectPaymentDocuments(ctx contractapi.TransactionContextInterface,
+	paymentID, rejectionReason string) error {
+	actorMSP, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("RejectPaymentDocuments: failed to get bank MSP ID: %w", err)
+	}
+	if actorMSP != "BanksMSP" {
+		return fmt.Errorf("RejectPaymentDocuments: unauthorized - only BanksMSP can reject payment documents, got: %s", actorMSP)
+	}
+	actorID, err := ctx.GetClientIdentity().GetID()
+	if err != nil {
+		actorID = actorMSP
+	}
+	rejectionReason = strings.TrimSpace(rejectionReason)
+	if len(rejectionReason) < 10 || len(rejectionReason) > 2000 {
+		return fmt.Errorf("RejectPaymentDocuments: rejection reason must be between 10 and 2000 characters")
+	}
+	if err := ValidateID(paymentID, "paymentID"); err != nil {
+		return fmt.Errorf("RejectPaymentDocuments: %w", err)
+	}
+
+	paymentJSON, err := ctx.GetStub().GetState("PAYMENT_" + paymentID)
+	if err != nil {
+		return fmt.Errorf("RejectPaymentDocuments: failed to read payment %s: %w", paymentID, err)
+	}
+	if paymentJSON == nil {
+		return fmt.Errorf("RejectPaymentDocuments: payment %s does not exist", paymentID)
+	}
+	var payment PaymentSettlement
+	if err := json.Unmarshal(paymentJSON, &payment); err != nil {
+		return fmt.Errorf("RejectPaymentDocuments: failed to unmarshal payment: %w", err)
+	}
+	if payment.Status != "DOCUMENTS_SUBMITTED" {
+		return fmt.Errorf("RejectPaymentDocuments: payment %s documents cannot be rejected, current status: %s", paymentID, payment.Status)
+	}
+	if len(payment.Documents) == 0 {
+		return fmt.Errorf("RejectPaymentDocuments: payment %s has no submitted documents", paymentID)
+	}
+
+	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
+	if err != nil {
+		return fmt.Errorf("RejectPaymentDocuments: failed to read transaction timestamp: %w", err)
+	}
+	txTime := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
+	oldStatus := payment.Status
+	payment.Status = "REJECTED"
+	payment.DocumentReviewRejected = true
+	payment.DocumentsReviewedAt = txTime.Format(time.RFC3339Nano)
+	payment.DocumentRejectionReason = rejectionReason
+	payment.DocumentRejectedBy = actorID
+	payment.DocumentRejectedByMSP = actorMSP
+	payment.DocumentRejectedAt = txTime.Format(time.RFC3339)
+	payment.RejectedBy = actorID
+	payment.RejectedByMSP = actorMSP
+	payment.LastUpdatedBy = actorID
+	payment.LastUpdatedByMSP = actorMSP
+	payment.Comments = rejectionReason
+	payment.UpdatedAt = txTime
+
+	paymentJSON, err = json.Marshal(payment)
+	if err != nil {
+		return fmt.Errorf("RejectPaymentDocuments: failed to marshal payment: %w", err)
+	}
+	if err := ctx.GetStub().PutState("PAYMENT_"+paymentID, paymentJSON); err != nil {
+		return fmt.Errorf("RejectPaymentDocuments: failed to save payment: %w", err)
+	}
+	changes := []FieldChange{
+		{FieldName: "status", OldValue: oldStatus, NewValue: "REJECTED", DataType: "string"},
+		{FieldName: "documentRejectionReason", OldValue: "", NewValue: rejectionReason, DataType: "string"},
+		{FieldName: "documentRejectedBy", OldValue: "", NewValue: actorID, DataType: "string"},
+	}
+	if err := c.CreateAuditLog(ctx, "REJECT_DOCUMENTS", "PAYMENT", paymentID, oldStatus, "REJECTED",
+		changes, "Payment documents rejected: "+rejectionReason, ComplianceMetadata{UCP600Check: true}); err != nil {
+		return fmt.Errorf("RejectPaymentDocuments: failed to create audit log: %w", err)
+	}
+	event, _ := json.Marshal(map[string]interface{}{
+		"paymentID":  paymentID,
+		"status":     "REJECTED",
+		"reason":     rejectionReason,
+		"rejectedBy": actorID,
+		"timestamp":  txTime.Format(time.RFC3339),
+	})
+	ctx.GetStub().SetEvent("PaymentDocumentsRejected", event)
 	return nil
 }
 
@@ -609,9 +1358,9 @@ func (c *CoffeeContract) VerifyPaymentDocuments(ctx contractapi.TransactionConte
 		verifierID = verifierMSP // Fallback
 	}
 
-	// Only Banks can verify payment documents
+	// Enforce the bank role on-ledger as well as at the API boundary.
 	if verifierMSP != "BanksMSP" {
-		log.Printf("WARNING: Non-Bank MSP verifying documents: %s", verifierMSP)
+		return fmt.Errorf("VerifyPaymentDocuments: unauthorized - only BanksMSP can verify payment documents, got: %s", verifierMSP)
 	}
 
 	log.Printf("Payment documents for %s verified by: %s (MSP: %s)", paymentID, verifierID, verifierMSP)
@@ -641,6 +1390,44 @@ func (c *CoffeeContract) VerifyPaymentDocuments(ctx contractapi.TransactionConte
 	if payment.Status != "DOCUMENTS_SUBMITTED" {
 		return fmt.Errorf("VerifyPaymentDocuments: documents cannot be verified for payment %s, current status: %s", paymentID, payment.Status)
 	}
+	if len(payment.Documents) == 0 {
+		return fmt.Errorf("VerifyPaymentDocuments: payment %s has no submitted documents", paymentID)
+	}
+
+	var linkedLC *LetterOfCredit
+	if payment.LCID != "" {
+		lcJSON, err := ctx.GetStub().GetState("LC_" + payment.LCID)
+		if err != nil {
+			return fmt.Errorf("VerifyPaymentDocuments: failed to read LC %s: %w", payment.LCID, err)
+		}
+		if lcJSON == nil {
+			return fmt.Errorf("VerifyPaymentDocuments: linked LC %s does not exist", payment.LCID)
+		}
+		var lc LetterOfCredit
+		if err := json.Unmarshal(lcJSON, &lc); err != nil {
+			return fmt.Errorf("VerifyPaymentDocuments: failed to unmarshal linked LC: %w", err)
+		}
+		if lc.ContractID != payment.ContractID || lc.ExporterID != payment.ExporterID {
+			return fmt.Errorf("VerifyPaymentDocuments: payment %s contract/exporter does not match linked LC %s", paymentID, payment.LCID)
+		}
+		if strings.TrimSpace(payment.ShipmentID) == "" || paymentID != "PAY-"+payment.ShipmentID {
+			return fmt.Errorf("VerifyPaymentDocuments: LC payment %s must use the canonical exporter shipment link", paymentID)
+		}
+		shipment, err := c.ReadShipment(ctx, payment.ShipmentID)
+		if err != nil {
+			return fmt.Errorf("VerifyPaymentDocuments: failed to read linked shipment %s: %w", payment.ShipmentID, err)
+		}
+		if shipment.Status != "DELIVERED" || shipment.ContractID != payment.ContractID || shipment.ExporterID != payment.ExporterID {
+			return fmt.Errorf("VerifyPaymentDocuments: linked shipment %s must be DELIVERED and match the payment contract/exporter", payment.ShipmentID)
+		}
+		if lc.ShipmentID != "" && lc.ShipmentID != payment.ShipmentID {
+			return fmt.Errorf("VerifyPaymentDocuments: payment shipment %s does not match LC shipment %s", payment.ShipmentID, lc.ShipmentID)
+		}
+		if lc.Status != "FOREX_ALLOCATED" {
+			return fmt.Errorf("VerifyPaymentDocuments: linked LC %s must be FOREX_ALLOCATED before the first payment-document review, current status: %s", payment.LCID, lc.Status)
+		}
+		linkedLC = &lc
+	}
 
 	// Get transaction timestamp
 	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
@@ -650,6 +1437,8 @@ func (c *CoffeeContract) VerifyPaymentDocuments(ctx contractapi.TransactionConte
 	txTime := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
 
 	payment.Status = "VERIFIED"
+	payment.DocumentReviewRejected = false
+	payment.DocumentsReviewedAt = txTime.Format(time.RFC3339Nano)
 	payment.VerifiedBy = verifiedBy
 	payment.VerifiedByID = verifierID // ✅ RECORD X.509 CERTIFICATE (full cryptographic proof)
 	payment.Comments = comments
@@ -663,6 +1452,46 @@ func (c *CoffeeContract) VerifyPaymentDocuments(ctx contractapi.TransactionConte
 	err = ctx.GetStub().PutState("PAYMENT_"+paymentID, paymentJSON)
 	if err != nil {
 		return err
+	}
+
+	// The payment document review is the bank's examination step for this
+	// shipment. Advance the linked LC in the same Fabric transaction so the
+	// release queue, payment, and LC cannot disagree about readiness.
+	if linkedLC != nil {
+		oldLCStatus := linkedLC.Status
+		linkedLC.Status = "UTILIZED"
+		linkedLC.ShipmentID = payment.ShipmentID
+		if oldLCStatus == "FOREX_ALLOCATED" || len(linkedLC.Documents) == 0 {
+			linkedLC.Documents = append([]string(nil), payment.Documents...)
+		} else {
+			seen := make(map[string]bool, len(linkedLC.Documents))
+			for _, documentID := range linkedLC.Documents {
+				seen[documentID] = true
+			}
+			for _, documentID := range payment.Documents {
+				if !seen[documentID] {
+					linkedLC.Documents = append(linkedLC.Documents, documentID)
+					seen[documentID] = true
+				}
+			}
+		}
+		linkedLC.UtilizationDate = txTime.Format(time.RFC3339)
+		linkedLC.UpdatedAt = txTime
+		lcJSON, err := json.Marshal(linkedLC)
+		if err != nil {
+			return fmt.Errorf("VerifyPaymentDocuments: failed to marshal linked LC: %w", err)
+		}
+		if err := ctx.GetStub().PutState("LC_"+payment.LCID, lcJSON); err != nil {
+			return fmt.Errorf("VerifyPaymentDocuments: failed to advance linked LC %s: %w", payment.LCID, err)
+		}
+		lcChanges := []FieldChange{
+			{FieldName: "status", OldValue: oldLCStatus, NewValue: "UTILIZED", DataType: "string"},
+			{FieldName: "documents", OldValue: "", NewValue: fmt.Sprintf("%d verified payment documents", len(payment.Documents)), DataType: "array"},
+		}
+		if err := c.CreateAuditLog(ctx, "EXAMINE_PAYMENT_DOCUMENTS", "LC", payment.LCID, oldLCStatus, "UTILIZED",
+			lcChanges, fmt.Sprintf("Payment %s documents verified by bank", paymentID), ComplianceMetadata{UCP600Check: true}); err != nil {
+			return fmt.Errorf("VerifyPaymentDocuments: failed to create linked LC audit log: %w", err)
+		}
 	}
 
 	// ✅ CREATE CRYPTOGRAPHIC AUDIT TRAIL
@@ -747,48 +1576,220 @@ func (c *CoffeeContract) SettlePayment(ctx contractapi.TransactionContextInterfa
 		return fmt.Errorf("SettlePayment: payment %s cannot be settled, current status: %s", paymentID, payment.Status)
 	}
 
-	// AUTO-MAP: Fetch forex allocation for exchange rate and retention rate.
-	// LEG3 M-3: the linked forex allocation is the ONLY fallback for a
-	// zero/unparseable caller rate; there is no hardcoded default below.
-	exchangeRate, err := strconv.ParseFloat(exchangeRateStr, 64)
-	retentionRate, err2 := strconv.ParseFloat(retentionRateStr, 64)
+	// LC-backed payments must pass the bank's release step before settlement.
+	// Check the linked LC before writing either record so the payment and LC
+	// cannot finish in contradictory states.
+	var settlementLC *LetterOfCredit
+	var settlementForex *ForexAllocation
+	if payment.LCID != "" {
+		lcJSON, err := ctx.GetStub().GetState("LC_" + payment.LCID)
+		if err != nil {
+			return fmt.Errorf("SettlePayment: failed to read linked LC %s: %w", payment.LCID, err)
+		}
+		if lcJSON == nil {
+			return fmt.Errorf("SettlePayment: linked LC %s does not exist", payment.LCID)
+		}
+		var lc LetterOfCredit
+		if err := json.Unmarshal(lcJSON, &lc); err != nil {
+			return fmt.Errorf("SettlePayment: failed to unmarshal linked LC %s: %w", payment.LCID, err)
+		}
+		if lc.ContractID != payment.ContractID || lc.ExporterID != payment.ExporterID {
+			return fmt.Errorf("SettlePayment: payment %s contract/exporter does not match linked LC %s", paymentID, payment.LCID)
+		}
+		if lc.Status != "PAYMENT_RELEASED" {
+			return fmt.Errorf("SettlePayment: linked LC %s must be PAYMENT_RELEASED before settlement, current status: %s", payment.LCID, lc.Status)
+		}
+		if strings.TrimSpace(payment.ShipmentID) == "" {
+			return fmt.Errorf("SettlePayment: LC-backed payment %s is not linked to a shipment", paymentID)
+		}
+		if paymentID != "PAY-"+payment.ShipmentID {
+			return fmt.Errorf("SettlePayment: payment %s does not use the canonical ID for shipment %s", paymentID, payment.ShipmentID)
+		}
+		shipment, err := c.ReadShipment(ctx, payment.ShipmentID)
+		if err != nil {
+			return fmt.Errorf("SettlePayment: failed to read linked shipment %s: %w", payment.ShipmentID, err)
+		}
+		if shipment.Status != "DELIVERED" || shipment.ContractID != payment.ContractID || shipment.ExporterID != payment.ExporterID {
+			return fmt.Errorf("SettlePayment: linked shipment %s must be DELIVERED and match the payment contract/exporter", payment.ShipmentID)
+		}
+		if lc.ShipmentID != payment.ShipmentID {
+			return fmt.Errorf("SettlePayment: LC shipment %s does not match payment shipment %s", lc.ShipmentID, payment.ShipmentID)
+		}
+		settlementLC = &lc
+	}
 
-	if err != nil || err2 != nil || exchangeRate == 0 || retentionRate == 0 {
-		fmt.Printf("SettlePayment: Searching for forex allocation linked to LC %s...\n", payment.LCID)
-		// The allocation is stored under the double-prefixed key
-		// FOREX_FOREX_<lcID>_REQUEST: callers invoke AllocateForex with
-		// forexID "FOREX_<lcID>_REQUEST" (api/src/routes/banking.ts:1484)
-		// and every forex read does GetState("FOREX_" + forexID)
-		// (forex.go ReadForex). The old lookup GetState("FOREX_" + lcID)
-		// never matched a stored allocation, so this documented
-		// zero-rate fallback always failed with "exchange rate must be
-		// positive". Read the key that actually exists.
-		forexID := "FOREX_" + payment.LCID + "_REQUEST"
-		forexJSON, err := ctx.GetStub().GetState("FOREX_" + forexID)
-		if err == nil && forexJSON != nil {
-			var forex ForexAllocation
-			if json.Unmarshal(forexJSON, &forex) == nil {
-				if exchangeRate == 0 {
-					exchangeRate = forex.ExchangeRate
-					fmt.Printf("SettlePayment: Auto-mapped exchange rate from forex: %f\n", exchangeRate)
-				}
-				if retentionRate == 0 {
-					retentionRate = forex.RetentionRate
-					fmt.Printf("SettlePayment: Auto-mapped retention rate from forex: %f%%\n", retentionRate)
+	// An LC-backed payment settles only against the exact linked MT103 that
+	// matches the payment terms and has completed the SWIFT lifecycle. An old
+	// rejected message must not block a corrected replacement, while an
+	// unrelated settled message must never satisfy this payment's gate.
+	swiftMessages, err := c.QuerySWIFTMessagesByPayment(ctx, paymentID)
+	if err != nil {
+		return fmt.Errorf("SettlePayment: failed to verify linked SWIFT messages: %w", err)
+	}
+	if payment.LCID != "" && len(swiftMessages) == 0 {
+		return fmt.Errorf("SettlePayment: LC-backed payment requires a linked settled MT103 record; payment status alone is not sufficient")
+	}
+	if payment.LCID != "" {
+		var activeMT103s []*SWIFTMessageEnhanced
+		for _, message := range swiftMessages {
+			if message == nil ||
+				!strings.EqualFold(strings.TrimSpace(message.LinkedPaymentID), paymentID) ||
+				!strings.EqualFold(strings.TrimSpace(message.MessageType), MT103_SINGLE_CUSTOMER_CREDIT) {
+				continue
+			}
+			if message.Status == SWIFT_STATUS_REJECTED || message.Status == SWIFT_STATUS_CANCELLED || message.Status == SWIFT_STATUS_FAILED {
+				continue
+			}
+			activeMT103s = append(activeMT103s, message)
+		}
+		if len(activeMT103s) != 1 {
+			return fmt.Errorf("SettlePayment: payment %s must have exactly one active linked MT103; found %d", paymentID, len(activeMT103s))
+		}
+		message := activeMT103s[0]
+		if !strings.EqualFold(strings.TrimSpace(message.LinkedLCID), strings.TrimSpace(payment.LCID)) {
+			return fmt.Errorf("SettlePayment: MT103 %s is not linked to LC %s", message.MessageID, payment.LCID)
+		}
+		if !strings.EqualFold(strings.TrimSpace(message.SWIFTReference), strings.TrimSpace(swiftReference)) {
+			return fmt.Errorf("SettlePayment: SWIFT reference does not match the single active MT103 linked to payment %s", paymentID)
+		}
+		if err := c.validateReleasedLCMT103(ctx, message, &payment); err != nil {
+			return fmt.Errorf("SettlePayment: %w", err)
+		}
+		if math.Abs(message.Amount-payment.Amount) > 0.01 || !strings.EqualFold(strings.TrimSpace(message.Currency), strings.TrimSpace(payment.Currency)) {
+			return fmt.Errorf("SettlePayment: linked MT103 %s amount/currency does not match payment %s", message.MessageID, paymentID)
+		}
+		if message.Status != SWIFT_STATUS_SETTLED {
+			return fmt.Errorf("SettlePayment: linked MT103 %s must be SETTLED before payment settlement, current status: %s", message.MessageID, message.Status)
+		}
+	} else if len(swiftMessages) > 0 {
+		hasSettledMessage := false
+		for _, message := range swiftMessages {
+			if message == nil {
+				continue
+			}
+			if !strings.EqualFold(strings.TrimSpace(message.LinkedPaymentID), paymentID) {
+				continue
+			}
+			if !strings.EqualFold(strings.TrimSpace(message.MessageType), MT103_SINGLE_CUSTOMER_CREDIT) {
+				continue
+			}
+			if !strings.EqualFold(strings.TrimSpace(message.SWIFTReference), strings.TrimSpace(swiftReference)) {
+				continue
+			}
+			if payment.LCID != "" && !strings.EqualFold(strings.TrimSpace(message.LinkedLCID), strings.TrimSpace(payment.LCID)) {
+				continue
+			}
+			if payment.LCID != "" {
+				if err := c.validateReleasedLCMT103(ctx, message, &payment); err != nil {
+					return fmt.Errorf("SettlePayment: %w", err)
 				}
 			}
+			if math.Abs(message.Amount-payment.Amount) > 0.01 || !strings.EqualFold(strings.TrimSpace(message.Currency), strings.TrimSpace(payment.Currency)) {
+				return fmt.Errorf("SettlePayment: linked MT103 %s amount/currency does not match payment %s", message.MessageID, paymentID)
+			}
+			if message.Status == SWIFT_STATUS_REJECTED {
+				return fmt.Errorf("SettlePayment: MT103 %s for reference %s is REJECTED", message.MessageID, swiftReference)
+			}
+			if message.Status == SWIFT_STATUS_SETTLED {
+				hasSettledMessage = true
+			}
 		}
+		if !hasSettledMessage {
+			return fmt.Errorf("SettlePayment: a linked MT103 matching reference %s and the payment terms must be SETTLED before payment settlement", swiftReference)
+		}
+	} else if payment.LCID == "" {
+		storedReference := strings.TrimSpace(payment.SWIFTDetails.SWIFTReference)
+		if payment.SWIFTDetails.Status != "RECEIVED" && payment.SWIFTDetails.Status != "SETTLED" {
+			return fmt.Errorf("SettlePayment: payment requires a received SWIFT transfer before settlement")
+		} else if !strings.EqualFold(storedReference, strings.TrimSpace(swiftReference)) {
+			return fmt.Errorf("SettlePayment: SWIFT reference does not match the reference recorded on the payment")
+		}
+	}
 
-		// LEG3 M-3: no hardcoded fallback. A zero rate with no forex
-		// allocation rate is a caller error, not a default — the old
-		// 120.0 ETB/USD / 100% retention silently confiscated the
-		// exporter's proceeds on a typo of 0. Fail honestly instead.
-		if exchangeRate == 0 {
-			return fmt.Errorf("SettlePayment: exchange rate must be positive: no rate supplied and no forex allocation rate found for LC %s", payment.LCID)
+	// LC settlement terms come from the linked, allocated NBE forex record.
+	// Caller-supplied rates are checked for stale UI values, but never used
+	// as the authority for the settlement calculation.
+	providedExchangeRate, exchangeRateErr := strconv.ParseFloat(exchangeRateStr, 64)
+	providedRetentionRate, retentionRateErr := strconv.ParseFloat(retentionRateStr, 64)
+	var exchangeRate, retentionRate float64
+	if payment.LCID != "" {
+		forexID := "FOREX_" + payment.LCID + "_REQUEST"
+		forexJSON, err := ctx.GetStub().GetState("FOREX_" + forexID)
+		if err != nil {
+			return fmt.Errorf("SettlePayment: failed to read the NBE forex allocation for LC %s: %w", payment.LCID, err)
 		}
-		if retentionRate == 0 {
-			return fmt.Errorf("SettlePayment: retention rate must be positive: no rate supplied and no forex allocation rate found for LC %s", payment.LCID)
+		if forexJSON == nil {
+			return fmt.Errorf("SettlePayment: no allocated NBE forex record exists for LC %s", payment.LCID)
 		}
+		var forex ForexAllocation
+		if err := json.Unmarshal(forexJSON, &forex); err != nil {
+			return fmt.Errorf("SettlePayment: failed to decode forex allocation %s: %w", forexID, err)
+		}
+		if forex.LCID != payment.LCID || forex.ContractID != payment.ContractID || forex.ExporterID != payment.ExporterID {
+			return fmt.Errorf("SettlePayment: forex allocation %s is not linked to payment %s", forexID, paymentID)
+		}
+		if forex.Status != "ALLOCATED" {
+			return fmt.Errorf("SettlePayment: LC forex must remain ALLOCATED until the linked MT103 and bank settlement complete, current status: %s", forex.Status)
+		}
+		if strings.TrimSpace(forex.ExchangeRateID) == "" || strings.TrimSpace(forex.RetentionPolicyID) == "" {
+			return fmt.Errorf("SettlePayment: forex allocation is missing its NBE rate or retention-policy snapshot reference")
+		}
+		if !strings.EqualFold(strings.TrimSpace(forex.Currency), strings.TrimSpace(payment.Currency)) {
+			return fmt.Errorf("SettlePayment: forex currency %s does not match payment currency %s", forex.Currency, payment.Currency)
+		}
+		if forex.AllocatedAmount+0.01 < payment.Amount {
+			return fmt.Errorf("SettlePayment: forex allocation %.2f is less than payment amount %.2f", forex.AllocatedAmount, payment.Amount)
+		}
+		if strings.TrimSpace(forex.NBEApprovalRef) == "" || !strings.EqualFold(strings.TrimSpace(forex.NBEApprovalRef), strings.TrimSpace(nbeApprovalRef)) {
+			return fmt.Errorf("SettlePayment: NBE approval reference does not match the linked forex allocation")
+		}
+		if forex.RetentionPolicyID != "" {
+			policyJSON, err := ctx.GetStub().GetState("POLICY_" + forex.RetentionPolicyID)
+			if err != nil {
+				return fmt.Errorf("SettlePayment: failed to read the NBE policy snapshot %s: %w", forex.RetentionPolicyID, err)
+			}
+			if policyJSON == nil {
+				return fmt.Errorf("SettlePayment: NBE policy snapshot %s does not exist", forex.RetentionPolicyID)
+			}
+			var policy RetentionPolicy
+			if err := json.Unmarshal(policyJSON, &policy); err != nil {
+				return fmt.Errorf("SettlePayment: failed to decode NBE policy snapshot %s: %w", forex.RetentionPolicyID, err)
+			}
+			if policy.CommodityType != "COFFEE" || math.Abs(policy.RetentionRate-forex.RetentionRate) > 0.0001 {
+				return fmt.Errorf("SettlePayment: NBE policy snapshot %s does not match the allocated retention terms", forex.RetentionPolicyID)
+			}
+		}
+		if forex.ExchangeRateID != "" {
+			rateJSON, err := ctx.GetStub().GetState("RATE_" + forex.ExchangeRateID)
+			if err != nil {
+				return fmt.Errorf("SettlePayment: failed to read allocated NBE rate snapshot %s: %w", forex.ExchangeRateID, err)
+			}
+			if rateJSON == nil {
+				return fmt.Errorf("SettlePayment: allocated NBE rate snapshot %s does not exist", forex.ExchangeRateID)
+			}
+			var rate ExchangeRate
+			if err := json.Unmarshal(rateJSON, &rate); err != nil {
+				return fmt.Errorf("SettlePayment: failed to decode allocated NBE rate snapshot: %w", err)
+			}
+			if !strings.EqualFold(rate.Currency, forex.Currency) || math.Abs(rate.MidRate-forex.ExchangeRate) > 0.0001 {
+				return fmt.Errorf("SettlePayment: allocated NBE rate snapshot does not match the settlement currency and rate")
+			}
+		}
+		exchangeRate = forex.ExchangeRate
+		retentionRate = forex.RetentionRate
+		settlementForex = &forex
+		if exchangeRateErr == nil && providedExchangeRate > 0 && math.Abs(providedExchangeRate-exchangeRate) > 0.0001 {
+			return fmt.Errorf("SettlePayment: submitted exchange rate %.4f does not match the linked forex rate %.4f", providedExchangeRate, exchangeRate)
+		}
+		if retentionRateErr == nil && providedRetentionRate > 0 && math.Abs(providedRetentionRate-retentionRate) > 0.0001 {
+			return fmt.Errorf("SettlePayment: submitted retention rate %.4f does not match the linked forex retention rate %.4f", providedRetentionRate, retentionRate)
+		}
+	} else {
+		if exchangeRateErr != nil || retentionRateErr != nil {
+			return fmt.Errorf("SettlePayment: valid exchange and retention rates are required for a payment without a linked LC forex allocation")
+		}
+		exchangeRate = providedExchangeRate
+		retentionRate = providedRetentionRate
 	}
 
 	// VALIDATION: Retention rate percentage
@@ -842,29 +1843,42 @@ func (c *CoffeeContract) SettlePayment(ctx contractapi.TransactionContextInterfa
 		return err
 	}
 
-	// CASCADE: If this payment is tied to an LC, move the LC to SETTLED.
-	// Only applies to LC payments (CAD/ADVANCE/CONSIGNMENT have empty LCID).
-	if payment.LCID != "" {
-		lcJSON, lcErr := ctx.GetStub().GetState("LC_" + payment.LCID)
-		if lcErr == nil && lcJSON != nil {
-			var lc LetterOfCredit
-			if json.Unmarshal(lcJSON, &lc) == nil {
-				// Only advance LC to SETTLED if it was PAYMENT_RELEASED (the expected pre-settlement state)
-				if lc.Status == "PAYMENT_RELEASED" {
-					lc.Status = "SETTLED"
-					lc.UpdatedAt = txTime
-					lcJSON, lcErr = json.Marshal(lc)
-					if lcErr == nil {
-						if putErr := ctx.GetStub().PutState("LC_"+payment.LCID, lcJSON); putErr != nil {
-							log.Printf("WARNING: SettlePayment failed to update LC %s to SETTLED: %v", payment.LCID, putErr)
-						} else {
-							fmt.Printf("SettlePayment: LC %s advanced to SETTLED\n", payment.LCID)
-						}
-					}
-				} else {
-					fmt.Printf("SettlePayment: LC %s not in PAYMENT_RELEASED (current: %s); skipping LC cascade\n", payment.LCID, lc.Status)
-				}
-			}
+	// CASCADE: advance the linked LC in the same transaction. A failed write
+	// aborts both state changes; there is no best-effort payment-only settle.
+	if settlementLC != nil {
+		settlementLC.Status = "SETTLED"
+		settlementLC.UpdatedAt = txTime
+		lcJSON, err := json.Marshal(settlementLC)
+		if err != nil {
+			return fmt.Errorf("SettlePayment: failed to marshal linked LC %s: %w", payment.LCID, err)
+		}
+		if err := ctx.GetStub().PutState("LC_"+payment.LCID, lcJSON); err != nil {
+			return fmt.Errorf("SettlePayment: failed to advance linked LC %s to SETTLED: %w", payment.LCID, err)
+		}
+		fmt.Printf("SettlePayment: LC %s advanced to SETTLED\n", payment.LCID)
+	}
+	if settlementForex != nil {
+		oldForexStatus := settlementForex.Status
+		settlementForex.Status = "UTILIZED"
+		settlementForex.UtilizedAmount = payment.Amount
+		settlementForex.UtilizationDate = txTime.Format(time.RFC3339Nano)
+		settlementForex.UtilizedBy = settlerID
+		settlementForex.UtilizedByMSP = settlerMSP
+		settlementForex.UpdatedAt = txTime
+		forexJSON, err := json.Marshal(settlementForex)
+		if err != nil {
+			return fmt.Errorf("SettlePayment: failed to marshal settled forex allocation %s: %w", settlementForex.ForexID, err)
+		}
+		forexKey := "FOREX_FOREX_" + payment.LCID + "_REQUEST"
+		if err := ctx.GetStub().PutState(forexKey, forexJSON); err != nil {
+			return fmt.Errorf("SettlePayment: failed to record LC forex utilization: %w", err)
+		}
+		if err := c.CreateAuditLog(ctx, "UTILIZE", "FOREX", settlementForex.ForexID, oldForexStatus, "UTILIZED", []FieldChange{
+			{FieldName: "status", OldValue: oldForexStatus, NewValue: "UTILIZED", DataType: "string"},
+			{FieldName: "utilizedAmount", OldValue: "", NewValue: fmt.Sprintf("%.2f", payment.Amount), DataType: "number"},
+			{FieldName: "utilizationDate", OldValue: "", NewValue: txTime.Format(time.RFC3339Nano), DataType: "date"},
+		}, fmt.Sprintf("LC forex utilized with settled payment %s after its linked MT103 settled", paymentID), ComplianceMetadata{NBECompliance: true, UCP600Check: true}); err != nil {
+			return fmt.Errorf("SettlePayment: failed to record LC forex utilization audit: %w", err)
 		}
 	}
 
@@ -999,15 +2013,15 @@ func (c *CoffeeContract) ConfirmSettlement(ctx contractapi.TransactionContextInt
 	return nil
 }
 
-// ConvertRetention - Convert the retained (NBE 40%) portion of a payment
+// ConvertRetention - Convert the retained NBE policy share of a payment
 // from USD to Birr (LEG3 M-5). The PaymentService.convertRetention
 // caller existed with no chaincode function to call and no route to call
 // it from, so RETENTION_CONVERTED was unreachable end to end. The
 // retention machine itself lives in Postgres (retention_status); this
 // records the conversion evidence on the ledger and refuses a second
-// conversion. Allowed once the payment is VERIFIED or beyond — the
-// retention was split at record time, so conversion does not need to
-// wait for settlement.
+// conversion. It is allowed only after NBE has confirmed the bank's
+// on-ledger settlement, and the converted amount must match the exact
+// settled retention amount.
 func (c *CoffeeContract) ConvertRetention(ctx contractapi.TransactionContextInterface,
 	paymentID, exchangeRateStr, amountBirrStr, convertedBy, conversionRef, conversionDate string) error {
 	if err := ValidateID(paymentID, "paymentID"); err != nil {
@@ -1042,13 +2056,27 @@ func (c *CoffeeContract) ConvertRetention(ctx contractapi.TransactionContextInte
 	if err != nil {
 		return fmt.Errorf("ConvertRetention: %w", err)
 	}
+	mspID, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("ConvertRetention: failed to get MSP ID: %w", err)
+	}
+	if mspID != "NBEMSP" {
+		return fmt.Errorf("ConvertRetention: unauthorized - only NBEMSP can convert retained proceeds (attempted by: %s)", mspID)
+	}
 	if payment.RetentionConverted {
 		return fmt.Errorf("ConvertRetention: retention already converted for payment %s", paymentID)
 	}
 	switch payment.Status {
-	case "VERIFIED", "SWIFT_RECEIVED", "SETTLED", "CONFIRMED":
+	case "CONFIRMED":
 	default:
-		return fmt.Errorf("ConvertRetention: payment %s cannot have its retention converted, current status: %s", paymentID, payment.Status)
+		return fmt.Errorf("ConvertRetention: payment %s must be CONFIRMED by NBE before retention conversion, current status: %s", paymentID, payment.Status)
+	}
+	if payment.RetentionRate <= 0 || payment.RetainedAmount <= 0 {
+		return fmt.Errorf("ConvertRetention: payment %s has no settled retention amount", paymentID)
+	}
+	expectedAmountBirr := payment.RetainedAmount * exchangeRate
+	if math.Abs(amountBirr-expectedAmountBirr) > 0.01 {
+		return fmt.Errorf("ConvertRetention: amountBirr %.2f does not match retained amount %.2f USD × rate %.4f (expected %.2f Birr)", amountBirr, payment.RetainedAmount, exchangeRate, expectedAmountBirr)
 	}
 
 	txTime, err := ledgerTransactionTime(ctx)
@@ -1056,9 +2084,11 @@ func (c *CoffeeContract) ConvertRetention(ctx contractapi.TransactionContextInte
 		return fmt.Errorf("ConvertRetention: failed to read Fabric transaction timestamp: %w", err)
 	}
 
-	payment.ExchangeRate = exchangeRate
-	payment.AmountBirr = amountBirr
-	payment.ConvertedAmount = amountBirr
+	// Keep the bank settlement conversion intact. The main amountBirr and
+	// convertedAmount fields describe the non-retained portion; retention
+	// conversion has its own evidence fields so it cannot overwrite them.
+	payment.RetentionExchangeRate = exchangeRate
+	payment.RetentionAmountBirr = amountBirr
 	payment.RetentionConverted = true
 	payment.RetentionConvertedBy = convertedBy
 	payment.RetentionConversionRef = conversionRef
@@ -1096,16 +2126,11 @@ func (c *CoffeeContract) ConvertRetention(ctx contractapi.TransactionContextInte
 	return nil
 }
 
-// RecordRetentionRelease - Record the NBE 60% release of a settled
-// payment to the exporter (LEG3 F4). Before this, the API's release
-// path skipped the chain call entirely for an already-SETTLED payment
-// (SettlePayment only accepts VERIFIED/SWIFT_RECEIVED), so the release
-// lived only in Postgres and the ledger never showed it. This records
-// the release evidence on the payment WITHOUT changing Status —
-// following the ConvertRetention / RecordForexRepatriation precedent —
-// and refuses a second release. Allowed only once the payment is
-// SETTLED or CONFIRMED: a VERIFIED payment is released via the settle
-// path (SettlePayment), not here.
+// RecordRetentionRelease - Record the non-retained share of a settled
+// payment to the exporter (LEG3 F4). This records the release evidence
+// on the payment WITHOUT changing settlement Status, and refuses a
+// second release. It is allowed only after NBE confirms the bank's
+// settlement and the amount must equal the ledger's non-retained share.
 // Called by PaymentService.releasePayment with (paymentID,
 // releaseAmount, releasedBy, releaseRef, releaseDate). The API
 // connects as NBEMSP: the release is an NBE action. Deployed in
@@ -1131,13 +2156,16 @@ func (c *CoffeeContract) RecordRetentionRelease(ctx contractapi.TransactionConte
 	if err != nil {
 		return fmt.Errorf("RecordRetentionRelease: invalid releaseAmount: %w", err)
 	}
-	if err := ValidateAmount(releaseAmount, "releaseAmount"); err != nil {
-		return fmt.Errorf("RecordRetentionRelease: %w", err)
+	if math.IsNaN(releaseAmount) || math.IsInf(releaseAmount, 0) || releaseAmount < 0 || releaseAmount > MaxAmount {
+		return fmt.Errorf("RecordRetentionRelease: releaseAmount must be a finite amount between 0 and %d", MaxAmount)
 	}
 
 	mspID, err := ctx.GetClientIdentity().GetMSPID()
 	if err != nil {
 		return fmt.Errorf("RecordRetentionRelease: failed to get MSP ID: %w", err)
+	}
+	if mspID != "NBEMSP" {
+		return fmt.Errorf("RecordRetentionRelease: unauthorized - only NBEMSP can record exporter proceeds release (attempted by: %s)", mspID)
 	}
 
 	payment, err := c.ReadPayment(ctx, paymentID)
@@ -1148,9 +2176,16 @@ func (c *CoffeeContract) RecordRetentionRelease(ctx contractapi.TransactionConte
 		return fmt.Errorf("RecordRetentionRelease: retention already released for payment %s", paymentID)
 	}
 	switch payment.Status {
-	case "SETTLED", "CONFIRMED":
+	case "CONFIRMED":
 	default:
-		return fmt.Errorf("RecordRetentionRelease: payment %s retention can only be released once settled, current status: %s", paymentID, payment.Status)
+		return fmt.Errorf("RecordRetentionRelease: payment %s must be CONFIRMED by NBE before proceeds release, current status: %s", paymentID, payment.Status)
+	}
+	expectedRelease := payment.Amount - payment.RetainedAmount
+	if expectedRelease < 0 {
+		return fmt.Errorf("RecordRetentionRelease: payment %s has an invalid retained amount %.2f for total %.2f", paymentID, payment.RetainedAmount, payment.Amount)
+	}
+	if math.Abs(releaseAmount-expectedRelease) > 0.01 {
+		return fmt.Errorf("RecordRetentionRelease: release amount %.2f does not match the settled non-retained amount %.2f", releaseAmount, expectedRelease)
 	}
 
 	txTime, err := ledgerTransactionTime(ctx)
@@ -1192,7 +2227,7 @@ func (c *CoffeeContract) RecordRetentionRelease(ctx contractapi.TransactionConte
 			{FieldName: "retentionReleaseRef", OldValue: "", NewValue: releaseRef, DataType: "string"},
 		},
 		fmt.Sprintf("Retention released for payment %s: %.2f USD to exporter (ref %s)", paymentID, releaseAmount, releaseRef),
-		ComplianceMetadata{NBECompliance: true, ComplianceNote: "NBE 60% retention release"}); err != nil {
+		ComplianceMetadata{NBECompliance: true, ComplianceNote: "NBE non-retained proceeds release"}); err != nil {
 		return fmt.Errorf("RecordRetentionRelease: failed to create audit log: %w", err)
 	}
 	return nil
@@ -1245,8 +2280,11 @@ func (c *CoffeeContract) RecordForexRepatriation(ctx contractapi.TransactionCont
 	if err != nil {
 		return fmt.Errorf("RecordForexRepatriation: %w", err)
 	}
-	if payment.Status != "SETTLED" && payment.Status != "CONFIRMED" {
-		return fmt.Errorf("RecordForexRepatriation: forex repatriation can only be recorded for SETTLED or CONFIRMED payments, current status: %s", payment.Status)
+	if payment.Status != "SETTLED" && payment.Status != "CONFIRMED" && payment.Status != "DOCUMENTS_RELEASED" {
+		return fmt.Errorf("RecordForexRepatriation: forex repatriation can only be recorded for SETTLED, CONFIRMED, or DOCUMENTS_RELEASED payments, current status: %s", payment.Status)
+	}
+	if payment.RepatriationAmount > 0 {
+		return fmt.Errorf("RecordForexRepatriation: repatriation is already recorded for payment %s", paymentID)
 	}
 
 	txTime, err := ledgerTransactionTime(ctx)
@@ -1450,6 +2488,13 @@ func (c *CoffeeContract) QueryPaymentsByContract(ctx contractapi.TransactionCont
 func (c *CoffeeContract) InitiateSWIFTTransfer(ctx contractapi.TransactionContextInterface,
 	paymentID, swiftReference, senderBIC, messageType, valueDate,
 	intermediary1, intermediary2, charges, remittanceInfo string) error {
+	initiatorMSP, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("InitiateSWIFTTransfer: failed to get initiator MSP ID: %w", err)
+	}
+	if !isBankMSP(initiatorMSP) {
+		return fmt.Errorf("InitiateSWIFTTransfer: unauthorized - only bank members can initiate SWIFT transfers, got: %s", initiatorMSP)
+	}
 
 	paymentJSON, err := ctx.GetStub().GetState("PAYMENT_" + paymentID)
 	if err != nil {
@@ -1465,8 +2510,11 @@ func (c *CoffeeContract) InitiateSWIFTTransfer(ctx contractapi.TransactionContex
 		return fmt.Errorf("failed to unmarshal payment: %v", err)
 	}
 
-	if payment.Status != "VERIFIED" && payment.Status != "DOCUMENTS_SUBMITTED" {
+	if payment.Status != "VERIFIED" {
 		return fmt.Errorf("SWIFT transfer cannot be initiated, current status: %s", payment.Status)
+	}
+	if payment.LCID != "" {
+		return fmt.Errorf("InitiateSWIFTTransfer: LC-backed payment %s must use its linked MT103 in the SWIFT message workflow; do not create a second payment-only transfer", paymentID)
 	}
 
 	// Update SWIFT details
@@ -1505,6 +2553,13 @@ func (c *CoffeeContract) InitiateSWIFTTransfer(ctx contractapi.TransactionContex
 // ConfirmSWIFTReceipt - Ethiopian bank confirms SWIFT message receipt
 func (c *CoffeeContract) ConfirmSWIFTReceipt(ctx contractapi.TransactionContextInterface,
 	paymentID, receivedBy string) error {
+	receiverMSP, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("ConfirmSWIFTReceipt: failed to get receiver MSP ID: %w", err)
+	}
+	if !isBankMSP(receiverMSP) {
+		return fmt.Errorf("ConfirmSWIFTReceipt: unauthorized - only bank members can confirm SWIFT receipt, got: %s", receiverMSP)
+	}
 
 	paymentJSON, err := ctx.GetStub().GetState("PAYMENT_" + paymentID)
 	if err != nil {
@@ -1553,6 +2608,9 @@ func (c *CoffeeContract) RejectSWIFTPayment(ctx contractapi.TransactionContextIn
 	rejecterMSP, err := ctx.GetClientIdentity().GetMSPID()
 	if err != nil {
 		return fmt.Errorf("RejectSWIFTPayment: failed to get rejecter MSP ID: %w", err)
+	}
+	if !isBankMSP(rejecterMSP) {
+		return fmt.Errorf("RejectSWIFTPayment: unauthorized - only bank members can reject SWIFT payment, got: %s", rejecterMSP)
 	}
 
 	rejecterID, err := ctx.GetClientIdentity().GetID()
@@ -1682,6 +2740,9 @@ func (c *CoffeeContract) QueryPaymentsByStatus(ctx contractapi.TransactionContex
 // ReleaseDocumentsToBuyer - Release documents to buyer (CAD/LC only, after payment confirmed)
 func (c *CoffeeContract) ReleaseDocumentsToBuyer(ctx contractapi.TransactionContextInterface,
 	paymentID string) error {
+	if err := requireBankMSP(ctx, "ReleaseDocumentsToBuyer"); err != nil {
+		return err
+	}
 
 	payment, err := c.ReadPayment(ctx, paymentID)
 	if err != nil {
@@ -1700,10 +2761,28 @@ func (c *CoffeeContract) ReleaseDocumentsToBuyer(ctx contractapi.TransactionCont
 		"PAYMENT_RECEIVED": true, // CAD
 		"SETTLED":          true, // LC
 		"CONFIRMED":        true, // LC, after ConfirmSettlement
-		"VERIFIED":         true, // LC alt
 	}
 	if !validStatuses[payment.Status] {
 		return fmt.Errorf("documents can only be released after payment confirmed (current status: %s)", payment.Status)
+	}
+	if payment.PaymentMethod == "LC" {
+		if payment.LCID == "" {
+			return fmt.Errorf("documents cannot be released: LC payment %s has no linked LC", paymentID)
+		}
+		lcJSON, err := ctx.GetStub().GetState("LC_" + payment.LCID)
+		if err != nil {
+			return fmt.Errorf("documents cannot be released: failed to read linked LC %s: %w", payment.LCID, err)
+		}
+		if lcJSON == nil {
+			return fmt.Errorf("documents cannot be released: linked LC %s does not exist", payment.LCID)
+		}
+		var lc LetterOfCredit
+		if err := json.Unmarshal(lcJSON, &lc); err != nil {
+			return fmt.Errorf("documents cannot be released: failed to read linked LC %s: %w", payment.LCID, err)
+		}
+		if lc.Status != "SETTLED" || lc.ContractID != payment.ContractID || lc.ExporterID != payment.ExporterID {
+			return fmt.Errorf("documents cannot be released: linked LC %s must be SETTLED and match payment %s", payment.LCID, paymentID)
+		}
 	}
 
 	// Get transaction timestamp
@@ -1735,6 +2814,9 @@ func (c *CoffeeContract) ReleaseDocumentsToBuyer(ctx contractapi.TransactionCont
 // ReceiveAdvancePayment - Track advance payment (for TT_ADVANCE/ADVANCE methods)
 func (c *CoffeeContract) ReceiveAdvancePayment(ctx contractapi.TransactionContextInterface,
 	paymentID string, advancePercentageStr string, amountReceivedStr string) error {
+	if err := requireBankMSP(ctx, "ReceiveAdvancePayment"); err != nil {
+		return err
+	}
 
 	payment, err := c.ReadPayment(ctx, paymentID)
 	if err != nil {
@@ -1813,6 +2895,9 @@ func (c *CoffeeContract) ReceiveAdvancePayment(ctx contractapi.TransactionContex
 // ReceiveBalancePayment - Track balance payment after advance
 func (c *CoffeeContract) ReceiveBalancePayment(ctx contractapi.TransactionContextInterface,
 	paymentID string, amountReceivedStr string) error {
+	if err := requireBankMSP(ctx, "ReceiveBalancePayment"); err != nil {
+		return err
+	}
 
 	payment, err := c.ReadPayment(ctx, paymentID)
 	if err != nil {
@@ -1886,11 +2971,27 @@ func (c *CoffeeContract) UpdatePaymentStatus(ctx contractapi.TransactionContextI
 	if err := validateStatusTransition(payment.Status, newStatus, payment.PaymentMethod); err != nil {
 		return err
 	}
+	// Status validation alone is not evidence that money moved. Keep
+	// financially meaningful edges on their dedicated transactions so a
+	// generic status write cannot bypass documents, SWIFT, a receipt, or
+	// NBE confirmation.
+	switch newStatus {
+	case "SWIFT_INITIATED", "SWIFT_RECEIVED", "SWIFT_FAILED",
+		"ADVANCE_RECEIVED", "BALANCE_RECEIVED", "PAYMENT_RECEIVED",
+		"SETTLED", "CONFIRMED", "DOCUMENTS_RELEASED", "COMPLETED":
+		return fmt.Errorf("UpdatePaymentStatus: %s requires its dedicated payment, SWIFT, document-release, or settlement action", newStatus)
+	}
 
 	// ✅ BLOCKCHAIN FEATURE: Capture MSP identity for non-repudiation
 	updaterMSP, err := ctx.GetClientIdentity().GetMSPID()
 	if err != nil {
 		return fmt.Errorf("failed to get MSP ID: %w", err)
+	}
+	if updaterMSP != "BanksMSP" {
+		return fmt.Errorf("UpdatePaymentStatus: unauthorized - only BanksMSP can update payment status, got: %s", updaterMSP)
+	}
+	if payment.PaymentMethod == "LC" {
+		return fmt.Errorf("UpdatePaymentStatus: LC payments must use their dedicated document, SWIFT, and settlement actions")
 	}
 
 	updaterID, err := ctx.GetClientIdentity().GetID()
@@ -2001,6 +3102,9 @@ func (c *CoffeeContract) RegisterDocumentaryCollection(ctx contractapi.Transacti
 	collectionID, contractID, exporterID, drawerName, draweeName, draweeAddress,
 	amountStr, currency, paymentTerm, acceptanceDaysStr, remittingBank, remittingBankBIC,
 	collectingBank, collectingBankBIC, instructions string, documents []string) error {
+	if err := requireBankMSP(ctx, "RegisterDocumentaryCollection"); err != nil {
+		return err
+	}
 
 	// Validate payment term
 	if paymentTerm != "SIGHT" && paymentTerm != "ACCEPTANCE" {
@@ -2097,10 +3201,13 @@ func (c *CoffeeContract) RegisterDocumentaryCollection(ctx contractapi.Transacti
 // UpdateCADStatus - Update documentary collection status
 func (c *CoffeeContract) UpdateCADStatus(ctx contractapi.TransactionContextInterface,
 	collectionID, newStatus, notes string) error {
+	if err := requireBankMSP(ctx, "UpdateCADStatus"); err != nil {
+		return err
+	}
 
 	validStatuses := map[string]bool{
 		"SENT": true, "FORWARDED": true, "PRESENTED": true,
-		"ACCEPTED": true, "PAID": true, "REJECTED": true,
+		"ACCEPTED": true, "REJECTED": true,
 	}
 	if !validStatuses[newStatus] {
 		return fmt.Errorf("invalid CAD status: %s", newStatus)
@@ -2123,14 +3230,14 @@ func (c *CoffeeContract) UpdateCADStatus(ctx contractapi.TransactionContextInter
 	// GUARD (status-transition audit §17): UpdateCADStatus used to accept
 	// any caller-supplied target from any state. The step functions in
 	// collection.go define the machine — SENT -> PRESENTED -> ACCEPTED ->
-	// PAID, with FORWARDED as an intermediate hop after SENT and REJECTED
-	// reachable from any pre-payment state. PAID is terminal here
+	// PAID is reached only through RecordCADPayment, with FORWARDED as an
+	// intermediate hop after SENT and REJECTED reachable from any pre-payment state. PAID is terminal here
 	// (RETURNED goes through ReturnDocumentaryCollection).
 	allowedCADTransitions := map[string]map[string]bool{
 		"SENT":      {"FORWARDED": true, "PRESENTED": true, "REJECTED": true},
 		"FORWARDED": {"PRESENTED": true, "REJECTED": true},
-		"PRESENTED": {"ACCEPTED": true, "PAID": true, "REJECTED": true},
-		"ACCEPTED":  {"PAID": true, "REJECTED": true},
+		"PRESENTED": {"ACCEPTED": true, "REJECTED": true},
+		"ACCEPTED":  {"REJECTED": true},
 	}
 	if !allowedCADTransitions[collection.Status][newStatus] {
 		return fmt.Errorf("UpdateCADStatus: invalid transition from %s to %s", collection.Status, newStatus)
@@ -2153,8 +3260,6 @@ func (c *CoffeeContract) UpdateCADStatus(ctx contractapi.TransactionContextInter
 		collection.PresentationDate = txTime.Format(time.RFC3339)
 	case "ACCEPTED":
 		collection.AcceptanceDate = txTime.Format(time.RFC3339)
-	case "PAID":
-		collection.PaymentDate = txTime.Format(time.RFC3339)
 	case "REJECTED":
 		collection.ReturnReason = notes
 	}
@@ -2188,7 +3293,7 @@ func (c *CoffeeContract) RecordCADPayment(ctx contractapi.TransactionContextInte
 	if err != nil {
 		return fmt.Errorf("failed to get MSP ID: %v", err)
 	}
-	if collectorMSP != "BanksMSP" {
+	if !isBankMSP(collectorMSP) {
 		return fmt.Errorf("unauthorized: only Banks can record a CAD payment (caller: %s)", collectorMSP)
 	}
 
@@ -2214,6 +3319,19 @@ func (c *CoffeeContract) RecordCADPayment(ctx contractapi.TransactionContextInte
 	if err != nil {
 		return fmt.Errorf("invalid amount: %v", err)
 	}
+	if err := ValidateNonEmptyString(strings.TrimSpace(paymentReference), "paymentReference", MaxIDLen); err != nil {
+		return fmt.Errorf("RecordCADPayment: %w", err)
+	}
+	if math.IsNaN(amountReceived) || math.IsInf(amountReceived, 0) || amountReceived <= 0 {
+		return fmt.Errorf("RecordCADPayment: amount received must be a finite amount greater than zero")
+	}
+	if math.Abs(amountReceived-collection.Amount) > 0.01 {
+		return fmt.Errorf("RecordCADPayment: CAD collections require full payment; received %.2f but amount due is %.2f %s", amountReceived, collection.Amount, collection.Currency)
+	}
+	actorID, err := ctx.GetClientIdentity().GetID()
+	if err != nil {
+		actorID = collectorMSP
+	}
 
 	// Get transaction timestamp
 	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
@@ -2222,10 +3340,27 @@ func (c *CoffeeContract) RecordCADPayment(ctx contractapi.TransactionContextInte
 	}
 	txTime := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
 
+	oldCollectionStatus := collection.Status
 	collection.Status = "PAID"
 	collection.PaymentDate = txTime.Format(time.RFC3339)
-	collection.Remarks = "Payment received: " + paymentReference
+	collection.PaymentReference = strings.TrimSpace(paymentReference)
+	collection.AmountReceived = amountReceived
+	collection.SettledBy = actorID
+	collection.SettledByMSP = collectorMSP
+	collection.Remarks = "Payment received: " + strings.TrimSpace(paymentReference)
 	collection.UpdatedAt = txTime
+	if collection.PermitID != "" {
+		if err := c.SettleExportPermit(ctx, collection.PermitID, fmt.Sprintf("%.2f", amountReceived)); err != nil {
+			return fmt.Errorf("RecordCADPayment: could not settle linked export permit %s: %w", collection.PermitID, err)
+		}
+	}
+	if err := c.CreateAuditLog(ctx, "RECORD_PAYMENT", "CAD", collectionID, oldCollectionStatus, "PAID", []FieldChange{
+		{FieldName: "amountReceived", OldValue: "", NewValue: fmt.Sprintf("%.2f", amountReceived), DataType: "number"},
+		{FieldName: "paymentReference", OldValue: "", NewValue: collection.PaymentReference, DataType: "string"},
+		{FieldName: "settledBy", OldValue: "", NewValue: actorID, DataType: "string"},
+	}, "CAD payment recorded against the full presented collection amount", ComplianceMetadata{UCP600Check: false}); err != nil {
+		return fmt.Errorf("RecordCADPayment: failed to create audit log: %w", err)
+	}
 
 	collectionJSON, err = json.Marshal(collection)
 	if err != nil {

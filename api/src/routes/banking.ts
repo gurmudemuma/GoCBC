@@ -5,7 +5,6 @@ import express, { Request, Response } from 'express';
 import { FabricService, isRealPaymentRow } from '../services/fabricService';
 import { LCService } from '../services/lcService';
 import { ForexService } from '../services/forexService';
-import { PaymentService } from '../services/paymentService';
 import { BlockchainSignatureService } from '../services/blockchainSignatureService';
 import { DatabaseService } from '../services/databaseService';
 import { logger } from '../utils/logger';
@@ -19,6 +18,9 @@ import { body, param } from 'express-validator';
 import { resolveDocumentPath } from '../utils/fileUtils';
 import { validateBankAccount, validateBIC } from '../utils/fieldValidation';
 import { requireServiceCharge } from '../services/serviceChargeService';
+import { CacheInvalidation } from '../services/blockchainCacheService';
+import { mirrorLinkedPaymentWorkflowState } from '../utils/paymentSettlementMirror';
+import { getBankBICByName, normalizeBankNameForComparison } from '../utils/bankDirectory';
 
 /** Field validation 2026-11-16: BIC must be 8/11 chars (ISO 9362). */
 const bicValidator = (field: string, label: string) =>
@@ -41,7 +43,6 @@ const router = express.Router();
 const fabricService = FabricService.getInstance();
 const lcService = LCService.getInstance();
 const forexService = ForexService.getInstance();
-const paymentService = PaymentService.getInstance();
 const signatureService = BlockchainSignatureService.getInstance();
 const dbService = DatabaseService.getInstance();
 
@@ -2477,7 +2478,16 @@ router.post('/lc/:lcID/amend',
  *     summary: Get all Letters of Credit
  *     tags: [Banking]
  */
-router.get('/lc', async (req, res) => {
+router.get('/lc',
+  authMiddleware,
+  requireRole([
+    'BANKS', 'BANK_ADMIN',
+    'NBE', 'NBE_ADMIN',
+    'EXPORTER',
+    'ECTA', 'ECTA_ADMIN',
+    'SHIPPING', 'SHIPPING_ADMIN'
+  ]),
+  async (req, res) => {
   try {
     let lcData: any[] = [];
     let source = 'postgresql';
@@ -2689,6 +2699,22 @@ router.get('/lc', async (req, res) => {
           discrepancies: discrepanciesByLC.get(lc.lc_id) || [],
           discrepancyResolved: false,
         }));
+
+        // LC metadata and attached document references are confidential.
+        // Exporters may query the shared endpoint, but only for the
+        // exporter identity bound to their authenticated token.
+        const authenticatedUser = (req as any).user;
+        if (authenticatedUser?.role === 'EXPORTER') {
+          const ownExporterId = String(authenticatedUser.exporterId || '').trim();
+          if (!ownExporterId) {
+            return res.status(403).json({
+              success: false,
+              error: { code: 'EXPORTER_ID_MISSING', message: 'Your exporter account is not linked to an exporter record.' },
+              timestamp: new Date().toISOString(),
+            });
+          }
+          lcData = lcData.filter((row: any) => String(row.exporterId || '').trim() === ownExporterId);
+        }
         
         // D5 (2026-11-18): reconcile the list statuses against the
         // ledger at read time. PG is only a mirror, and a settle that
@@ -2700,10 +2726,12 @@ router.get('/lc', async (req, res) => {
         let statusReconciled = false;
         let statusHealed = 0;
         let statusMismatches = 0;
+        let issueDatesHealed = 0;
         const ledgerStatuses = await fetchLedgerLcStatusMap();
         if (ledgerStatuses) {
           statusReconciled = true;
           const toHeal: Array<{ lcId: string; chainStatus: string }> = [];
+          const toHealIssueDate: Array<{ lcId: string; issueDate: string }> = [];
           for (const row of lcData) {
             const ledgerState = ledgerStatuses.get(row.lcId);
             const chainStatus = ledgerState?.status || '';
@@ -2712,6 +2740,15 @@ router.get('/lc', async (req, res) => {
               statusMismatches++;
               row.status = chainStatus; // show the ledger truth now
               toHeal.push({ lcId: row.lcId, chainStatus });
+            }
+            const ledgerIssueDate = ledgerState?.issueDate || '';
+            if (ledgerIssueDate) {
+              const ledgerTime = new Date(ledgerIssueDate).getTime();
+              const mirrorTime = row.issueDate ? new Date(row.issueDate).getTime() : NaN;
+              if (Number.isFinite(ledgerTime) && (!Number.isFinite(mirrorTime) || Math.abs(ledgerTime - mirrorTime) > 1000)) {
+                row.issueDate = ledgerIssueDate;
+                toHealIssueDate.push({ lcId: row.lcId, issueDate: ledgerIssueDate });
+              }
             }
           }
           if (toHeal.length > 0) {
@@ -2724,6 +2761,52 @@ router.get('/lc', async (req, res) => {
             );
             statusHealed = healed.filter((r) => r.status === 'fulfilled').length;
             logger.info(`[BANKING] 🔧 LC status reconciliation: ${statusMismatches} mismatched, ${statusHealed} PG rows healed to ledger status`);
+          }
+          if (toHealIssueDate.length > 0) {
+            const cappedIssueDates = toHealIssueDate.slice(0, LC_RECONCILE_HEAL_CAP);
+            const healedIssueDates = await Promise.allSettled(cappedIssueDates.map(({ lcId, issueDate }) =>
+              dbService.run(
+                `UPDATE letters_of_credit SET issue_date = $2, updated_at = NOW() WHERE lc_id = $1`,
+                [lcId, issueDate]
+              )
+            ));
+            issueDatesHealed = healedIssueDates.filter((r) => r.status === 'fulfilled').length;
+            logger.info(`[BANKING] 🔧 LC issue-date reconciliation: repaired ${issueDatesHealed} missing/stale PostgreSQL dates from Fabric`);
+          }
+        }
+
+        // QueryAllLCs is the fast-path, but legacy ledger rows and peers
+        // running an older chaincode response schema can omit issueDate
+        // from that query. For already-issued LCs, read the canonical LC
+        // directly before returning a blank date to the exporter portal.
+        const issuedLCStatuses = new Set(['ISSUED', 'AMENDED', 'FOREX_ALLOCATED', 'UTILIZED', 'PAYMENT_RELEASED', 'SETTLED']);
+        const missingIssueDateRows = lcData
+          .filter((row: any) => issuedLCStatuses.has(String(row.status || '').toUpperCase()) && !row.issueDate)
+          .slice(0, LC_RECONCILE_HEAL_CAP);
+        if (missingIssueDateRows.length > 0) {
+          const directReads = await Promise.allSettled(
+            missingIssueDateRows.map((row: any) => fabricService.getLC(row.lcId))
+          );
+          const issueDateRepairs: Array<{ lcId: string; issueDate: string }> = [];
+          directReads.forEach((read, index) => {
+            if (read.status !== 'fulfilled' || !read.value?.success || !read.value.data) return;
+            const ledgerLC: any = read.value.data;
+            const issueDate = ledgerLC.issueDate || ledgerLC.IssueDate || ledgerLC.issue_date ||
+              ledgerLC.issuedDate || ledgerLC.IssuedDate;
+            if (typeof issueDate !== 'string' || !Number.isFinite(Date.parse(issueDate))) return;
+            const row = missingIssueDateRows[index];
+            row.issueDate = issueDate;
+            issueDateRepairs.push({ lcId: row.lcId, issueDate });
+          });
+          if (issueDateRepairs.length > 0) {
+            const healed = await Promise.allSettled(issueDateRepairs.map(({ lcId, issueDate }) =>
+              dbService.run(
+                `UPDATE letters_of_credit SET issue_date = $2, updated_at = NOW() WHERE lc_id = $1`,
+                [lcId, issueDate]
+              )
+            ));
+            issueDatesHealed += healed.filter((result) => result.status === 'fulfilled').length;
+            logger.info(`[BANKING] 🔧 LC issue-date direct-read fallback: recovered ${issueDateRepairs.length} ledger dates`);
           }
         }
 
@@ -2751,6 +2834,7 @@ router.get('/lc', async (req, res) => {
           statusReconciled,
           statusHealed,
           statusMismatches,
+          issueDatesHealed,
           enriched: true,
           timestamp: new Date().toISOString(),
         });
@@ -2922,7 +3006,16 @@ router.post('/lc/resync',
  *     summary: Get all Letters of Credit (alias for /lc)
  *     tags: [Banking]
  */
-router.get('/lcs', async (req, res) => {
+router.get('/lcs',
+  authMiddleware,
+  requireRole([
+    'BANKS', 'BANK_ADMIN',
+    'NBE', 'NBE_ADMIN',
+    'EXPORTER',
+    'ECTA', 'ECTA_ADMIN',
+    'SHIPPING', 'SHIPPING_ADMIN'
+  ]),
+  async (req, res) => {
   // Alias for /lc endpoint
   try {
     const result = await fabricService.queryAllLCs();
@@ -2943,11 +3036,22 @@ router.get('/lcs', async (req, res) => {
         rejectionReason: lc.rejectionReason || ''
       }));
       
-      const lcs = dedupeById(normalizedLCs, (lc: any) => lc.LCID || lc.lcId);
+      let lcs = dedupeById(normalizedLCs, (lc: any) => lc.LCID || lc.lcId);
+      if ((req as any).user?.role === 'EXPORTER') {
+        const ownExporterId = String((req as any).user?.exporterId || '').trim().toUpperCase();
+        if (!ownExporterId) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'EXPORTER_ID_MISSING', message: 'Your exporter account is not linked to an exporter record.' },
+            timestamp: new Date().toISOString(),
+          });
+        }
+        lcs = lcs.filter((lc: any) => String(lc.exporterId || lc.ExporterID || lc.ExporterId || '').trim().toUpperCase() === ownExporterId);
+      }
       res.json({
         success: true,
         data: lcs.filter(isValidLC),
-        count: lcs.length,
+        count: lcs.filter(isValidLC).length,
         timestamp: new Date().toISOString()
       });
     } else {
@@ -2971,11 +3075,22 @@ router.get('/lcs', async (req, res) => {
           rejectionReason: lc.rejectionReason || ''
         }));
         
-        const lcs = dedupeById(normalizedLCs, (lc: any) => lc.LCID || lc.lcId);
+        let lcs = dedupeById(normalizedLCs, (lc: any) => lc.LCID || lc.lcId);
+        if ((req as any).user?.role === 'EXPORTER') {
+          const ownExporterId = String((req as any).user?.exporterId || '').trim().toUpperCase();
+          if (!ownExporterId) {
+            return res.status(403).json({
+              success: false,
+              error: { code: 'EXPORTER_ID_MISSING', message: 'Your exporter account is not linked to an exporter record.' },
+              timestamp: new Date().toISOString(),
+            });
+          }
+          lcs = lcs.filter((lc: any) => String(lc.exporterId || lc.ExporterID || lc.ExporterId || '').trim().toUpperCase() === ownExporterId);
+        }
         res.json({
           success: true,
           data: lcs.filter(isValidLC),
-          count: lcs.length,
+          count: lcs.filter(isValidLC).length,
           timestamp: new Date().toISOString()
         });
       } catch (couchError: any) {
@@ -3008,11 +3123,22 @@ router.get('/lcs', async (req, res) => {
         rejectionReason: lc.rejectionReason || ''
       }));
       
-      const lcs = dedupeById(normalizedLCs, (lc: any) => lc.LCID || lc.lcId);
+      let lcs = dedupeById(normalizedLCs, (lc: any) => lc.LCID || lc.lcId);
+      if ((req as any).user?.role === 'EXPORTER') {
+        const ownExporterId = String((req as any).user?.exporterId || '').trim().toUpperCase();
+        if (!ownExporterId) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'EXPORTER_ID_MISSING', message: 'Your exporter account is not linked to an exporter record.' },
+            timestamp: new Date().toISOString(),
+          });
+        }
+        lcs = lcs.filter((lc: any) => String(lc.exporterId || lc.ExporterID || lc.ExporterId || '').trim().toUpperCase() === ownExporterId);
+      }
       res.json({
         success: true,
         data: lcs.filter(isValidLC),
-        count: lcs.length,
+        count: lcs.filter(isValidLC).length,
         timestamp: new Date().toISOString()
       });
     } catch (couchError: any) {
@@ -3061,10 +3187,8 @@ router.get('/payments', async (req, res) => {
       return;
     }
 
-    // Without exporterId: the full payments list, paginated (2026-11-19,
-    // leftovers round — this used to 400 with "exporterId parameter is
-    // required", which also broke the PaymentDocuments tab's
-    // /banking/payments?status=PENDING call). Same {success, data, count}
+    // Without exporterId: the full payments list, paginated. Same
+    // {success, data, count}
     // shape as the filtered call, plus total/page/limit/totalPages so a
     // caller can tell the page size from the ledger total. QueryAllPayments
     // already excludes repatriation docs (chaincode seq 26); the
@@ -3111,7 +3235,16 @@ router.get('/payments', async (req, res) => {
   }
 });
 
-router.get('/lc/:lcID', authMiddleware, async (req, res) => {
+router.get('/lc/:lcID',
+  authMiddleware,
+  requireRole([
+    'BANKS', 'BANK_ADMIN',
+    'NBE', 'NBE_ADMIN',
+    'EXPORTER',
+    'ECTA', 'ECTA_ADMIN',
+    'SHIPPING', 'SHIPPING_ADMIN'
+  ]),
+  async (req, res) => {
   try {
     const { lcID } = req.params;
     
@@ -3215,6 +3348,22 @@ router.get('/lc/:lcID', authMiddleware, async (req, res) => {
       logger.info(`[BANKING] ✅ PostgreSQL query successful: buyer=${buyerData.buyerName}`);
     } else {
       logger.warn(`[BANKING] ⚠️  PostgreSQL query failed or no data found`);
+    }
+
+    // A valid bearer token does not grant an exporter access to another
+    // exporter's LC details or linked shipment documents.
+    if ((req as any).user?.role === 'EXPORTER') {
+      const ownExporterId = String((req as any).user?.exporterId || '').trim().toUpperCase();
+      const lcExporterId = String(
+        lcData?.exporterId || lcData?.ExporterID || lcData?.ExporterId || pgData?.exporter_id || ''
+      ).trim().toUpperCase();
+      if (!ownExporterId || lcExporterId !== ownExporterId) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'LC_NOT_FOUND', message: 'Letter of Credit not found.' },
+          timestamp: new Date().toISOString(),
+        });
+      }
     }
     
     // ✅ SMART FALLBACK: Use whichever succeeded
@@ -3571,160 +3720,42 @@ router.get('/forex', async (req, res) => {
   }
 });
 
-// ==================== PAYMENT DOCUMENT SUBMISSION ====================
-
-/**
- * POST /api/v1/banking/payment/:paymentID/submit-documents
- * Exporter submits shipping documents for LC compliance
- */
+// Payment document submission and examination now have one authoritative path:
+// exporters submit linked file IDs through /payments/:paymentID/documents, and
+// banks review them through /payments/:paymentID/verify.
 router.post('/payment/:paymentID/submit-documents',
   authMiddleware,
   requireRole(['BANKS', 'BANK_ADMIN']),
-  [
-    param('paymentID').notEmpty().withMessage('Payment ID is required'),
-    body('documents').isArray().withMessage('Documents array is required'),
-  ],
-  validateRequest,
-  async (req, res) => {
-    try {
-      const { paymentID } = req.params;
-      const { documents } = req.body;
-
-      const result = await fabricService.submitPaymentDocuments(paymentID, documents);
-
-      if (result.success) {
-        logger.info(`Payment documents submitted: ${paymentID}`);
-        // Audit: this chain move never wrote an audit_trail row — the
-        // audited lcService/forexService methods are never called here.
-        // Best-effort — a failed audit write must not fail the move.
-        await logAuditBestEffort(req, {
-          entityType: 'PAYMENT',
-          entityId: paymentID,
-          action: 'SUBMIT_DOCUMENTS',
-          newValue: 'DOCUMENTS_SUBMITTED',
-          blockchainTxId: result.txId || undefined,
-          metadata: { blockchainTxId: result.txId || null },
-        }, `payment ${paymentID} submit-documents`);
-
-        res.json({
-          success: true,
-          data: result.data,
-          txId: result.txId,
-          timestamp: new Date().toISOString(),
-        });
-      } else {
-        res.status(400).json({
-          success: false,
-          error: {
-            code: 'DOCUMENT_SUBMISSION_FAILED',
-            message: result.error || 'Failed to submit documents',
-          },
-          timestamp: new Date().toISOString(),
-        });
-      }
-    } catch (error) {
-      logger.error('Error submitting payment documents:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'Internal server error',
-        },
-        timestamp: new Date().toISOString(),
-      });
-    }
-  }
+  (_req, res) => res.status(410).json({
+    success: false,
+    error: {
+      code: 'DEPRECATED_DOCUMENT_SUBMISSION_ENDPOINT',
+      message: 'Banks cannot submit payment documents. The exporter submits active linked file IDs through POST /api/v1/payments/:paymentID/documents.',
+    },
+    timestamp: new Date().toISOString(),
+  }),
 );
 
-/**
- * POST /api/v1/banking/payment/:paymentID/verify-documents
- * Bank verifies submitted documents against LC terms
- */
 router.post('/payment/:paymentID/verify-documents',
   authMiddleware,
   requireRole(['BANKS', 'BANK_ADMIN']),
-  [
-    param('paymentID').notEmpty().withMessage('Payment ID is required'),
-    body('verifiedBy').notEmpty().withMessage('Verified by is required'),
-    body('comments').optional().isString(),
-  ],
-  validateRequest,
-  async (req, res) => {
-    try {
-      const { paymentID } = req.params;
-      const { verifiedBy, comments } = req.body;
-
-      const result = await fabricService.verifyPaymentDocuments(
-        paymentID,
-        verifiedBy,
-        comments || 'Documents verified against LC terms'
-      );
-
-      if (result.success) {
-        logger.info(`Payment documents verified: ${paymentID} by ${verifiedBy}`);
-        // Audit: this chain move never wrote an audit_trail row — the
-        // audited lcService/forexService methods are never called here.
-        // Best-effort — a failed audit write must not fail the move.
-        await logAuditBestEffort(req, {
-          entityType: 'PAYMENT',
-          entityId: paymentID,
-          action: 'VERIFY_DOCUMENTS',
-          newValue: 'VERIFIED',
-          blockchainTxId: result.txId || undefined,
-          metadata: { verifiedBy, blockchainTxId: result.txId || null },
-        }, `payment ${paymentID} verify-documents`);
-
-        res.json({
-          success: true,
-          data: result.data,
-          txId: result.txId,
-          timestamp: new Date().toISOString(),
-        });
-      } else {
-        // Same not-found mapping as POST /payments/:id/verify (M-9):
-        // "payment <id> does not exist" from VerifyPaymentDocuments
-        // is a 404, not a 400 chain failure.
-        if (/does not exist/i.test(result.error || '')) {
-          return res.status(404).json({
-            success: false,
-            error: {
-              code: 'PAYMENT_NOT_FOUND',
-              message: result.error || `Payment ${paymentID} does not exist`,
-            },
-            timestamp: new Date().toISOString(),
-          });
-        }
-        res.status(400).json({
-          success: false,
-          error: {
-            code: 'DOCUMENT_VERIFICATION_FAILED',
-            message: result.error || 'Failed to verify documents',
-          },
-          timestamp: new Date().toISOString(),
-        });
-      }
-    } catch (error) {
-      logger.error('Error verifying payment documents:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'Internal server error',
-        },
-        timestamp: new Date().toISOString(),
-      });
-    }
-  }
+  (_req, res) => res.status(410).json({
+    success: false,
+    error: {
+      code: 'DEPRECATED_DOCUMENT_REVIEW_ENDPOINT',
+      message: 'Use POST /api/v1/payments/:paymentID/verify so linked shipment and document evidence are revalidated before approval.',
+    },
+    timestamp: new Date().toISOString(),
+  }),
 );
-
-
 // ==================== PAYMENT METHOD-SPECIFIC ROUTES ====================
 // Added June 26, 2026 for payment method differentiation
 
 /**
  * POST /api/v1/banking/payment/initiate
  * Initiate payment with specific payment method
- * Supports: LC, CAD, TT_ADVANCE, TT_POST, ADVANCE
+ * Supports non-LC methods: CAD, TT_ADVANCE, TT_POST, ADVANCE.
+ * LC payments must originate from an exporter-delivered shipment.
  */
 router.post('/payment/initiate',
   authMiddleware,
@@ -3759,6 +3790,17 @@ router.post('/payment/initiate',
         beneficiaryAccount,
         paymentMethod,
       } = req.body;
+
+      if (String(paymentMethod || '').toUpperCase() === 'LC') {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'CANONICAL_SHIPMENT_PAYMENT_REQUIRED',
+            message: 'Banks cannot create LC payments. The exporter initiates one canonical PAY-<shipmentID> payment from a delivered shipment; review and release continue that same record.',
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
 
       // AUTO-MAPPING: Fetch contract data to auto-populate payment fields
       let autoMappedData: any = {};
@@ -4054,69 +4096,21 @@ router.post('/payment/:paymentID/receive-balance',
 );
 
 /**
- * PUT /api/v1/banking/payment/:paymentID/status
- * Update payment status (validates transition per payment method)
+ * Retired duplicate payment state mutation. Use the dedicated payment-method
+ * action so the ledger, audit record, and workflow mirror advance together.
  */
 router.put('/payment/:paymentID/status',
   authMiddleware,
   requireRole(['BANKS', 'BANK_ADMIN']),
-  [
-    param('paymentID').notEmpty().withMessage('Payment ID is required'),
-    body('status').notEmpty().withMessage('New status is required'),
-  ],
-  validateRequest,
-  async (req, res) => {
-    try {
-      const { paymentID } = req.params;
-      const { status } = req.body;
-
-      const result = await fabricService.updatePaymentStatus(paymentID, status);
-
-      if (result.success) {
-        logger.info(`Payment status updated: ${paymentID} → ${status}`);
-        // Audit: this chain move never wrote an audit_trail row — the
-        // audited lcService/forexService methods are never called here.
-        // Best-effort — a failed audit write must not fail the move.
-        await logAuditBestEffort(req, {
-          entityType: 'PAYMENT',
-          entityId: paymentID,
-          action: 'UPDATE_STATUS',
-          newValue: status,
-          blockchainTxId: result.txId || undefined,
-          metadata: { status, blockchainTxId: result.txId || null },
-        }, `payment ${paymentID} status ${status}`);
-
-        res.json({
-          success: true,
-          data: result.data,
-          txId: result.txId,
-          message: `Payment status updated to ${status}`,
-          timestamp: new Date().toISOString(),
-        });
-      } else {
-        res.status(400).json({
-          success: false,
-          error: {
-            code: 'STATUS_UPDATE_FAILED',
-            message: result.error || 'Failed to update payment status',
-          },
-          timestamp: new Date().toISOString(),
-        });
-      }
-    } catch (error) {
-      logger.error('Error updating payment status:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'Internal server error',
-        },
-        timestamp: new Date().toISOString(),
-      });
-    }
-  }
+  (_req, res) => res.status(410).json({
+    success: false,
+    error: {
+      code: 'DEPRECATED_PAYMENT_STATUS_ENDPOINT',
+      message: 'Generic payment status edits are disabled. Use the dedicated action for the current payment workflow stage.',
+    },
+    timestamp: new Date().toISOString(),
+  }),
 );
-
 /**
  * GET /api/v1/banking/payment/by-method/:method
  * Query payments by payment method
@@ -4166,191 +4160,22 @@ router.get('/payment/by-method/:method',
   }
 );
 
-// C1: never settle against a REJECTED SWIFT message. Chaincode
-// SettlePayment never looks at any SWIFT message — it only stores the
-// supplied swiftReference — so the API must check first. Same rule as
-// checkSwiftForSettle() in api/src/routes/payments.ts: resolve the
-// reference two ways (by reference, and by the messages linked to this
-// payment, so a caller cannot dodge a rejected message by supplying a
-// fresh reference). Any REJECTED message → 400 SWIFT_MESSAGE_REJECTED;
-// a failed lookup itself → 503 SWIFT_LOOKUP_FAILED (fail closed, do
-// not settle blind). The SWIFT_RECEIVED corroboration from payments.ts
-// (SWIFT_MESSAGE_NOT_FOUND) is deliberately not ported here: it needs
-// the payment's current status and stored swiftDetails, which this
-// handler does not read, and the task rule is REJECTED/lookup-only.
-async function checkSwiftForBankingSettle(
-  paymentID: string,
-  swiftReference: string,
-): Promise<{ ok: true } | { ok: false; status: number; code: string; message: string }> {
-  const byReference = await fabricService.queryChaincode('QuerySWIFTMessagesByReference', [swiftReference]);
-  if (!byReference.success) {
-    return {
-      ok: false,
-      status: 503,
-      code: 'SWIFT_LOOKUP_FAILED',
-      message: `Could not verify SWIFT message for reference ${swiftReference} on the ledger: ${byReference.error || 'query failed'}`,
-    };
-  }
-  const byPayment = await fabricService.queryChaincode('QuerySWIFTMessagesByPayment', [paymentID]);
-  if (!byPayment.success) {
-    return {
-      ok: false,
-      status: 503,
-      code: 'SWIFT_LOOKUP_FAILED',
-      message: `Could not verify SWIFT messages for payment ${paymentID} on the ledger: ${byPayment.error || 'query failed'}`,
-    };
-  }
-  const messages: any[] = [
-    ...(Array.isArray(byReference.data) ? byReference.data : []),
-    ...(Array.isArray(byPayment.data) ? byPayment.data : []),
-  ];
-  const rejected = messages.find((m: any) => (m?.status || m?.Status) === 'REJECTED');
-  if (rejected) {
-    const rejectedId = rejected.messageId || rejected.MessageID || rejected.messageID || swiftReference;
-    const reason = rejected.rejectionReason || rejected.RejectionReason;
-    return {
-      ok: false,
-      status: 400,
-      code: 'SWIFT_MESSAGE_REJECTED',
-      message: `Cannot settle payment: SWIFT message ${rejectedId} (reference ${swiftReference}) is REJECTED${reason ? `: ${reason}` : ''}`,
-    };
-  }
-  return { ok: true };
-}
-
 /**
- * POST /api/v1/banking/payment/:paymentID/settle
- * Settle payment with retention and exchange rate
+ * Retired duplicate bank settlement route. The canonical payment route owns
+ * SWIFT validation, ledger settlement, audit, signatures, and mirror updates.
  */
 router.post('/payment/:paymentID/settle',
   authMiddleware,
   requireRole(['BANKS', 'BANK_ADMIN']),
-  [
-    param('paymentID').notEmpty().withMessage('Payment ID is required'),
-    body('exchangeRate').isFloat({ gt: 0 }).withMessage('Exchange rate must be greater than 0'),
-    body('retentionRate').isFloat({ gt: 0, max: 100 })
-      .withMessage('Retention rate must be between 0 and 100'),
-    body('payingBank').notEmpty().withMessage('Paying bank is required'),
-    bicValidator('payingBankBIC', 'Paying bank BIC'),
-    body('swiftReference').notEmpty().withMessage('SWIFT reference is required'),
-    // LEG3 M-9: nbeApprovalRef is required on the /payments/:id/settle
-    // route — require it here too so the two settle routes agree. The
-    // chaincode stores it but does not require it; the API requires it
-    // because settlement without an NBE approval reference is a
-    // compliance gap. Callers updated: test/helpers/api-client.ts.
-    body('nbeApprovalRef').notEmpty().withMessage('NBE approval reference is required'),
-  ],
-  validateRequest,
-  async (req, res) => {
-    try {
-      const { paymentID } = req.params;
-      const {
-        exchangeRate,
-        retentionRate,
-        payingBank,
-        payingBankBIC,
-        swiftReference,
-        nbeApprovalRef,
-      } = req.body;
-
-      // Connect as Banks MSP since only banks can settle payments
-      await fabricService.connectAsOrg('BanksMSP');
-
-      // C1: refuse to settle against a REJECTED SWIFT message (see
-      // checkSwiftForBankingSettle above). Runs before any chain write.
-      // No SWIFT reference at all → no message to check; settle proceeds.
-      if (swiftReference) {
-        const swiftGuard = await checkSwiftForBankingSettle(paymentID, swiftReference);
-        if (!swiftGuard.ok) {
-          return res.status(swiftGuard.status).json({
-            success: false,
-            error: {
-              code: swiftGuard.code,
-              message: swiftGuard.message,
-            },
-            timestamp: new Date().toISOString(),
-          });
-        }
-      }
-
-      const result = await fabricService.settlePayment(
-        paymentID,
-        exchangeRate.toString(),
-        retentionRate.toString(),
-        payingBank,
-        payingBankBIC,
-        swiftReference,
-        nbeApprovalRef
-      );
-
-      if (result.success) {
-        logger.info(`Payment settled: ${paymentID} (SWIFT: ${swiftReference})`);
-        // Audit: this chain move never wrote an audit_trail row — the
-        // audited lcService/forexService methods are never called here.
-        // Best-effort — a failed audit write must not fail the move.
-        await logAuditBestEffort(req, {
-          entityType: 'PAYMENT',
-          entityId: paymentID,
-          action: 'SETTLE',
-          newValue: 'SETTLED',
-          blockchainTxId: result.txId || undefined,
-          metadata: { exchangeRate, retentionRate, payingBank, swiftReference, nbeApprovalRef, blockchainTxId: result.txId || null },
-        }, `payment ${paymentID} settle`);
-
-        // Settle-sig follow-up: this route's SettlePayment call never
-        // left a blockchain_signatures row — the /payments/:id/settle
-        // route records one (recordSettleSignature, leftover 2), this
-        // one did not. Record it best-effort (recordChainSignature
-        // catches internally and dedupes by txId) so a failed PG write
-        // cannot turn a committed settlement into a 500.
-        await paymentService.recordSettleSignature({
-          paymentID,
-          txId: result.txId || null,
-          signerUsername: (req as any).user?.username || 'bank_admin',
-        });
-
-        // Settle-sig follow-up: carry blockchainTxId alongside txId,
-        // top-level and under data when data is an object — the way
-        // the /payments/:id/settle route does. This route returned
-        // txId only, so the portal could not read the settle tx back
-        // from the response.
-        const settleData: any = result.data;
-        if (settleData && typeof settleData === 'object' && !Array.isArray(settleData)) {
-          settleData.blockchainTxId = result.txId || null;
-        }
-
-        res.json({
-          success: true,
-          data: settleData,
-          txId: result.txId,
-          blockchainTxId: result.txId || null,
-          message: 'Payment settled successfully',
-          timestamp: new Date().toISOString(),
-        });
-      } else {
-        res.status(400).json({
-          success: false,
-          error: {
-            code: 'SETTLEMENT_FAILED',
-            message: result.error || 'Failed to settle payment',
-          },
-          timestamp: new Date().toISOString(),
-        });
-      }
-    } catch (error) {
-      logger.error('Error settling payment:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'Internal server error',
-        },
-        timestamp: new Date().toISOString(),
-      });
-    }
-  }
+  (_req, res) => res.status(410).json({
+    success: false,
+    error: {
+      code: 'DEPRECATED_PAYMENT_SETTLEMENT_ENDPOINT',
+      message: 'Use POST /api/v1/payments/:paymentID/settle. It validates the linked MT103, forex terms, ledger state, and records the settlement consistently.',
+    },
+    timestamp: new Date().toISOString(),
+  }),
 );
-
 /**
  * POST /api/v1/banking/cad - Register documentary collection
  */
@@ -4443,7 +4268,7 @@ router.put('/cad/:collectionID/status',
   requireRole(['BANKS', 'BANK_ADMIN']),
   [
     param('collectionID').notEmpty().withMessage('Collection ID is required'),
-    body('status').isIn(['SENT', 'FORWARDED', 'PRESENTED', 'ACCEPTED', 'PAID', 'REJECTED'])
+    body('status').isIn(['SENT', 'FORWARDED', 'PRESENTED', 'ACCEPTED', 'REJECTED'])
       .withMessage('Invalid CAD status'),
   ],
   validateRequest,
@@ -4510,7 +4335,7 @@ router.post('/cad/:collectionID/payment',
   requireRole(['BANKS', 'BANK_ADMIN']), // Only the collecting bank records a CAD payment (chaincode enforces BanksMSP too)
   [
     param('collectionID').notEmpty().withMessage('Collection ID is required'),
-    body('amountReceived').isFloat({ min: 0 }).withMessage('Amount must be positive'),
+    body('amountReceived').isFloat({ gt: 0 }).withMessage('Amount must be positive'),
     body('paymentReference').notEmpty().withMessage('Payment reference is required'),
   ],
   validateRequest,
@@ -4768,12 +4593,13 @@ router.put('/consignment/:consignmentID/status',
     param('consignmentID').notEmpty().withMessage('Consignment ID is required'),
     body('status').isIn(['PERMITTED', 'SHIPPED', 'SOLD', 'SETTLED', 'OUTSTANDING'])
       .withMessage('Invalid consignment status'),
+    body('shippedValue').optional().isFloat({ gt: 0 }).withMessage('Shipped value must be greater than zero'),
   ],
   validateRequest,
   async (req, res) => {
     try {
       const { consignmentID } = req.params;
-      const { status, notes } = req.body;
+      const { status, notes, shippedValue: requestedShippedValue } = req.body;
 
       // BUG (probe 2026-11-15): the old call invoked 'UpdateConsignmentStatus',
       // which does not exist in the chaincode (consignment.go only defines
@@ -4804,11 +4630,20 @@ router.put('/consignment/:consignmentID/status',
           timestamp: new Date().toISOString(),
         });
       }
-      const shippedValue = Number(readResult.data.permitAmount);
+      const shippedValue = requestedShippedValue === undefined
+        ? Number(readResult.data.permitAmount)
+        : Number(requestedShippedValue);
       if (!Number.isFinite(shippedValue) || shippedValue <= 0) {
         return res.status(400).json({
           success: false,
           error: { code: 'CONSIGNMENT_STATUS_UPDATE_FAILED', message: 'Consignment has no permit amount to ship' },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      if (shippedValue > Number(readResult.data.permitAmount) + 0.01) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'CONSIGNMENT_VALUE_EXCEEDS_PERMIT', message: 'Shipped value cannot exceed the issued consignment permit amount' },
           timestamp: new Date().toISOString(),
         });
       }
@@ -4870,7 +4705,7 @@ router.post('/consignment/:consignmentID/payment',
   requireRole(['BANKS', 'BANK_ADMIN']),
   [
     param('consignmentID').notEmpty().withMessage('Consignment ID is required'),
-    body('amountReceived').isFloat({ min: 0 }).withMessage('Amount must be positive'),
+    body('amountReceived').isFloat({ gt: 0 }).withMessage('Amount must be positive'),
     body('paymentReference').notEmpty().withMessage('Payment reference is required'),
   ],
   validateRequest,
@@ -5165,7 +5000,7 @@ async function autoHealLCStatus(lcID: string, blockchainStatus: string): Promise
 const LC_RECONCILE_TIMEOUT_MS = 10000;
 const LC_RECONCILE_HEAL_CAP = 50;
 
-async function fetchLedgerLcStatusMap(): Promise<Map<string, { status: string; documents: string[] }> | null> {
+async function fetchLedgerLcStatusMap(): Promise<Map<string, { status: string; documents: string[]; issueDate?: string }> | null> {
   try {
     const result = await Promise.race([
       fabricService.queryAllLCs(),
@@ -5181,10 +5016,11 @@ async function fetchLedgerLcStatusMap(): Promise<Map<string, { status: string; d
       }
       return null;
     }
-    const map = new Map<string, { status: string; documents: string[] }>();
+    const map = new Map<string, { status: string; documents: string[]; issueDate?: string }>();
     for (const lc of (result as any).data) {
       const id = lc?.lcId || lc?.LCID || lc?.LcId || lc?.id || '';
       const status = lc?.status || lc?.Status || '';
+      const issueDate = lc?.issueDate || lc?.IssueDate || lc?.issue_date || '';
       const rawDocuments = lc?.documents || lc?.Documents || [];
       const documents = Array.isArray(rawDocuments)
         ? rawDocuments
@@ -5193,7 +5029,7 @@ async function fetchLedgerLcStatusMap(): Promise<Map<string, { status: string; d
               : document?.documentId || document?.documentID || document?.id || '')
             .filter((documentId: string) => typeof documentId === 'string' && documentId.length > 0)
         : [];
-      if (id && status) map.set(id, { status, documents });
+      if (id && status) map.set(id, { status, documents, issueDate: issueDate || undefined });
     }
     logger.info(`[BANKING] 🔗 LC status reconciliation: ${map.size} ledger LCs loaded`);
     return map;
@@ -5203,382 +5039,169 @@ async function fetchLedgerLcStatusMap(): Promise<Map<string, { status: string; d
   }
 }
 
-/**
- * N1 (E2E fix round): record the trace of an ExamineLCDocuments chain
- * call — PG status mirror (UTILIZED when compliant), a
- * blockchain_signatures row and an audit_trail row — mirroring the F11
- * forex-confirm fix in nbe.ts. Best-effort throughout: the ledger write
- * already landed, so a failed PG write must not turn the call into a
- * 500. Used by the examine-documents endpoint itself and by the
- * release handler's auto-examination step.
- */
-async function recordLCExaminationTrace(opts: {
-  lcID: string;
-  txId?: string | null;
-  compliant: boolean;
-  oldStatus?: string | null;
-  signerOrg?: string;
-  signerUsername?: string;
-  submittingMspId?: string;
-  ip?: string;
-}): Promise<void> {
-  const { lcID, txId, compliant, oldStatus, signerOrg, signerUsername, submittingMspId, ip } = opts;
-  const newStatus = compliant ? 'UTILIZED' : (oldStatus || null);
-  try {
-    if (compliant) {
-      await dbService.run(
-        `UPDATE letters_of_credit
-         SET status = 'UTILIZED', updated_at = NOW()
-         WHERE lc_id = $1`,
-        [lcID]
-      );
-      logger.info(`✅ PostgreSQL updated: LC ${lcID} status set to UTILIZED`);
-    }
-  } catch (dbError) {
-    logger.warn(`⚠️  Failed to mirror LC examination to PostgreSQL for ${lcID}:`, dbError);
-  }
-  try {
-    const signatureId = `SIG-${Date.now()}-${require('crypto').randomBytes(8).toString('hex')}`;
-    await dbService.run(
-      `INSERT INTO blockchain_signatures (
-        signature_id, blockchain_tx_id, entity_type, entity_id,
-        chaincode_function, signer_org, signer_username,
-        blockchain_timestamp, action_type, created_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), $8, NOW())
-      ON CONFLICT (signature_id) DO NOTHING`,
-      [
-        signatureId,
-        txId || null,
-        'LC',
-        lcID,
-        'ExamineLCDocuments',
-        submittingMspId || signerOrg || 'BanksMSP',
-        signerUsername || 'Bank Officer',
-        'DOCUMENT_EXAMINATION'
-      ]
-    );
-  } catch (sigErr: any) {
-    logger.warn(`⚠️ Failed to store LC-examination signature for ${lcID}: ${sigErr?.message}`);
-  }
-  try {
-    await dbService.run(
-      `INSERT INTO audit_trail (
-        entity_type, entity_id, action, performed_by, performed_by_org,
-        old_value, new_value, reason, metadata, ip_address, blockchain_tx_id
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-      [
-        'LC',
-        lcID,
-        'EXAMINE_DOCUMENTS',
-        signerUsername || 'Bank Officer',
-        signerOrg || 'BanksMSP',
-        oldStatus ? JSON.stringify({ status: oldStatus }) : null,
-        newStatus ? JSON.stringify({ status: newStatus }) : null,
-        compliant
-          ? 'LC documents examined: compliant with LC terms'
-          : 'LC documents examined: discrepancies found',
-        JSON.stringify({
-          lcID,
-          compliant,
-          transactionId: txId || null,
-          action: 'LC Document Examination',
-          timestamp: new Date().toISOString()
-        }),
-        ip || 'unknown',
-        txId || null
-      ]
-    );
-  } catch (auditErr: any) {
-    logger.warn(`⚠️ Failed to store LC-examination audit row for ${lcID}: ${auditErr?.message}`);
-  }
-}
-
-/**
- * FIX-2 (2026-11-19, banks-tabs-status): SHARED document-examination
- * gate — the S2 gate, extracted so both callers of ExamineLCDocuments
- * enforce the SAME rule. The chaincode checks only the LC status; it
- * cannot see the PG documents, so the gate must live in the API.
- * Rule, over active SHIPMENT documents whose IDs were submitted to the
- * LC on the ledger: a linked shipment and submitted documents are both
- * required; compliant=true -> every submitted document must be
- * verified/approved/compliant; compliant=false -> at least one submitted
- * document must have a terminal examination outcome (verified/rejected).
- * Returns { ok: true, docs } or { ok: false, status, error } with the
- * error shaped exactly like the examine-documents route used to return
- * inline (same codes/messages/hints), so existing callers keep their
- * contract. A failed gate read fails CLOSED (500), never examines
- * blind. Callers: POST /lc/:lcID/examine-documents and the
- * release-payment handler's auto-exam step (which used to invoke the
- * chaincode directly, bypassing this gate - live: LC4 released with an
- * unverified doc, tx 6c852d31..., block 12930).
- */
-async function checkLCExamineGate(
-  lcID: string,
-  compliant: boolean
-): Promise<
-  | { ok: true; docs: any[] }
-  | { ok: false; status: number; error: { code: string; message: string; hint?: string; pendingDocuments?: any[] } }
-> {
-  try {
-    const lcRow = await dbService.get(
-      `SELECT contract_id FROM letters_of_credit WHERE lc_id = $1`,
-      [lcID]
-    );
-    const gateContractId = lcRow?.contract_id || '';
-    if (!gateContractId) {
-      return {
-        ok: false,
-        status: 400,
-        error: {
-          code: 'SHIPMENT_REQUIRED',
-          message: 'Cannot examine LC documents before a shipment is registered for this contract',
-          hint: 'The exporter must create a shipment and submit its LC documents to the bank first.',
-        },
-      };
-    }
-
-    const shipments: any[] = await dbService.all(
-      `SELECT shipment_id FROM shipments WHERE contract_id = $1`,
-      [gateContractId]
-    );
-    if (shipments.length === 0) {
-      return {
-        ok: false,
-        status: 400,
-        error: {
-          code: 'SHIPMENT_REQUIRED',
-          message: 'Cannot examine LC documents before a shipment is registered for this contract',
-          hint: 'The exporter must create a shipment and submit its LC documents to the bank first.',
-        },
-      };
-    }
-
-    const ledgerLC = await fabricService.queryChaincode('ReadLC', [lcID]);
-    if (!ledgerLC.success || !ledgerLC.data) {
-      return {
-        ok: false,
-        status: 500,
-        error: {
-          code: 'EXAMINATION_GATE_ERROR',
-          message: 'Could not confirm which LC documents were submitted to the bank; try again',
-        },
-      };
-    }
-    const rawSubmittedDocuments = ledgerLC.data.documents || ledgerLC.data.Documents || [];
-    const submittedDocumentIds = Array.isArray(rawSubmittedDocuments)
-      ? rawSubmittedDocuments
-          .map((document: any) => typeof document === 'string'
-            ? document
-            : document?.documentId || document?.documentID || document?.id || '')
-          .filter((documentId: string) => typeof documentId === 'string' && documentId.length > 0)
-      : [];
-    if (submittedDocumentIds.length === 0) {
-      return {
-        ok: false,
-        status: 400,
-        error: {
-          code: 'LC_DOCUMENTS_NOT_SUBMITTED',
-          message: 'No shipment documents have been submitted to the bank for this LC',
-          hint: 'The exporter must use Submit LC Documents on the shipment before bank examination can begin.',
-        },
-      };
-    }
-
-    const docs: any[] = await dbService.all(`
-        SELECT document_id, document_type, verification_status, entity_type
-        FROM documents
-        WHERE status = 'active'
-          AND entity_type = 'SHIPMENT'
-          AND entity_id = ANY($1::text[])
-          AND document_id = ANY($2::text[])
-      `, [shipments.map((shipment: any) => shipment.shipment_id), submittedDocumentIds]);
-    if (docs.length === 0) {
-      return {
-        ok: false,
-        status: 400,
-        error: {
-          code: 'NO_DOCUMENTS_TO_EXAMINE',
-          message: 'Cannot examine documents: no documents are attached to this LC',
-          hint: 'The exporter must submit active shipment documents from the shipment workflow before bank examination can begin.',
-        },
-      };
-    }
-    const isVerifiedDoc = (d: any) => ['verified', 'approved', 'compliant'].includes(
-      String(d.verification_status || '').toLowerCase());
-    const isExaminedDoc = (d: any) => isVerifiedDoc(d) ||
-      String(d.verification_status || '').toLowerCase() === 'rejected';
-    if (compliant === true) {
-      const pending = docs.filter((d: any) => !isVerifiedDoc(d));
-      if (pending.length > 0) {
-        return {
-          ok: false,
-          status: 400,
-          error: {
-            code: 'DOCUMENTS_NOT_VERIFIED',
-            message: `Cannot mark LC compliant: ${pending.length} document(s) not yet verified (${pending.map((d: any) => d.document_type).join(', ')})`,
-            hint: 'Verify each document first (Document Examination tab \u2192 per-document Approve), then mark compliant',
-            pendingDocuments: pending.map((d: any) => ({ documentId: d.document_id, documentType: d.document_type, entityType: d.entity_type, verificationStatus: d.verification_status })),
-          },
-        };
-      }
-    } else {
-      const examined = docs.filter(isExaminedDoc);
-      if (examined.length === 0) {
-        return {
-          ok: false,
-          status: 400,
-          error: {
-            code: 'DOCUMENTS_NOT_EXAMINED',
-            message: 'Cannot record discrepancies: no attached document has been examined yet',
-            hint: 'Approve or reject at least one document first (Document Examination tab), then record the discrepancy',
-          },
-        };
-      }
-    }
-    return { ok: true, docs };
-  } catch (gateErr) {
-    logger.warn(`[LC EXAMINE] Document gate read failed for ${lcID}:`, gateErr);
-    return {
-      ok: false,
-      status: 500,
-      error: {
-        code: 'EXAMINATION_GATE_ERROR',
-        message: 'Could not verify the LC documents before examination; try again',
-      },
-    };
-  }
-}
-
-/**
- * POST /api/v1/banking/lc/:lcID/examine-documents
- * Bank examines shipping documents against LC terms (UCP 600 Article 14)
- * Workflow: After shipment, bank verifies documents comply with LC requirements
- */
+// LC document examination is handled only through the canonical payment review queue.
 router.post('/lc/:lcID/examine-documents',
+  authMiddleware,
+  requireRole(['BANKS', 'BANK_ADMIN']),
+  (_req: Request, res: Response) => res.status(410).json({
+    success: false,
+    error: {
+      code: 'DEPRECATED_LC_DOCUMENT_EXAMINATION',
+      message: 'Review the exporter-submitted payment in the Document Examination tab.',
+    },
+    timestamp: new Date().toISOString(),
+  }),
+);
+
+/**
+ * Repair a legacy bank review that is already VERIFIED on-ledger but whose
+ * canonical shipment link / LC UTILIZED transition was missed. The dedicated
+ * chaincode transaction revalidates the delivered shipment, payment, LC terms,
+ * verified document evidence, and bank identity atomically. It does not release
+ * funds; the normal release endpoint remains responsible for forex checks.
+ */
+router.post('/lc/:lcID/reconcile-verified-payment',
   authMiddleware,
   requireRole(['BANKS', 'BANK_ADMIN']),
   [
     param('lcID').notEmpty().withMessage('LC ID is required'),
-    body('compliant').isBoolean().withMessage('Compliance status is required'),
+    body('paymentID').isString().trim().notEmpty().withMessage('Payment ID is required'),
   ],
   validateRequest,
-  requireServiceCharge(async (req) => {
-    const lc = await dbService.get('SELECT exporter_id FROM letters_of_credit WHERE lc_id = $1', [req.params.lcID]);
-    return { serviceCode: 'BANK_DOCUMENT_EXAMINATION', referenceId: String(req.params.lcID), payerId: lc?.exporter_id || '' };
-  }),
   async (req: Request, res: Response) => {
     try {
-      const { lcID } = req.params;
-      const { compliant, discrepancies, examinationDate } = req.body;
+      const lcID = String(req.params.lcID).trim();
+      const paymentID = String(req.body.paymentID).trim();
       const user = (req as any).user;
-
-      logger.info(`Examining LC documents for ${lcID}`, {
-        userId: user?.sub,
-        compliant,
-        discrepancies: discrepancies || 'none',
-      });
-
-      // N1: capture the pre-examination status for the audit row
-      // (best-effort — a failed read leaves oldStatus null, not a 500).
-      let oldStatus: string | null = null;
-      try {
-        const lcBefore = await fabricService.queryChaincode('ReadLC', [lcID]);
-        if (lcBefore.success && lcBefore.data) {
-          oldStatus = lcBefore.data.Status || lcBefore.data.status || null;
-        }
-      } catch {
-        oldStatus = null;
-      }
-
-      // FIX-2: shared gate (checkLCExamineGate above) - same rule the
-      // release handler's auto-exam step now calls. Response codes and
-      // messages are unchanged from the inline gate this replaces.
-      const gate = await checkLCExamineGate(lcID, compliant);
-      if (!gate.ok) {
-        return res.status(gate.status).json({
+      if (!paymentID.startsWith('PAY-')) {
+        return res.status(409).json({
           success: false,
-          error: gate.error,
+          error: { code: 'NON_CANONICAL_PAYMENT', message: 'Only canonical PAY-<shipmentID> payments can be reconciled.' },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const shipmentID = paymentID.slice('PAY-'.length);
+
+      // Check uniqueness and the payment-to-LC relationship before invoking
+      // the ledger repair. The chaincode repeats all security-critical checks.
+      const [paymentsResult, paymentResult] = await Promise.all([
+        fabricService.queryChaincode('QueryAllPayments', []),
+        fabricService.queryChaincode('ReadPayment', [paymentID]),
+      ]);
+      if (!paymentsResult.success || !Array.isArray(paymentsResult.data) || !paymentResult.success || !paymentResult.data) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'PAYMENT_LEDGER_UNAVAILABLE', message: 'Could not verify the payment and its LC link on the ledger. No reconciliation was submitted.' },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const payment: any = paymentResult.data;
+      const paymentLcID = String(payment.lcId || payment.LCID || payment.lcID || '').trim();
+      const lcPayments = (paymentsResult.data as any[]).filter((row: any) =>
+        String(row.lcId || row.LCID || row.lcID || '').trim().toLowerCase() === lcID.toLowerCase()
+      );
+      if (lcPayments.length !== 1 || String(lcPayments[0]?.paymentId || lcPayments[0]?.PaymentID || lcPayments[0]?.paymentID || '').trim() !== paymentID || paymentLcID.toLowerCase() !== lcID.toLowerCase()) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'PAYMENT_LC_LINK_AMBIGUOUS', message: `Payment ${paymentID} must be the only ledger payment linked to LC ${lcID}.` },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      if (String(payment.status || payment.Status || '').toUpperCase() !== 'VERIFIED') {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'PAYMENT_NOT_VERIFIED', message: `Only an already VERIFIED payment can be reconciled; current status is ${payment.status || payment.Status || 'unknown'}.` },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const existingShipmentID = String(payment.shipmentId || payment.ShipmentID || payment.shipmentID || '').trim();
+      if (existingShipmentID && existingShipmentID !== shipmentID) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'PAYMENT_SHIPMENT_CONFLICT', message: `Payment ${paymentID} is already linked to shipment ${existingShipmentID}.` },
           timestamp: new Date().toISOString(),
         });
       }
 
-      const result = await fabricService.invokeChaincode('ExamineLCDocuments', [
-        lcID,
-        compliant.toString(),
-        discrepancies || '',
-        examinationDate || new Date().toISOString(),
-        user?.org || 'BANK',
-      ]);
-
-      if (result.success) {
-        logger.info(`✅ LC documents examined: ${lcID}, compliant: ${compliant}`);
-
-        // N1: the old handler returned data:null, no txId, and wrote no
-        // blockchain_signatures / audit_trail row — the examination left
-        // no trace. Mirror the F11 forex-confirm fix: PG status mirror
-        // plus signature + audit rows (best-effort, never a 500).
-        await recordLCExaminationTrace({
-          lcID,
-          txId: result.txId,
-          compliant,
-          oldStatus,
-          signerOrg: user?.org,
-          signerUsername: user?.username,
-          submittingMspId: result.submittingMspId,
-          ip: req.ip,
-        });
-
-        // In-app notification (persisted feed + live WS broadcast).
-        // Document examination previously emitted nothing, so another
-        // bank user never heard about it live. Utilisation is covered
-        // by the forex_utilised emit on POST /forex/utilize.
-        await notificationService.emitWorkflowEvent({
-          type: 'lc_examined',
-          title: `Letter of Credit ${lcID} documents examined`,
-          message: compliant
-            ? `Letter of Credit ${lcID} documents comply with the LC terms.`
-            : `Letter of Credit ${lcID} documents have discrepancies: ${discrepancies || 'see examination record'}.`,
-          entityType: 'lc', entityId: lcID, severity: compliant ? 'success' : 'warning',
-          roles: ['BANKS'], lcId: lcID,
-          actionUrl: '/portals/exporter?tab=contracts',
-          actionUrls: { BANKS: '/portals/banks?tab=contracts' },
-        });
-
-        res.json({
-          success: true,
-          data: result.data,
-          txId: result.txId,
-          message: compliant ? 'Documents comply with LC terms' : 'Discrepancies found in documents',
-          timestamp: new Date().toISOString(),
-        });
-      } else {
-        res.status(400).json({
+      const result = await fabricService.invokeChaincode(
+        'ReconcileVerifiedPaymentForRelease',
+        [lcID, paymentID, shipmentID],
+        'BanksMSP',
+      );
+      if (!result.success) {
+        logger.warn(`[BANKING] Legacy verified-payment reconciliation rejected for ${paymentID}: ${result.error}`);
+        const invokeError = String(result.error || 'Ledger validation rejected this reconciliation.');
+        const chaincodeUpgradeRequired = /unknown transaction|transaction.{0,80}(not found|unknown)|function.{0,80}not found/i.test(invokeError);
+        return res.status(chaincodeUpgradeRequired ? 503 : 409).json({
           success: false,
           error: {
-            code: 'EXAMINATION_FAILED',
-            message: result.error || 'Failed to examine documents',
+            code: chaincodeUpgradeRequired ? 'CHAINCODE_UPGRADE_REQUIRED' : 'PAYMENT_RECONCILIATION_REJECTED',
+            message: chaincodeUpgradeRequired
+              ? 'The connected Fabric chaincode does not expose the verified-payment reconciliation operation yet. Deploy the updated coffee chaincode, then retry this bank action.'
+              : invokeError,
           },
           timestamp: new Date().toISOString(),
         });
       }
-    } catch (error) {
-      logger.error('Error examining LC documents:', error);
-      res.status(500).json({
+
+      const repairedPaymentResult = await fabricService.queryChaincode('ReadPayment', [paymentID]);
+      const repairedLCResult = await fabricService.queryChaincode('ReadLC', [lcID]);
+      const repairedPayment: any = repairedPaymentResult.success ? repairedPaymentResult.data : null;
+      const repairedLC: any = repairedLCResult.success ? repairedLCResult.data : null;
+      const canonicalLink = String(repairedPayment?.shipmentId || repairedPayment?.ShipmentID || '').trim();
+      if (canonicalLink !== shipmentID || String(repairedLC?.status || repairedLC?.Status || '').toUpperCase() !== 'UTILIZED') {
+        logger.error(`[BANKING] Reconciliation transaction succeeded but authoritative follow-up read did not confirm ${paymentID}/${lcID}.`);
+        return res.status(503).json({
+          success: false,
+          error: { code: 'RECONCILIATION_CONFIRMATION_UNAVAILABLE', message: 'The ledger transaction was accepted, but its updated payment and LC could not yet be confirmed. Refresh the release queue before retrying.' },
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      try {
+        await dbService.run(
+          `UPDATE payments
+              SET shipment_id = CASE WHEN shipment_id IS NULL OR BTRIM(shipment_id) = '' THEN $2 ELSE shipment_id END,
+            WHERE payment_id = $1
+              AND (shipment_id IS NULL OR BTRIM(shipment_id) = '' OR shipment_id = $2)`,
+          [paymentID, shipmentID],
+        );
+      } catch (mirrorError) {
+        logger.warn(`[BANKING] Ledger reconciliation succeeded but payment shipment mirror update failed for ${paymentID}:`, mirrorError);
+      }
+      await mirrorLinkedPaymentWorkflowState(paymentID, repairedPayment, fabricService, dbService, logger);
+      await logAuditBestEffort(req, {
+        entityType: 'PAYMENT',
+        entityId: paymentID,
+        action: 'RECONCILE_VERIFIED_PAYMENT_FOR_RELEASE',
+        newValue: 'VERIFIED / LC UTILIZED',
+        blockchainTxId: result.txId || undefined,
+        metadata: { lcID, paymentID, shipmentID, fundsReleased: false, blockchainTxId: result.txId || null },
+      }, `verified payment ${paymentID} reconciliation`);
+
+      logger.info(`[BANKING] Reconciled already-verified payment ${paymentID} with LC ${lcID}; no funds were released`, { userId: user?.sub, txId: result.txId });
+      return res.json({
+        success: true,
+        data: { lcID, paymentID, shipmentID, paymentStatus: 'VERIFIED', lcStatus: 'UTILIZED', nbeSnapshotsValidated: true, fundsReleased: false, txId: result.txId || null },
+        message: 'The existing verified review is linked to its delivered shipment and LC, with the original NBE allocation snapshots validated. Continue with Payment Release after refreshing the queue.',
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error: any) {
+      logger.error('[BANKING] Failed to reconcile a verified payment with its LC:', error);
+      return res.status(500).json({
         success: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'Internal server error',
-        },
+        error: { code: 'PAYMENT_RECONCILIATION_FAILED', message: error?.message || 'Failed to reconcile the verified payment.' },
         timestamp: new Date().toISOString(),
       });
     }
-  }
+  },
 );
 
 /**
  * POST /api/v1/banking/lc/:lcID/release-payment
- * Bank releases payment to exporter after document compliance (UCP 600 Article 7)
- * Workflow: Final step - bank transfers funds via SWIFT after all checks pass
+ * Bank releases the verified exporter payment after document review. This
+ * creates a linked MT103 draft; the SWIFT workflow must settle that message
+ * before the bank records the final payment settlement.
  */
 router.post('/lc/:lcID/release-payment',
   authMiddleware,
@@ -5587,13 +5210,25 @@ router.post('/lc/:lcID/release-payment',
     param('lcID').notEmpty().withMessage('LC ID is required'),
     body('amount').notEmpty().withMessage('Payment amount is required'),
     body('currency').notEmpty().withMessage('Currency is required'),
+    body('paymentID').optional().isString().trim().notEmpty().withMessage('Payment ID cannot be empty'),
   ],
   validateRequest,
   async (req: Request, res: Response) => {
     try {
       const { lcID } = req.params;
-      const { amount, currency, paymentDate } = req.body;
+      const { amount, currency, paymentDate, paymentID } = req.body;
       const user = (req as any).user;
+
+      if (!paymentID || typeof paymentID !== 'string' || !paymentID.trim()) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'EXPORTER_PAYMENT_REQUIRED',
+            message: 'Release must continue the exporter-initiated payment linked to this LC. Ask the exporter to initiate the payment first; LC-only payment creation is disabled.',
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
 
       logger.info(`Releasing payment for LC ${lcID}`, {
         userId: user?.sub,
@@ -5601,150 +5236,211 @@ router.post('/lc/:lcID/release-payment',
         currency,
       });
 
-      // FIX-2 (2026-11-19): the old M-4 "document verification" block
-      // that lived here is REMOVED - it could never block a release.
-      // (1) Its fallback query matched CONTRACT/LC rows with NO entity
-      // filter, so any contract docs in the DB satisfied it, even for
-      // an LC with no documents of its own. (2) When zero docs were
-      // verified it only logged "ALLOWING FOR TEST" and continued.
-      // Live consequence: LC4 released with an unverified doc
-      // (tx 6c852d31..., block 12930) while the examine endpoint would
-      // have 400d. The real gate is the shared checkLCExamineGate,
-      // now called at the auto-exam step below (FOREX_ALLOCATED only)
-      // - the same rule as examine-documents: zero attached docs ->
-      // refuse; any doc unverified -> refuse 400
-      // DOCUMENT_EXAMINATION_FAILED. The status read below is kept:
-      // lcStatus (PG first, chain fallback) is reused by the
-      // auto-examination step, and the ledger status is auto-healed
-      // into PG.
-      let lcStatus: string | null = null;
-      try {
-        const { DatabaseService } = await import('../services/databaseService');
-        const db = DatabaseService.getInstance();
-
-        // Check PostgreSQL status first (source of truth for corrected states)
-        const pgLcRow = await db.get(
-          `SELECT status FROM letters_of_credit WHERE lc_id = $1`,
-          [lcID]
-        );
-
-        if (pgLcRow && pgLcRow.status) {
-          lcStatus = pgLcRow.status;
-          logger.info(`Using PostgreSQL LC status: ${lcStatus} for ${lcID}`);
-        } else {
-          // Fallback to blockchain if not in PostgreSQL
-          const lcResult = await fabricService.queryChaincode('ReadLC', [lcID]);
-          if (lcResult.success && lcResult.data) {
-            const lc = lcResult.data;
-            lcStatus = lc.Status || lc.status || null;
-            logger.info(`Using blockchain LC status: ${lcStatus} for ${lcID}`);
-          }
-        }
-
-        // Auto-heal: Sync PostgreSQL with blockchain status
-        const lcResult = await fabricService.queryChaincode('ReadLC', [lcID]);
-        if (lcResult.success && lcResult.data) {
-          const lc = lcResult.data;
-          await autoHealLCStatus(lcID, lc.Status || lc.status);
-        }
-      } catch (statusErr) {
-        logger.warn(`Non-fatal: LC status read failed for payment ${lcID}:`, statusErr);
-        // Continue - a null lcStatus skips the auto-exam step and
-        // ReleaseLCPayment still fails honestly unless UTILIZED.
-      }
-
-      // N1: run the document examination as part of the release
-      // itself. ReleaseLCPayment requires the LC to be UTILIZED and
-      // only ExamineLCDocuments sets UTILIZED, but nothing in the
-      // API/portal chain ever ran examine — so the first release
-      // attempt always 400'd PAYMENT_RELEASE_FAILED and only recovered
-      // via a manual examine-documents call. The shared gate above verified every attached document, so a compliant
-      // examination here is the same verdict, not a weaker one.
-      // The chaincode gate is NOT touched: an LC in any other state
-      // (REQUESTED, APPROVED, ISSUED, PAYMENT_RELEASED, ...) skips
-      // this step and ReleaseLCPayment still fails honestly, and a
-      // failed examination aborts the release instead of proceeding.
-      // MERGE 2026-11-18: ExamineLCDocuments was narrowed by the
-      // user's line (bd1825c8) to FOREX_ALLOCATED only — an ISSUED LC
-      // must allocate forex first (ISSUED -> FOREX_ALLOCATED) before
-      // it can be examined, so the auto-exam is only invoked for
-      // FOREX_ALLOCATED. An ISSUED LC reaching release skips this
-      // step and ReleaseLCPayment fails honestly (it requires
-      // UTILIZED). Do NOT re-widen the gate here.
-      let autoExamined = false;
-      let examinationTxId: string | null = null;
-      if (lcStatus === 'FOREX_ALLOCATED') {
-        logger.info(`LC ${lcID} is ${lcStatus}: running document examination as part of release`);
-        // FIX-2: run the SAME document gate the examine-documents
-        // endpoint enforces before the chaincode can examine. The
-        // chaincode checks status only, so without this the release
-        // endpoint auto-examined (and released) LCs with unverified
-        // documents. Zero docs or any unverified doc -> 400
-        // DOCUMENT_EXAMINATION_FAILED naming the docs; a failed gate
-        // read fails closed (500), never examines blind.
-        const gate = await checkLCExamineGate(lcID, true);
-        if (!gate.ok) {
-          if (gate.status === 500) {
-            return res.status(500).json({
-              success: false,
-              error: gate.error,
-              timestamp: new Date().toISOString(),
-            });
-          }
-          logger.warn(`Payment release ${lcID} blocked by document gate: ${gate.error.code} - ${gate.error.message}`);
-          return res.status(400).json({
-            success: false,
-            error: {
-              code: 'DOCUMENT_EXAMINATION_FAILED',
-              message: gate.error.message,
-              hint: gate.error.hint || 'Bank must examine the shipping documents (POST /banking/lc/:lcID/examine-documents) before payment release',
-              gateCode: gate.error.code,
-              ...(gate.error.pendingDocuments ? { pendingDocuments: gate.error.pendingDocuments } : {}),
-            },
-            timestamp: new Date().toISOString(),
-          });
-        }
-        const examResult = await fabricService.invokeChaincode('ExamineLCDocuments', [
-          lcID,
-          'true',
-          '',
-          new Date().toISOString(),
-          user?.org || 'BANK',
-        ]);
-        if (!examResult.success) {
-          logger.warn(`Payment release ${lcID} blocked: auto-examination failed: ${examResult.error}`);
-          return res.status(400).json({
-            success: false,
-            error: {
-              code: 'DOCUMENT_EXAMINATION_FAILED',
-              message: examResult.error || 'Document examination failed; payment cannot be released',
-              hint: 'Bank must examine the shipping documents (POST /banking/lc/:lcID/examine-documents) before payment release'
-            },
-            timestamp: new Date().toISOString(),
-          });
-        }
-        autoExamined = true;
-        examinationTxId = examResult.txId || null;
-        await recordLCExaminationTrace({
-          lcID,
-          txId: examResult.txId,
-          compliant: true,
-          oldStatus: lcStatus,
-          signerOrg: user?.org,
-          signerUsername: user?.username,
-          submittingMspId: examResult.submittingMspId,
-          ip: req.ip,
+      // Use the ledger as the authority before deciding whether this is
+      // ready for release. A stale PostgreSQL status must never trigger a
+      // second examination or permit a duplicate payment record.
+      let lcStatus: string;
+      const lcLedgerResult = await fabricService.queryChaincode('ReadLC', [lcID]);
+      if (!lcLedgerResult.success || !lcLedgerResult.data) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'LC_STATUS_UNAVAILABLE', message: `Could not verify LC ${lcID} on the ledger; payment was not released.` },
+          timestamp: new Date().toISOString(),
         });
-        logger.info(`✅ LC ${lcID} auto-examined as part of release (tx ${examinationTxId})`);
+      }
+      lcStatus = String((lcLedgerResult.data as any).status || (lcLedgerResult.data as any).Status || '').toUpperCase();
+      if (!lcStatus) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'LC_STATUS_UNAVAILABLE', message: `LC ${lcID} has no readable ledger status; payment was not released.` },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      await autoHealLCStatus(lcID, lcStatus);
+
+      // Continue the exporter's payment through document review, release,
+      // SWIFT settlement, and NBE reconciliation as one canonical record.
+      const allPayments = await fabricService.queryChaincode('QueryAllPayments', []);
+      if (!allPayments.success || !Array.isArray(allPayments.data)) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'PAYMENT_LOOKUP_UNAVAILABLE', message: 'Could not check for an existing payment linked to this LC; release was not submitted.' },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const lcPayments = (allPayments.data as any[]).filter((payment: any) =>
+        String(payment.lcId || payment.LCID || payment.lcID || '').trim().toLowerCase() === lcID.trim().toLowerCase()
+      );
+      if (lcPayments.length !== 1) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: lcPayments.length === 0 ? 'PAYMENT_NOT_LINKED_TO_LC' : 'MULTIPLE_LC_PAYMENTS',
+            message: lcPayments.length === 0
+              ? `No exporter payment is linked to LC ${lcID}; initiate the shipment payment before release.`
+              : `LC ${lcID} has ${lcPayments.length} linked payments. Resolve duplicate records before release.`,
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const selectedPayment = lcPayments.find((payment: any) =>
+        String(payment.paymentId || payment.PaymentID || payment.paymentID || '').trim() === String(paymentID).trim()
+      );
+      if (!selectedPayment) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'PAYMENT_NOT_LINKED_TO_LC', message: `Payment ${paymentID} is not linked to LC ${lcID}.` },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const linkedShipmentID = String(selectedPayment.shipmentId || selectedPayment.ShipmentID || '').trim();
+      if (!linkedShipmentID || String(paymentID).trim() !== `PAY-${linkedShipmentID}`) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'PAYMENT_SHIPMENT_LINK_MISSING',
+            message: `Payment ${paymentID} is not linked to its canonical exporter shipment payment. Have the exporter initiate the payment from the delivered shipment.`,
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const paymentStatus = String(selectedPayment.status || selectedPayment.Status || '').toUpperCase();
+      if (paymentStatus !== 'VERIFIED') {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'PAYMENT_NOT_VERIFIED', message: `Payment ${paymentID} must be VERIFIED before release; current status is ${paymentStatus || 'unknown'}.` },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const paymentLCID = String(selectedPayment.lcId || selectedPayment.LCID || selectedPayment.lcID || '').trim();
+      if (paymentLCID.toLowerCase() !== lcID.trim().toLowerCase() ||
+        Math.abs(Number(selectedPayment.amount || selectedPayment.Amount) - Number(amount)) > 0.01 ||
+        String(selectedPayment.currency || selectedPayment.Currency || '').toUpperCase() !== String(currency).toUpperCase()) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'PAYMENT_TERMS_MISMATCH', message: `Amount or currency does not match verified payment ${paymentID}.` },
+          timestamp: new Date().toISOString(),
+        });
       }
 
-      const result = await fabricService.invokeChaincode('ReleaseLCPayment', [
+      // Document examination is an explicit bank action with its own
+      // decision and audit trail. Release accepts only an already UTILIZED LC.
+      if (lcStatus !== 'UTILIZED') {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'LC_NOT_READY_FOR_PAYMENT_RELEASE',
+            message: `LC ${lcID} must be UTILIZED after bank document review before releasing linked payment ${paymentID}; current status is ${lcStatus}.`,
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      const ledgerLC = lcLedgerResult.data as any;
+      const linkedContractID = String(ledgerLC.contractId || ledgerLC.ContractID || '').trim();
+      if (!linkedContractID) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'LC_CONTRACT_LINK_MISSING', message: `LC ${lcID} has no linked contract from which to verify its buyer and exporter banks.` },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const contractResult = await fabricService.queryChaincode('ReadSalesContract', [linkedContractID]);
+      if (!contractResult.success || !contractResult.data) {
+        return res.status(503).json({
+          success: false,
+          error: { code: 'LC_CONTRACT_UNAVAILABLE', message: `Could not read contract ${linkedContractID} to verify the payment's sending and receiving banks.` },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const linkedContract = contractResult.data as any;
+      const contractPayingBank = String(linkedContract.buyerBank || linkedContract.BuyerBank || '').trim();
+      const lcPayingBank = String(ledgerLC.issuingBank || ledgerLC.IssuingBank || '').trim();
+      if (contractPayingBank && lcPayingBank &&
+        normalizeBankNameForComparison(contractPayingBank) !== normalizeBankNameForComparison(lcPayingBank)) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'LC_ISSUING_BANK_MISMATCH', message: `Contract buyer bank (${contractPayingBank}) does not match LC issuing bank (${lcPayingBank}). Correct the LC bank details before release.` },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const payingBankName = contractPayingBank || lcPayingBank;
+      const receivingBankName = String(
+        selectedPayment.receivingBank || selectedPayment.ReceivingBank ||
+        linkedContract.exporterBank || linkedContract.ExporterBank ||
+        ledgerLC.advisingBank || ledgerLC.AdvisingBank || ''
+      ).trim();
+      if (!payingBankName || !receivingBankName) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'PAYMENT_COUNTERPARTY_BANK_MISSING',
+            message: `Payment ${paymentID} needs the contract's buyer issuing bank and exporter receiving bank before release. No bank defaults were applied.`,
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      if (normalizeBankNameForComparison(payingBankName) === normalizeBankNameForComparison(receivingBankName)) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'PAYMENT_BANKS_MUST_DIFFER',
+            message: `The buyer's paying bank and exporter's receiving bank are both recorded as ${payingBankName}. Correct the linked contract or beneficiary bank details before release.`,
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const payingBankBIC = getBankBICByName(payingBankName);
+      if (!payingBankBIC) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'PAYING_BANK_BIC_UNAVAILABLE',
+            message: `No verified BIC is configured for buyer bank ${payingBankName}; payment was not released.`,
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const receivingBankBIC = String(
+        selectedPayment.receivingBankBic || selectedPayment.ReceivingBankBIC ||
+        selectedPayment.receivingBankBIC || ''
+      ).trim().toUpperCase();
+      if (!/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(receivingBankBIC)) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'RECEIVING_BANK_BIC_MISSING',
+            message: `Payment ${paymentID} has no valid BIC for exporter receiving bank ${receivingBankName}; payment was not released.`,
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const expectedReceivingBIC = getBankBICByName(receivingBankName);
+      if (expectedReceivingBIC && receivingBankBIC.slice(0, 8) !== expectedReceivingBIC.slice(0, 8)) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'RECEIVING_BANK_BIC_MISMATCH',
+            message: `Payment BIC ${receivingBankBIC} does not match exporter receiving bank ${receivingBankName} (${expectedReceivingBIC}); payment was not released.`,
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      let swiftMessageReady = false;
+      let swiftMessageID: string | null = null;
+      let swiftReference: string | null = null;
+      let swiftPreparationIssue: string | null = null;
+      const releaseDate = paymentDate || new Date().toISOString();
+      const releasedPaymentID = paymentID;
+      const result = await fabricService.invokeChaincode('ReleasePaymentForLC', [
         lcID,
+        paymentID,
         amount.toString(),
         currency,
-        paymentDate || new Date().toISOString(),
-        user?.org || 'BANK',
-      ]);
+        releaseDate,
+        payingBankName,
+      ], 'BanksMSP');
 
       if (result.success) {
         logger.info(`✅ Payment released for LC ${lcID}: ${currency} ${amount}`);
@@ -5764,36 +5460,64 @@ router.post('/lc/:lcID/release-payment',
             [lcID]
           );
           logger.info(`✅ PostgreSQL updated: LC ${lcID} status set to PAYMENT_RELEASED`);
-          // Audit: this chain move never wrote an audit_trail row — the
-          // audited lcService/forexService methods are never called here.
-          // Best-effort — a failed audit write must not fail the move.
-          await logAuditBestEffort(req, {
-            entityType: 'LC',
-            entityId: lcID,
-            action: 'RELEASE_PAYMENT',
-            newValue: 'PAYMENT_RELEASED',
-            blockchainTxId: result.txId || undefined,
-            metadata: { amount, currency, examinationTxId, blockchainTxId: result.txId || null },
-          }, `lc ${lcID} release-payment`);
+        } catch (pgErr) {
+          pgMirrorFailed = true;
+          logger.error(`Payment release landed on-chain but the PG mirror failed for LC ${lcID}:`, pgErr);
+        }
 
-          // ✅ AUTO-CREATE MT103 SWIFT MESSAGE when payment is released
-          try {
-            logger.info(`[PAYMENT RELEASE] Auto-creating MT103 SWIFT message for LC ${lcID}...`);
+        // Audit and MT103 preparation are independent of PostgreSQL status
+        // mirroring. A database outage must not block the next ledger step.
+        await logAuditBestEffort(req, {
+          entityType: 'LC',
+          entityId: lcID,
+          action: 'RELEASE_PAYMENT',
+          newValue: 'PAYMENT_RELEASED',
+          blockchainTxId: result.txId || undefined,
+          metadata: { amount, currency, paymentID: releasedPaymentID, blockchainTxId: result.txId || null },
+        }, `lc ${lcID} release-payment`);
+
+        // ✅ AUTO-CREATE MT103 SWIFT MESSAGE when payment is released
+        try {
+          logger.info(`[PAYMENT RELEASE] Auto-creating MT103 SWIFT message for LC ${lcID}...`);
             
             // Generate SWIFT message ID
             const messageID = `MT103-${lcID}-${Date.now()}`;
-            const swiftReference = `PAY-${lcID.substring(0, 12)}-${Date.now().toString().substring(-8)}`;
+            // Chaincode limits SWIFT references to 16 alphanumeric characters.
+            swiftReference = `PAY${lcID.replace(/[^a-zA-Z0-9]/g, '').slice(-5)}${Date.now().toString().slice(-8)}`;
+
+            const releasedPayment = await fabricService.queryChaincode('ReadPayment', [releasedPaymentID]);
+            if (!releasedPayment.success || !releasedPayment.data) {
+              throw new Error(`Released payment ${releasedPaymentID} could not be read to prepare its MT103: ${releasedPayment.error || 'ledger read failed'}`);
+            }
+            const paymentRecord = releasedPayment.data as any;
+            const receiverBIC = String(paymentRecord.receivingBankBic || paymentRecord.ReceivingBankBIC || '').trim().toUpperCase();
+            if (!/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(receiverBIC)) {
+              throw new Error(`Payment ${releasedPaymentID} has no valid exporter receiving bank BIC. Correct the payment bank details before creating its MT103.`);
+            }
             
-            // Get LC and contract data for MT103 fields
-            const lcData = await dbService.get(
-              'SELECT exporter_id, contract_id FROM letters_of_credit WHERE lc_id = $1',
-              [lcID]
-            );
-            
-            const contract = lcData ? await dbService.get(
-              'SELECT buyer_id, exporter_bank FROM contracts WHERE contract_id = $1',
-              [lcData.contract_id]
-            ) : null;
+            // Read the ordering customer and beneficiary from the ledger
+            // records already bound to this shipment payment. SWIFT setup
+            // must keep working when PostgreSQL is unavailable.
+            const contractID = String(paymentRecord.contractId || paymentRecord.ContractID || '').trim();
+            const contractRead = contractID
+              ? await fabricService.queryChaincode('ReadSalesContract', [contractID])
+              : null;
+            if (!contractRead?.success || !contractRead.data) {
+              throw new Error(`Contract ${contractID || '(missing)'} could not be read from the ledger to prepare the MT103.`);
+            }
+            const contractRecord = contractRead.data as any;
+            const orderingCustomer = String(
+              contractRecord.buyerName || contractRecord.BuyerName || contractRecord.buyerId || contractRecord.BuyerID || '',
+            ).trim();
+            const beneficiary = String(
+              paymentRecord.beneficiaryName || paymentRecord.BeneficiaryName || paymentRecord.exporterId || paymentRecord.ExporterID || '',
+            ).trim();
+            const beneficiaryAccount = String(
+              paymentRecord.beneficiaryAccount || paymentRecord.BeneficiaryAccount || '',
+            ).trim();
+            if (!orderingCustomer || !beneficiary || !beneficiaryAccount) {
+              throw new Error(`Payment ${releasedPaymentID} or contract ${contractID} is missing the ordering customer or beneficiary bank details required for its MT103.`);
+            }
             
             // B10: the real chaincode function is CreateMT103_Payment
             // (chaincodes/coffee/swift.go:536), NOT
@@ -5804,24 +5528,19 @@ router.post('/lc/:lcID/release-payment',
             // swiftRef, senderBIC, receiverBIC, paymentID,
             // orderingCustomer, beneficiary, beneficiaryAccount,
             // amountStr, currency, valueDate, remittanceInfo,
-            // chargeCode. ReleaseLCPayment creates the payment
-            // on-ledger with the deterministic ID "PAY_<lcID>"
-            // (chaincodes/coffee/banking.go), so that is the
-            // paymentID. Beneficiary account: the exporters table
-            // has no bank-account column, so '' (same as the manual
-            // MT103 route when absent). Charge code: 'SHA', the
-            // manual route's default (valid: OUR/SHA/BEN).
-            const paymentID = `PAY_${lcID}`;
+            // chargeCode. The exporter payment already exists on-ledger,
+            // and these counterparty details come from its linked contract
+            // and payment record. Charge code: 'SHA' (valid: OUR/SHA/BEN).
             // Create MT103 via chaincode
             const mt103Result = await fabricService.invokeChaincode('CreateMT103_Payment', [
               messageID,
               swiftReference,
-              'CBEETAAAXXX', // Sender BIC (CBE Ethiopia)
-              contract?.exporter_bank || 'UNKNOWN', // Receiver BIC (beneficiary's bank)
-              paymentID,
-              contract?.buyer_id || 'Buyer', // Ordering customer
-              lcData?.exporter_id || 'Exporter', // Beneficiary
-              '', // Beneficiary account (not stored in PG)
+              payingBankBIC, // Sender BIC for the buyer's LC issuing bank
+              receiverBIC,
+              releasedPaymentID,
+              orderingCustomer,
+              beneficiary,
+              beneficiaryAccount,
               amount.toString(),
               currency || 'USD',
               new Date().toISOString().slice(0, 10), // Value date (today)
@@ -5830,6 +5549,8 @@ router.post('/lc/:lcID/release-payment',
             ], 'BanksMSP');
 
             if (mt103Result.success) {
+              swiftMessageID = messageID;
+              swiftMessageReady = true;
               logger.info(`✅ MT103 SWIFT message auto-created: ${messageID} for LC ${lcID}`);
 
               // Link the message to the LC (best-effort, like the
@@ -5839,6 +5560,11 @@ router.post('/lc/:lcID/release-payment',
               } catch (linkErr: any) {
                 logger.warn(`⚠️ Could not link MT103 ${messageID} to LC ${lcID}:`, linkErr?.message || linkErr);
               }
+              try {
+                await fabricService.invokeChaincode('LinkSWIFTMessageToPayment', [messageID, releasedPaymentID], 'BanksMSP');
+              } catch (linkErr: any) {
+                logger.warn(`⚠️ Could not link MT103 ${messageID} to payment ${releasedPaymentID}:`, linkErr?.message || linkErr);
+              }
 
               // Log audit trail
               await logAuditBestEffort(req, {
@@ -5846,7 +5572,7 @@ router.post('/lc/:lcID/release-payment',
                 entityId: messageID,
                 action: 'CREATE',
                 blockchainTxId: mt103Result.txId || undefined,
-                metadata: { messageType: 'MT103', lcID, swiftReference, amount, currency, autoCreated: true },
+                metadata: { messageType: 'MT103', lcID, paymentID: releasedPaymentID, swiftReference, amount, currency, autoCreated: true },
               }, `swift message ${messageID} auto-create MT103`);
               
               // Send notification
@@ -5855,26 +5581,28 @@ router.post('/lc/:lcID/release-payment',
                 title: `SWIFT MT103 Payment Message Created`,
                 message: `Payment message ${messageID} (MT103) created for LC ${lcID} - ${currency} ${Number(amount).toLocaleString()}`,
                 entityType: 'swift', entityId: messageID, severity: 'success',
-                roles: ['BANKS', 'EXPORTER'], exporterId: lcData?.exporter_id, lcId: lcID,
+                roles: ['BANKS', 'EXPORTER'], exporterId: paymentRecord.exporterId || paymentRecord.ExporterID, lcId: lcID,
               });
             } else {
               logger.warn(`⚠️ MT103 auto-creation failed for LC ${lcID}: ${mt103Result.error}`);
+              swiftPreparationIssue = mt103Result.error || 'MT103 auto-creation failed';
             }
-          } catch (swiftErr: any) {
-            // Don't fail the payment release if SWIFT creation fails
-            logger.warn(`⚠️ MT103 auto-creation error for LC ${lcID}:`, swiftErr?.message || swiftErr);
-          }
-
-        } catch (pgErr) {
-          pgMirrorFailed = true;
-          logger.error(`Payment release landed on-chain but the PG mirror failed for LC ${lcID}:`, pgErr);
+        } catch (swiftErr: any) {
+          // Don't fail the payment release if SWIFT creation fails
+          swiftPreparationIssue = swiftErr?.message || 'MT103 preparation failed';
+          logger.warn(`⚠️ MT103 auto-creation error for LC ${lcID}:`, swiftErr?.message || swiftErr);
         }
         res.json({
           success: true,
           data: result.data,
           txId: result.txId,
-          message: 'Payment released successfully via SWIFT',
-          ...(autoExamined ? { autoExamined: true, examinationTxId } : {}),
+          message: swiftMessageReady
+            ? 'Payment released and its MT103 is ready in the SWIFT workflow'
+            : 'Payment release was recorded, but its MT103 could not be prepared; correct the SWIFT data and create or link the MT103 from the SWIFT tab',
+          swiftMessageReady,
+          ...(swiftMessageID ? { swiftMessageID } : {}),
+          ...(swiftReference ? { swiftReference } : {}),
+          ...(swiftPreparationIssue ? { swiftPreparationIssue } : {}),
           ...(pgMirrorFailed ? { pgMirrorFailed: true } : {}),
           timestamp: new Date().toISOString(),
         });
@@ -6201,75 +5929,73 @@ router.post('/lc/:lcId/discrepancy/:discrepancyId/waive', authMiddleware, requir
 router.post('/lc/:lcId/documents/reject', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), [
   param('lcId').notEmpty(),
   body('rejectionReason').isString().trim().isLength({ min: 10, max: 500 }),
-], validateRequest, async (req: Request, res: Response) => {
+], validateRequest,
+async (req: Request, res: Response) => {
   try {
     const { lcId } = req.params;
-    const { rejectionReason } = req.body;
-    const user = (req as any).user;
-
-    logger.info(`[BANKING] ❌ Rejecting LC documents: ${lcId}`);
-
-    await fabricService.connectAsOrg('BanksMSP');
-    const result = await fabricService.submitTransaction('RejectLCDocuments',
-      lcId,
-      rejectionReason
-    );
-
-    if (!result.success) {
-      logger.error(`[BANKING] ❌ Failed to reject documents: ${result.error}`);
-      return res.status(500).json({ 
-        success: false, 
-        error: result.error 
+    const rejectionReason = String(req.body.rejectionReason || '').trim();
+    const paymentsResult = await fabricService.queryChaincode('QueryAllPayments', []);
+    if (!paymentsResult.success || !Array.isArray(paymentsResult.data)) {
+      return res.status(503).json({
+        success: false,
+        error: { code: 'PAYMENT_QUEUE_UNAVAILABLE', message: 'Could not read ledger payments to reject the linked submission.' },
+        timestamp: new Date().toISOString(),
       });
     }
-
-    logger.info(`[BANKING] ✅ LC documents rejected: ${lcId}`);
-    // Audit: this chain move never wrote an audit_trail row — the
-    // audited lcService/forexService methods are never called here.
-    // Best-effort — a failed audit write must not fail the move.
-    await logAuditBestEffort(req, {
-      entityType: 'LC',
-      entityId: lcId,
-      action: 'REJECT_DOCUMENTS',
-      blockchainTxId: result.transactionId || undefined,
-      metadata: { blockchainTxId: result.transactionId || null },
-    }, `lc ${lcId} reject-documents`);
-
-    try {
-      await dbService.run(
-        `UPDATE letters_of_credit
-         SET status = $1, document_rejection_reason = $2, document_rejected_by = $3,
-             document_rejected_by_msp = $4, document_rejection_date = CURRENT_TIMESTAMP,
-             updated_at = CURRENT_TIMESTAMP
-         WHERE lc_id = $5`,
-        ['EXPIRED', String(rejectionReason).trim(), user?.username || user?.sub || 'Bank Officer', 'BanksMSP', lcId]
-      );
-    } catch (syncError) {
-      logger.warn(`Failed to sync document rejection for LC ${lcId} to PostgreSQL`, syncError);
-    }
-
-    // In-app notification (persisted feed + live WS broadcast).
-    // LC document rejection previously emitted nothing.
-    await notificationService.emitWorkflowEvent({
-      type: 'lc_documents_rejected',
-      title: `Letter of Credit ${lcId} documents rejected`,
-      message: `Letter of Credit ${lcId} documents were rejected: ${rejectionReason}`,
-      entityType: 'lc', entityId: lcId, severity: 'warning',
-      roles: ['BANKS'], lcId,
-      actionUrl: '/portals/exporter?tab=contracts',
-      actionUrls: { BANKS: '/portals/banks?tab=contracts' },
+    const matchingPayments = (paymentsResult.data as any[]).filter((payment) => {
+      const paymentLCID = String(payment.lcId || payment.LCID || payment.lcID || '').trim().toLowerCase();
+      const shipmentId = String(payment.shipmentId || payment.ShipmentID || payment.shipmentID || '').trim();
+      const paymentId = String(payment.paymentId || payment.PaymentID || payment.paymentID || '').trim();
+      const status = String(payment.status || payment.Status || '').trim().toUpperCase();
+      return paymentLCID === lcId.trim().toLowerCase() &&
+        shipmentId !== '' && paymentId === `PAY-${shipmentId}` && status === 'DOCUMENTS_SUBMITTED';
     });
-
-    res.json({
+    if (matchingPayments.length !== 1) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: matchingPayments.length === 0 ? 'PAYMENT_NOT_AWAITING_DOCUMENT_REVIEW' : 'MULTIPLE_PAYMENTS_AWAITING_REVIEW',
+          message: matchingPayments.length === 0
+            ? `No canonical shipment payment for LC ${lcId} is awaiting document review. Use the Document Examination payment queue.`
+            : `LC ${lcId} has multiple submitted shipment payments. Resolve the duplicate submissions in the Document Examination queue.`,
+        },
+        timestamp: new Date().toISOString(),
+      });
+    }
+    const payment = matchingPayments[0];
+    const paymentID = String(payment.paymentId || payment.PaymentID || payment.paymentID);
+    const result = await fabricService.invokeChaincode('RejectPaymentDocuments', [paymentID, rejectionReason], 'BanksMSP');
+    if (!result.success) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'PAYMENT_DOCUMENT_REJECTION_FAILED', message: result.error || 'Could not reject the submitted payment documents.' },
+        timestamp: new Date().toISOString(),
+      });
+    }
+    try {
+      await dbService.run(`UPDATE payments SET status = 'REJECTED' WHERE payment_id = $1`, [paymentID]);
+    } catch (mirrorError) {
+      logger.warn(`Could not mirror rejected payment ${paymentID} to PostgreSQL`, mirrorError);
+    }
+    await logAuditBestEffort(req, {
+      entityType: 'PAYMENT', entityId: paymentID, action: 'REJECT_DOCUMENTS', newValue: 'REJECTED',
+      blockchainTxId: result.txId || undefined,
+      metadata: { lcId, rejectionReason, blockchainTxId: result.txId || null },
+    }, `payment ${paymentID} reject-documents`);
+    CacheInvalidation.paymentsAll();
+    return res.json({
       success: true,
-      message: 'LC documents rejected successfully',
-      txId: result.transactionId
+      message: 'Submitted payment documents rejected. The LC remains forex allocated while the exporter corrects and resubmits.',
+      data: { paymentID, lcId, status: 'REJECTED' },
+      txId: result.txId,
+      timestamp: new Date().toISOString(),
     });
   } catch (error: any) {
-    logger.error('[BANKING] ❌ Error rejecting documents:', error);
-    res.status(500).json({ 
-      success: false, 
-      error: error.message 
+    logger.error('[BANKING] Error rejecting linked payment documents:', error);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'INTERNAL_ERROR', message: error.message || 'Failed to reject submitted payment documents.' },
+      timestamp: new Date().toISOString(),
     });
   }
 });
@@ -6341,48 +6067,18 @@ router.get('/lc/discrepancies/pending', authMiddleware, async (req: Request, res
 
 
 
-// Simplified endpoints for testing - map to the full endpoints above
+// Legacy LC-only review aliases are disabled. The bank reviews the exporter-
+// submitted payment documents through the canonical payment review endpoint.
 router.post('/lc/:lcId/examine', authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']), async (req: Request, res: Response) => {
-  // Redirect to examine-documents
-  req.params.lcID = req.params.lcId;
-  req.body.compliant = req.body.examinationResult === 'COMPLIANT';
-  req.body.discrepancies = req.body.examinationNotes || '';
-  
-  // Find and call the examine-documents handler
-  const examineRoute = router.stack.find((layer: any) => 
-    layer.route?.path === '/lc/:lcID/examine-documents'
-  );
-  
-  if (examineRoute && examineRoute.route) {
-    const handler = examineRoute.route.stack[examineRoute.route.stack.length - 1].handle;
-    return handler(req, res, () => {});
-  }
-  
-  // Fallback simple implementation
-  try {
-    const { DatabaseService } = await import('../services/databaseService');
-    const db = DatabaseService.getInstance();
-    
-    await db.run(`
-      UPDATE letters_of_credit
-      SET status = 'DOCUMENTS_EXAMINED', updated_at = CURRENT_TIMESTAMP
-      WHERE lc_number = $1 OR lc_id = $1
-    `, [req.params.lcId]);
-    
-    res.json({
-      success: true,
-      data: { lcId: req.params.lcId, status: 'DOCUMENTS_EXAMINED' },
-      timestamp: new Date().toISOString()
-    });
-  } catch (error: any) {
-    res.status(500).json({
-      success: false,
-      error: { code: 'INTERNAL_ERROR', message: error.message },
-      timestamp: new Date().toISOString()
-    });
-  }
-});
+  requireRole(['BANKS', 'BANK_ADMIN']),
+  (_req: Request, res: Response) => res.status(410).json({
+    success: false,
+    error: {
+      code: 'DEPRECATED_LC_DOCUMENT_EXAMINATION',
+      message: 'Review submitted payment documents through the canonical payment review workflow.',
+    },
+    timestamp: new Date().toISOString(),
+  }));
 
 /**
  * POST /api/v1/banking/lc/:lcID/reset-status
@@ -6392,75 +6088,14 @@ router.post('/lc/:lcId/examine', authMiddleware,
 router.post('/lc/:lcID/reset-status',
   authMiddleware,
   requireRole(['BANKS', 'BANK_ADMIN', 'ADMIN']),
-  [
-    param('lcID').notEmpty().withMessage('LC ID is required'),
-    body('targetStatus').notEmpty().withMessage('Target status is required'),
-  ],
-  validateRequest,
-  async (req: Request, res: Response) => {
-    try {
-      const { lcID } = req.params;
-      const { targetStatus } = req.body;
-      const user = (req as any).user;
-
-      logger.warn(`[TESTING] Resetting LC ${lcID} status to ${targetStatus}`, {
-        userId: user?.sub,
-        username: user?.username,
-      });
-
-      // Call chaincode function
-      const result = await fabricService.invokeChaincode('ResetLCStatusForTesting', [
-        lcID,
-        targetStatus,
-      ]);
-
-      if (!result.success) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            code: 'RESET_FAILED',
-            message: result.error || 'Failed to reset LC status',
-          },
-          timestamp: new Date().toISOString(),
-        });
-      }
-
-      // Update PostgreSQL to match
-      const { DatabaseService } = await import('../services/databaseService');
-      const db = DatabaseService.getInstance();
-      
-      await db.run(
-        `UPDATE letters_of_credit 
-         SET status = $1, updated_at = NOW() 
-         WHERE lc_id = $2`,
-        [targetStatus, lcID]
-      );
-
-      logger.info(`[TESTING] Successfully reset LC ${lcID} to ${targetStatus}`);
-
-      res.json({
-        success: true,
-        data: {
-          lcId: lcID,
-          newStatus: targetStatus,
-          txId: result.txId,
-        },
-        message: `LC status reset to ${targetStatus} (TESTING ONLY)`,
-        timestamp: new Date().toISOString(),
-      });
-
-    } catch (error) {
-      logger.error('[BANKING] Error resetting LC status:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'RESET_ERROR',
-          message: 'Internal server error while resetting LC status',
-        },
-        timestamp: new Date().toISOString(),
-      });
-    }
-  }
+  (_req: Request, res: Response) => res.status(410).json({
+    success: false,
+    error: {
+      code: 'LC_STATUS_RESET_DISABLED',
+      message: 'Direct LC status resets are disabled because lifecycle status is advanced only by guarded workflow actions.',
+    },
+    timestamp: new Date().toISOString(),
+  }),
 );
 
 export default router;

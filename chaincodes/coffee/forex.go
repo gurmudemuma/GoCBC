@@ -14,10 +14,10 @@ import (
 // ==================== FOREX ALLOCATION STRUCTURE ====================
 
 type ForexAllocation struct {
-	ForexID         string  `json:"forexId"`
-	ContractID      string  `json:"contractId"`
-	ExporterID      string  `json:"exporterId"`
-	LCID            string  `json:"lcId"`
+	ForexID    string `json:"forexId"`
+	ContractID string `json:"contractId"`
+	ExporterID string `json:"exporterId"`
+	LCID       string `json:"lcId"`
 	// AllocatedBy/AllocatedByMSP (and RequestedBy/RequestedByMSP) are empty
 	// until allocation happens. They MUST be marked metadata:",optional":
 	// fabric-contract-api-go treats every struct field as required unless
@@ -25,17 +25,19 @@ type ForexAllocation struct {
 	// — so a pre-allocation forex doc failed ReadForex with
 	// "allocatedBy is required". Optional in the schema + omitted when
 	// empty keeps the wire shape unchanged.
-	RequestedBy     string  `json:"requestedBy,omitempty" metadata:",optional"`
-	RequestedByMSP  string  `json:"requestedByMsp,omitempty" metadata:",optional"`
-	AllocatedBy     string  `json:"allocatedBy,omitempty" metadata:",optional"`
-	AllocatedByMSP  string  `json:"allocatedByMsp,omitempty" metadata:",optional"`
-	RequestedAmount float64 `json:"requestedAmount"`
-	AllocatedAmount float64 `json:"allocatedAmount"`
-	Currency        string  `json:"currency"`
-	ExchangeRate    float64 `json:"exchangeRate"`
-	OfficialRate    float64 `json:"officialRate"`  // NBE official rate
-	MarketRate      float64 `json:"marketRate"`    // Parallel market rate (if tracked)
-	RetentionRate   float64 `json:"retentionRate"` // Percentage to be retained (NBE FXD/01/2024: 100% allowed)
+	RequestedBy       string  `json:"requestedBy,omitempty" metadata:",optional"`
+	RequestedByMSP    string  `json:"requestedByMsp,omitempty" metadata:",optional"`
+	AllocatedBy       string  `json:"allocatedBy,omitempty" metadata:",optional"`
+	AllocatedByMSP    string  `json:"allocatedByMsp,omitempty" metadata:",optional"`
+	RequestedAmount   float64 `json:"requestedAmount"`
+	AllocatedAmount   float64 `json:"allocatedAmount"`
+	Currency          string  `json:"currency"`
+	ExchangeRate      float64 `json:"exchangeRate"`
+	OfficialRate      float64 `json:"officialRate"` // NBE official rate
+	ExchangeRateID    string  `json:"exchangeRateId,omitempty" metadata:",optional"`
+	RetentionPolicyID string  `json:"retentionPolicyId,omitempty" metadata:",optional"`
+	MarketRate        float64 `json:"marketRate"`    // Parallel market rate (if tracked)
+	RetentionRate     float64 `json:"retentionRate"` // Percentage to be retained (NBE FXD/01/2024: 100% allowed)
 	// Retention Policy Compliance (captured from the active NBE ledger policy)
 	RetentionPercentage float64 `json:"retentionPercentage"`
 	RetentionAmountUSD  float64 `json:"retentionAmountUsd"` // Calculated retention amount
@@ -304,6 +306,7 @@ func (c *CoffeeContract) ConfirmForex(ctx contractapi.TransactionContextInterfac
 
 	forex.Status = "CONFIRMED"
 	forex.Comments = comments
+	forex.NBEOfficer = strings.TrimSpace(officer)
 	forex.VerifiedBy = confirmerID // Record who confirmed
 	forex.VerifiedByMSP = mspID    // Record MSP (should be NBEMSP)
 	forex.UpdatedAt = txTime
@@ -332,6 +335,7 @@ func (c *CoffeeContract) ConfirmForex(ctx contractapi.TransactionContextInterfac
 	// ✅ CREATE CRYPTOGRAPHIC AUDIT TRAIL
 	changes := []FieldChange{
 		{FieldName: "status", OldValue: "REQUESTED", NewValue: "CONFIRMED", DataType: "string"},
+		{FieldName: "nbeOfficer", OldValue: "", NewValue: strings.TrimSpace(officer), DataType: "string"},
 		{FieldName: "verifiedBy", OldValue: "", NewValue: confirmerID, DataType: "string"},
 		{FieldName: "verifiedByMsp", OldValue: "", NewValue: mspID, DataType: "string"},
 		{FieldName: "comments", OldValue: "", NewValue: comments, DataType: "string"},
@@ -583,6 +587,10 @@ func (c *CoffeeContract) AllocateForex(ctx contractapi.TransactionContextInterfa
 	if forex.LCID != "" && forex.LCID != lcID {
 		return fmt.Errorf("AllocateForex: forex request is already linked to LC %s", forex.LCID)
 	}
+	expectedForexID := "FOREX_" + lcID + "_REQUEST"
+	if forexID != expectedForexID {
+		return fmt.Errorf("AllocateForex: LC forex request must use canonical ID %s", expectedForexID)
+	}
 	officialRate, err := c.GetCurrentExchangeRate(ctx, forex.Currency)
 	if err != nil {
 		return fmt.Errorf("AllocateForex: no active NBE exchange rate for %s: %w", forex.Currency, err)
@@ -603,8 +611,15 @@ func (c *CoffeeContract) AllocateForex(ctx contractapi.TransactionContextInterfa
 	forex.AllocatedAmount = amount
 	forex.ExchangeRate = officialRate.MidRate
 	forex.OfficialRate = officialRate.MidRate
+	forex.ExchangeRateID = officialRate.RateID
 	forex.RetentionRate = retentionRate
-	forex.NBEOfficer = officer
+	forex.RetentionPolicyID = policy.PolicyID
+	// Preserve the human NBE confirmer when the bank performs the actual
+	// allocation. Only an NBE allocator may set this field directly; the
+	// authenticated allocator identity/MSP is recorded separately below.
+	if mspID == "NBEMSP" {
+		forex.NBEOfficer = strings.TrimSpace(officer)
+	}
 	forex.NBEApprovalRef = approvalRef
 	forex.AllocatedBy = allocatorID
 	forex.AllocatedByMSP = mspID
@@ -667,7 +682,9 @@ func (c *CoffeeContract) AllocateForex(ctx contractapi.TransactionContextInterfa
 		{FieldName: "lcId", OldValue: "", NewValue: lcID, DataType: "string"},
 		{FieldName: "allocatedAmount", OldValue: "", NewValue: amountStr, DataType: "number"},
 		{FieldName: "exchangeRate", OldValue: "", NewValue: fmt.Sprintf("%.4f", officialRate.MidRate), DataType: "number"},
+		{FieldName: "exchangeRateId", OldValue: "", NewValue: officialRate.RateID, DataType: "string"},
 		{FieldName: "retentionRate", OldValue: "", NewValue: retentionRateStr, DataType: "number"},
+		{FieldName: "retentionPolicyId", OldValue: "", NewValue: policy.PolicyID, DataType: "string"},
 		{FieldName: "nbeOfficer", OldValue: "", NewValue: officer, DataType: "string"},
 		{FieldName: "nbeApprovalRef", OldValue: "", NewValue: approvalRef, DataType: "string"},
 	}
@@ -721,6 +738,9 @@ func (c *CoffeeContract) UtilizeForex(ctx contractapi.TransactionContextInterfac
 	err = json.Unmarshal(forexJSON, &forex)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal forex: %v", err)
+	}
+	if forex.LCID != "" {
+		return fmt.Errorf("UtilizeForex: LC-backed forex is utilized atomically by SettlePayment after its linked MT103 is settled")
 	}
 
 	if forex.Status != "ALLOCATED" {
@@ -1191,6 +1211,10 @@ func (c *CoffeeContract) GetCurrentExchangeRate(ctx contractapi.TransactionConte
 	if err := ValidateCurrency(currency); err != nil {
 		return nil, err
 	}
+	now, err := ledgerTransactionTime(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read ledger time while selecting the active NBE rate: %w", err)
+	}
 
 	queryString := fmt.Sprintf(`{"selector":{"currency":"%s","status":"ACTIVE"}}`, currency)
 	resultsIterator, err := ctx.GetStub().GetQueryResult(queryString)
@@ -1208,6 +1232,9 @@ func (c *CoffeeContract) GetCurrentExchangeRate(ctx contractapi.TransactionConte
 		var rate ExchangeRate
 		if err := json.Unmarshal(queryResponse.Value, &rate); err != nil {
 			return nil, fmt.Errorf("failed to unmarshal rate: %w", err)
+		}
+		if rate.EffectiveDate.After(now) {
+			continue
 		}
 		if current == nil || rate.EffectiveDate.After(current.EffectiveDate) ||
 			(rate.EffectiveDate.Equal(current.EffectiveDate) && rate.RateID > current.RateID) {
@@ -1425,6 +1452,10 @@ func (c *CoffeeContract) GetCurrentRetentionPolicy(ctx contractapi.TransactionCo
 	if err := ValidateID(commodityType, "commodityType"); err != nil {
 		return nil, err
 	}
+	now, err := ledgerTransactionTime(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read ledger time while selecting the active NBE retention policy: %w", err)
+	}
 
 	queryString := fmt.Sprintf(`{"selector":{"commodityType":"%s","status":"ACTIVE"}}`, commodityType)
 	resultsIterator, err := ctx.GetStub().GetQueryResult(queryString)
@@ -1442,6 +1473,27 @@ func (c *CoffeeContract) GetCurrentRetentionPolicy(ctx contractapi.TransactionCo
 		var policy RetentionPolicy
 		if err := json.Unmarshal(queryResponse.Value, &policy); err != nil {
 			return nil, fmt.Errorf("failed to unmarshal policy: %w", err)
+		}
+		if policy.EffectiveDate.After(now) {
+			continue
+		}
+		if strings.TrimSpace(policy.ExpiryDate) != "" {
+			expiryValue := strings.TrimSpace(policy.ExpiryDate)
+			expiresAt, err := time.Parse(time.RFC3339Nano, expiryValue)
+			if err != nil {
+				// Older NBE records may store an inclusive calendar expiry date
+				// without a time. Treat that date as valid through its end.
+				if dateOnly, dateErr := time.Parse("2006-01-02", expiryValue); dateErr == nil {
+					expiresAt = dateOnly.Add(24 * time.Hour)
+					err = nil
+				}
+			}
+			if err != nil {
+				return nil, fmt.Errorf("active retention policy %s has an invalid expiry date: %w", policy.PolicyID, err)
+			}
+			if !expiresAt.After(now) {
+				continue
+			}
 		}
 		if current == nil || policy.EffectiveDate.After(current.EffectiveDate) ||
 			(policy.EffectiveDate.Equal(current.EffectiveDate) && policy.PolicyID > current.PolicyID) {
@@ -1552,12 +1604,11 @@ func (c *CoffeeContract) VerifyForexUtilization(ctx contractapi.TransactionConte
 		return fmt.Errorf("failed to unmarshal forex: %v", err)
 	}
 
-	// GUARD (status-transition audit §17): VerifyForexUtilization used to
-	// set any forex to UTILIZED as long as the payment was SETTLED, which
-	// contradicts UtilizeForex (ALLOCATED-only) for the same transition.
-	// Only an ALLOCATED forex can be verified as utilized.
-	if forex.Status != "ALLOCATED" {
-		return fmt.Errorf("forex utilization can only be verified for ALLOCATED forex, current status: %s", forex.Status)
+	// LC-backed allocations are marked UTILIZED atomically with the bank's
+	// payment settlement. NBE verification is a later attestation and must not
+	// try to repeat or reverse that lifecycle transition.
+	if forex.Status != "ALLOCATED" && !(forex.LCID != "" && forex.Status == "UTILIZED") {
+		return fmt.Errorf("forex utilization can only be verified after settlement for LC-backed records or from ALLOCATED for other records, current status: %s", forex.Status)
 	}
 
 	// Read payment
@@ -1578,6 +1629,27 @@ func (c *CoffeeContract) VerifyForexUtilization(ctx contractapi.TransactionConte
 	if payment.Status != "SETTLED" {
 		return fmt.Errorf("payment not yet settled")
 	}
+	if forex.LCID != "" {
+		if payment.LCID != forex.LCID || payment.PaymentID != "PAY-"+payment.ShipmentID || payment.ShipmentID == "" ||
+			payment.ContractID != forex.ContractID || payment.ExporterID != forex.ExporterID ||
+			!strings.EqualFold(payment.Currency, forex.Currency) || payment.Amount > forex.AllocatedAmount+0.01 {
+			return fmt.Errorf("payment does not match the allocated LC forex terms")
+		}
+		lcJSON, err := ctx.GetStub().GetState("LC_" + forex.LCID)
+		if err != nil {
+			return fmt.Errorf("failed to read linked LC: %w", err)
+		}
+		if lcJSON == nil {
+			return fmt.Errorf("linked LC %s does not exist", forex.LCID)
+		}
+		var lc LetterOfCredit
+		if err := json.Unmarshal(lcJSON, &lc); err != nil {
+			return fmt.Errorf("failed to decode linked LC: %w", err)
+		}
+		if lc.Status != "SETTLED" || lc.ShipmentID != payment.ShipmentID {
+			return fmt.Errorf("linked LC must be SETTLED for the same shipment before NBE utilization verification")
+		}
+	}
 
 	// Verify amounts match
 	if payment.Amount != forex.AllocatedAmount {
@@ -1594,9 +1666,11 @@ func (c *CoffeeContract) VerifyForexUtilization(ctx contractapi.TransactionConte
 	}
 	txTime := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
 
-	forex.Status = "UTILIZED"
-	forex.UtilizedAmount = payment.Amount
-	forex.UtilizationDate = txTime.Format(time.RFC3339)
+	if forex.Status == "ALLOCATED" {
+		forex.Status = "UTILIZED"
+		forex.UtilizedAmount = payment.Amount
+		forex.UtilizationDate = txTime.Format(time.RFC3339)
+	}
 	forex.VerifiedBy = verifierID     // ✅ Record WHO verified (X.509)
 	forex.VerifiedByMSP = verifierMSP // ✅ Record organization
 	forex.UpdatedAt = txTime

@@ -1,4 +1,11 @@
 #!/bin/bash
+# ARCHIVED LEGACY WORKFLOW TEST: exercises obsolete payment creation and
+# transaction ordering. Do not run against a live ledger. Current sequence:
+# Docs/CANONICAL-LC-PAYMENT-WORKFLOW.md.
+if [[ "${RUN_ARCHIVED_LEGACY_WORKFLOW_TEST:-0}" != "1" ]]; then
+  echo "Refusing to run archived legacy workflow test. Set RUN_ARCHIVED_LEGACY_WORKFLOW_TEST=1 only to reproduce the old flow against an isolated environment."
+  exit 2
+fi
 ################################################################################
 # GoCBC COMPREHENSIVE FUNCTIONALITY TESTING
 # Tests all business logic, workflows, and integrations

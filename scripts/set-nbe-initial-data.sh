@@ -39,21 +39,91 @@ TARGET_COMMODITY="COFFEE"
 TARGET_RETENTION="40"
 
 command -v curl >/dev/null 2>&1 || { echo "❌ curl is required but not installed" >&2; exit 1; }
-command -v jq >/dev/null 2>&1 || { echo "❌ jq is required but not installed" >&2; exit 1; }
+command -v node >/dev/null 2>&1 || { echo "❌ Node.js is required but not installed" >&2; exit 1; }
 
 die() {
   echo "❌ $*" >&2
   exit 1
 }
 
+# Use the Node.js runtime already required by CECBS rather than making jq an
+# undocumented prerequisite for forex initialization.
+pretty_json() {
+  printf '%s' "$1" | node -e '
+    const fs = require("fs");
+    const text = fs.readFileSync(0, "utf8");
+    try { process.stdout.write(JSON.stringify(JSON.parse(text), null, 2)); }
+    catch { process.stdout.write(text); }
+  '
+}
+
+json_field() {
+  local json="$1"
+  shift
+  printf '%s' "$json" | node -e '
+    const fs = require("fs");
+    let value;
+    try { value = JSON.parse(fs.readFileSync(0, "utf8")); }
+    catch { process.exit(0); }
+    for (const path of process.argv.slice(1)) {
+      let current = value;
+      for (const key of path.split(".")) current = current?.[key];
+      if (current !== undefined && current !== null && current !== "") {
+        value = current;
+        break;
+      }
+    }
+    if (value !== undefined && value !== null && typeof value !== "object") process.stdout.write(String(value));
+  ' "$@"
+}
+
+rate_fields_match() {
+  local json="$1"
+  printf '%s' "$json" | node -e '
+    const fs = require("fs");
+    const targetBuying = Number(process.argv[1]);
+    const targetSelling = Number(process.argv[2]);
+    try {
+      const data = JSON.parse(fs.readFileSync(0, "utf8")).data || {};
+      process.exit(Number(data.buyingRate) === targetBuying && Number(data.sellingRate) === targetSelling ? 0 : 1);
+    } catch { process.exit(1); }
+  ' "$TARGET_BUYING" "$TARGET_SELLING"
+}
+
+mid_field_matches() {
+  local json="$1"
+  printf '%s' "$json" | node -e '
+    const fs = require("fs");
+    const expected = Number(process.argv[1]);
+    try {
+      const data = JSON.parse(fs.readFileSync(0, "utf8")).data || {};
+      const actual = Number(data.midRate ?? data.MidRate);
+      process.exit(Number.isFinite(actual) && Math.abs(actual - expected) <= 0.000001 ? 0 : 1);
+    } catch { process.exit(1); }
+  ' "$TARGET_MID"
+}
+
+policy_field_matches() {
+  local json="$1"
+  printf '%s' "$json" | node -e '
+    const fs = require("fs");
+    const expected = Number(process.argv[1]);
+    try {
+      const data = JSON.parse(fs.readFileSync(0, "utf8")).data || {};
+      const actual = Number(data.retentionRate ?? data.RetentionRate);
+      process.exit(actual === expected ? 0 : 1);
+    } catch { process.exit(1); }
+  ' "$TARGET_RETENTION"
+}
+
 if [ -z "$TARGET_BUYING" ] || [ -z "$TARGET_SELLING" ]; then
   die "Set NBE_USD_BUYING_RATE and NBE_USD_SELLING_RATE to current approved USD buy/sell rates before running this script; no exchange rate was posted."
 fi
-if ! jq -ne --arg buying "$TARGET_BUYING" --arg selling "$TARGET_SELLING" \
-    '($buying | tonumber) > 0 and ($selling | tonumber) > 0 and ($buying | tonumber) <= ($selling | tonumber)' >/dev/null 2>&1; then
+if ! node -e 'const b=Number(process.argv[1]),s=Number(process.argv[2]);process.exit(Number.isFinite(b)&&Number.isFinite(s)&&b>0&&s>0&&b<=s?0:1)' \
+    "$TARGET_BUYING" "$TARGET_SELLING" >/dev/null 2>&1; then
   die "USD rates must be positive numbers, with selling rate greater than or equal to buying rate; no exchange rate was posted."
 fi
-TARGET_MID="$(jq -n --argjson buying "$TARGET_BUYING" --argjson selling "$TARGET_SELLING" '($buying + $selling) / 2')"
+TARGET_MID="$(node -e 'process.stdout.write(String((Number(process.argv[1])+Number(process.argv[2]))/2))' "$TARGET_BUYING" "$TARGET_SELLING")"
 
 # api_call <METHOD> <URL> [JSON_BODY]
 # On success sets API_CODE (HTTP status) and API_BODY (response body) and
@@ -94,33 +164,26 @@ require_success() {
   local what="$1"
   case "$API_CODE" in
     2*) ;;
-    *) echo "$API_BODY" | jq '.' 2>/dev/null || echo "$API_BODY"; die "$what failed: HTTP $API_CODE";;
+    *) pretty_json "$API_BODY"; die "$what failed: HTTP $API_CODE";;
   esac
-  if [ "$(echo "$API_BODY" | jq -r '.success // false')" != "true" ]; then
-    echo "$API_BODY" | jq '.' 2>/dev/null || echo "$API_BODY"
+  if [ "$(json_field "$API_BODY" success)" != "true" ]; then
+    pretty_json "$API_BODY"
     die "$what failed: API returned success=false (HTTP $API_CODE)"
   fi
 }
 
 # rate_matches_target <response-body> — 0 when the active rates match inputs.
 rate_matches_target() {
-  echo "$1" | jq -e \
-    --argjson buying "$TARGET_BUYING" \
-    --argjson selling "$TARGET_SELLING" \
-    '(.data.buyingRate | tonumber) == $buying and (.data.sellingRate | tonumber) == $selling' >/dev/null 2>&1
+  rate_fields_match "$1"
 }
 
 mid_matches_target() {
-  echo "$1" | jq -e --argjson expected "$TARGET_MID" \
-    '(.data.midRate // .data.MidRate | tonumber) as $actual
-     | (($actual - $expected) <= 0.000001) and (($actual - $expected) >= -0.000001)' >/dev/null 2>&1
+  mid_field_matches "$1"
 }
 
 # policy_matches_target <response-body> — 0 when .data.retentionRate is 40.
 policy_matches_target() {
-  echo "$1" | jq -e \
-    --argjson retention "$TARGET_RETENTION" \
-    '(.data.retentionRate | tonumber) == $retention' >/dev/null 2>&1
+  policy_field_matches "$1"
 }
 
 echo ""
@@ -141,12 +204,12 @@ login_code="$(cat "$login_code_file")"
 login_response="$(cat "$login_body")"
 rm -f "$login_body" "$login_code_file" "$login_body.err"
 if [ "$login_code" != "200" ]; then
-  echo "$login_response" | jq '.' 2>/dev/null || echo "$login_response"
+  pretty_json "$login_response"
   die "NBE login failed: HTTP $login_code"
 fi
-TOKEN="$(echo "$login_response" | jq -r '.data.token // .token // empty')"
+TOKEN="$(json_field "$login_response" data.token token)"
 if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
-  echo "$login_response" | jq '.' 2>/dev/null || echo "$login_response"
+  pretty_json "$login_response"
   die "NBE login failed: no token in response (HTTP $login_code)"
 fi
 
@@ -158,15 +221,15 @@ echo "💱 Checking USD exchange rate..."
 api_call GET "$API_BASE/forex/rates/USD/current"
 case "$API_CODE" in
   200)
-    if [ "$(echo "$API_BODY" | jq -r '.success // false')" != "true" ]; then
-      echo "$API_BODY" | jq '.' 2>/dev/null || echo "$API_BODY"
+    if [ "$(json_field "$API_BODY" success)" != "true" ]; then
+      pretty_json "$API_BODY"
       die "could not read current USD rate: API returned success=false (HTTP 200)"
     fi
     if rate_matches_target "$API_BODY"; then
       echo "✅ Exchange rate already set: USD buying $TARGET_BUYING / selling $TARGET_SELLING (mid $TARGET_MID) — skipping, no new row created"
-      echo "   Rate ID: $(echo "$API_BODY" | jq -r '.data.rateId // .data.RateID // "unknown"')"
+      echo "   Rate ID: $(json_field "$API_BODY" data.rateId data.RateID)"
     else
-      echo "ℹ️  Active USD rate differs from target (buying $(echo "$API_BODY" | jq -r '.data.buyingRate'), selling $(echo "$API_BODY" | jq -r '.data.sellingRate')) — posting the target rate (old row is superseded on-ledger)"
+      echo "ℹ️  Active USD rate differs from target (buying $(json_field "$API_BODY" data.buyingRate), selling $(json_field "$API_BODY" data.sellingRate)) — posting the target rate (old row is superseded on-ledger)"
       rate_id="RATE-USD-$(date +%s)"
       api_call POST "$API_BASE/forex/exchange-rate" "{
         \"rateID\": \"$rate_id\",
@@ -203,7 +266,7 @@ case "$API_CODE" in
     echo "   Mid Rate: $TARGET_MID ETB"
     ;;
   *)
-    echo "$API_BODY" | jq '.' 2>/dev/null || echo "$API_BODY"
+    pretty_json "$API_BODY"
     die "could not read current USD rate: HTTP $API_CODE"
     ;;
 esac
@@ -214,15 +277,15 @@ echo "📋 Checking COFFEE retention policy..."
 api_call GET "$API_BASE/forex/retention-policy/$TARGET_COMMODITY"
 case "$API_CODE" in
   200)
-    if [ "$(echo "$API_BODY" | jq -r '.success // false')" != "true" ]; then
-      echo "$API_BODY" | jq '.' 2>/dev/null || echo "$API_BODY"
+    if [ "$(json_field "$API_BODY" success)" != "true" ]; then
+      pretty_json "$API_BODY"
       die "could not read current COFFEE retention policy: API returned success=false (HTTP 200)"
     fi
     if policy_matches_target "$API_BODY"; then
       echo "✅ Retention policy already set: COFFEE $TARGET_RETENTION% retention — skipping, no new row created"
-      echo "   Policy ID: $(echo "$API_BODY" | jq -r '.data.policyId // .data.PolicyID // "unknown"')"
+      echo "   Policy ID: $(json_field "$API_BODY" data.policyId data.PolicyID)"
     else
-      echo "ℹ️  Active COFFEE policy differs from target (retention $(echo "$API_BODY" | jq -r '.data.retentionRate')%) — posting the target policy (old row is deactivated on-ledger)"
+      echo "ℹ️  Active COFFEE policy differs from target (retention $(json_field "$API_BODY" data.retentionRate)%) — posting the target policy (old row is deactivated on-ledger)"
       policy_id="POLICY-COFFEE-$(date +%s)"
       api_call POST "$API_BASE/forex/retention-policy" "{
         \"policyID\": \"$policy_id\",
@@ -257,7 +320,7 @@ case "$API_CODE" in
     echo "   Conversion: 60% converted to ETB"
     ;;
   *)
-    echo "$API_BODY" | jq '.' 2>/dev/null || echo "$API_BODY"
+    pretty_json "$API_BODY"
     die "could not read current COFFEE retention policy: HTTP $API_CODE"
     ;;
 esac
@@ -269,10 +332,10 @@ echo "🔍 Verifying NBE data..."
 api_call GET "$API_BASE/forex/rates/USD/current"
 require_success "Verifying exchange rate"
 if ! rate_matches_target "$API_BODY"; then
-  echo "$API_BODY" | jq '.' 2>/dev/null || echo "$API_BODY"
-  die "exchange rate verification failed: active USD rate is buying $(echo "$API_BODY" | jq -r '.data.buyingRate') / selling $(echo "$API_BODY" | jq -r '.data.sellingRate'), expected $TARGET_BUYING / $TARGET_SELLING"
+  pretty_json "$API_BODY"
+  die "exchange rate verification failed: active USD rate is buying $(json_field "$API_BODY" data.buyingRate) / selling $(json_field "$API_BODY" data.sellingRate), expected $TARGET_BUYING / $TARGET_SELLING"
 fi
-mid_rate="$(echo "$API_BODY" | jq -r '.data.midRate // .data.MidRate // "N/A"')"
+mid_rate="$(json_field "$API_BODY" data.midRate data.MidRate)"
 if ! mid_matches_target "$API_BODY"; then
   die "exchange rate verification failed: mid rate is $mid_rate, expected $TARGET_MID"
 fi
@@ -281,10 +344,10 @@ echo "✅ Exchange rate verified: $mid_rate ETB/USD"
 api_call GET "$API_BASE/forex/retention-policy/$TARGET_COMMODITY"
 require_success "Verifying retention policy"
 if ! policy_matches_target "$API_BODY"; then
-  echo "$API_BODY" | jq '.' 2>/dev/null || echo "$API_BODY"
-  die "retention policy verification failed: active COFFEE retention is $(echo "$API_BODY" | jq -r '.data.retentionRate')%, expected $TARGET_RETENTION%"
+  pretty_json "$API_BODY"
+  die "retention policy verification failed: active COFFEE retention is $(json_field "$API_BODY" data.retentionRate)%, expected $TARGET_RETENTION%"
 fi
-retention="$(echo "$API_BODY" | jq -r '.data.retentionRate // .data.RetentionRate // "N/A"')"
+retention="$(json_field "$API_BODY" data.retentionRate data.RetentionRate)"
 echo "✅ Retention policy verified: $retention% retention"
 
 echo ""

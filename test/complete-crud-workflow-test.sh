@@ -1,5 +1,14 @@
 #!/bin/bash
 
+# ARCHIVED LEGACY WORKFLOW TEST: this script creates/settles PAY_<LC> bridge
+# payments and predates the canonical PAY-<shipmentID> exporter workflow.
+# It can mutate a live ledger with obsolete sequence assumptions. Use
+# Docs/CANONICAL-LC-PAYMENT-WORKFLOW.md and the current portal tests instead.
+if [[ "${RUN_ARCHIVED_LEGACY_WORKFLOW_TEST:-0}" != "1" ]]; then
+    echo "Refusing to run archived legacy workflow test. Set RUN_ARCHIVED_LEGACY_WORKFLOW_TEST=1 only to reproduce the old flow against an isolated environment."
+    exit 2
+fi
+
 # Complete CRUD Workflow Test
 # Tests ALL operations: CREATE, APPROVE, REJECT, UPDATE, SIGN, VERIFY across all 7 portals
 # Verifies state transitions and data appearing in correct portal tabs

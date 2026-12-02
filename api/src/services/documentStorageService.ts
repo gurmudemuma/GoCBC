@@ -55,7 +55,7 @@ class DocumentStorageService {
     }
     
     // IPFS configuration
-    this.useIPFS = process.env.USE_IPFS === 'true';
+    this.useIPFS = (process.env.USE_IPFS || '').trim().toLowerCase() === 'true';
     
     this.initializeStorage();
   }

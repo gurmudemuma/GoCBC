@@ -478,3 +478,5 @@ const delivered = shipments.filter((shipment: any) => {
 
 **Report Date:** September 17, 2026  
 **Status:** Analysis Complete - Fixes Required for Tab 4 and Tab 8
+> **Historical workflow report:** its tab numbers and settlement instructions predate the canonical shipment-payment workflow. Use [Canonical LC Payment Workflow](CANONICAL-LC-PAYMENT-WORKFLOW.md); LC Settlements is read-only, and payment settlement is on the canonical payment from Payment Operations → Payment Methods → Payment Records → View Details.
+

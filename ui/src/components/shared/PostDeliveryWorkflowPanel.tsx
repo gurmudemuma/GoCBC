@@ -37,10 +37,6 @@ import {
   Warning,
   Error as ErrorIcon,
   Info,
-  Payment,
-  AccountBalance,
-  Description,
-  Gavel,
   Close as CloseIcon,
   Refresh,
 } from '@mui/icons-material';
@@ -69,6 +65,15 @@ interface PostDeliveryStatus {
   ectaAuditCompleted: boolean;
   ectaAuditDate?: string;
   ectaAuditResult?: 'PASSED' | 'FAILED' | 'PENDING';
+  ectaAuditNotes?: string;
+  ectaAuditHistory?: Array<{
+    action: string;
+    result: string;
+    performedBy: string;
+    createdAt: string;
+    notes?: string;
+    blockchainTxId?: string | null;
+  }>;
   
   contractClosed: boolean;
   contractClosureDate?: string;
@@ -88,42 +93,33 @@ interface PostDeliveryStatus {
 
 interface Props {
   shipmentId: string;
-  userRole: string; // 'BANK', 'NBE', 'ECTA', 'SHIPPING', 'ADMIN'
+  userRole: string; // ECTA / ADMIN can record the final audit and close the contract
   onRefresh?: () => void;
+  onAuditCompleted?: () => void;
 }
 
-const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRefresh }) => {
+const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRefresh, onAuditCompleted }) => {
   const [status, setStatus] = useState<PostDeliveryStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   
-  // Dialog states
-  const [paymentDialog, setPaymentDialog] = useState(false);
-  const [forexDialog, setForexDialog] = useState(false);
-  const [lcDialog, setLcDialog] = useState(false);
+  // Payment, LC settlement, and forex are completed in their owning portals.
+  // This panel only exposes ECTA's final audit and contract closure.
   const [auditDialog, setAuditDialog] = useState(false);
   const [closeDialog, setCloseDialog] = useState(false);
-  
-  // Form states
-  const [paymentForm, setPaymentForm] = useState({
-    paymentAmount: '',
-    paymentCurrency: 'USD',
-    swiftReference: ''
-  });
-  
-  const [forexForm, setForexForm] = useState({
-    forexAmount: '',
-    forexRate: ''
-  });
-  
-  const [lcForm, setLcForm] = useState({
-    lcReference: ''
-  });
   
   const [auditForm, setAuditForm] = useState({
     auditResult: 'PASSED' as 'PASSED' | 'FAILED',
     auditNotes: ''
   });
+
+  const bankSettlementComplete = Boolean(status?.paymentReceived && (!status.lcUsed || status.lcSettled));
+  const auditPrerequisiteGaps = status ? [
+    !bankSettlementComplete ? (status.lcUsed ? 'Bank payment and linked LC settlement' : 'Bank payment settlement') : null,
+    !status.forexRepatriated ? 'NBE forex repatriation' : null,
+  ].filter((item): item is string => Boolean(item)) : [];
+  const canCompleteECTAAudit = Boolean(status) && auditPrerequisiteGaps.length === 0;
+  const ectaAuditPassed = Boolean(status?.ectaAuditCompleted && status.ectaAuditResult === 'PASSED');
 
   useEffect(() => {
     fetchStatus();
@@ -155,109 +151,6 @@ const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRe
     }
   };
 
-  const handleRecordPayment = async () => {
-    // Validation fix (2026-11-13): the API used to accept a 0 payment
-    // with 200 and mark it received — guard here too (the API now 400s
-    // non-positive amounts as well).
-    if (!(parseFloat(paymentForm.paymentAmount) > 0)) {
-      alert('Payment amount must be greater than 0');
-      return;
-    }
-    if (!paymentForm.swiftReference.trim()) {
-      alert('SWIFT reference is required');
-      return;
-    }
-    try {
-      const response = await apiFetch(`/post-delivery/${shipmentId}/payment`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          paymentAmount: parseFloat(paymentForm.paymentAmount),
-          paymentCurrency: paymentForm.paymentCurrency,
-          swiftReference: paymentForm.swiftReference
-        })
-      });
-      
-      const data = await response.json();
-      
-      if (data.success) {
-        setPaymentDialog(false);
-        fetchStatus();
-        if (onRefresh) onRefresh();
-      } else {
-        alert(data.error?.message || 'Failed to record payment');
-      }
-    } catch (err: any) {
-      alert(err.message);
-    }
-  };
-
-  const handleRecordForex = async () => {
-    // Validation fix (2026-11-13): a 0 amount / 0 rate used to be stored
-    // with forex_repatriated=true — guard here too (the API now 400s
-    // non-positive values as well).
-    if (!(parseFloat(forexForm.forexAmount) > 0)) {
-      alert('Forex amount must be greater than 0');
-      return;
-    }
-    if (!(parseFloat(forexForm.forexRate) > 0)) {
-      alert('Exchange rate must be greater than 0');
-      return;
-    }
-    try {
-      const response = await apiFetch(`/post-delivery/${shipmentId}/forex`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          forexAmount: parseFloat(forexForm.forexAmount),
-          forexRate: parseFloat(forexForm.forexRate)
-        })
-      });
-      
-      const data = await response.json();
-      
-      if (data.success) {
-        setForexDialog(false);
-        fetchStatus();
-        if (onRefresh) onRefresh();
-      } else {
-        alert(data.error?.message || 'Failed to record forex');
-      }
-    } catch (err: any) {
-      alert(err.message);
-    }
-  };
-
-  const handleRecordLC = async () => {
-    // Validation fix (2026-11-13): a blank reference 400d at the API
-    // after the round-trip — stop it here with a clear message.
-    if (!lcForm.lcReference.trim()) {
-      alert('LC reference number is required');
-      return;
-    }
-    try {
-      const response = await apiFetch(`/post-delivery/${shipmentId}/lc-settlement`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          lcReference: lcForm.lcReference
-        })
-      });
-      
-      const data = await response.json();
-      
-      if (data.success) {
-        setLcDialog(false);
-        fetchStatus();
-        if (onRefresh) onRefresh();
-      } else {
-        alert(data.error?.message || 'Failed to record LC settlement');
-      }
-    } catch (err: any) {
-      alert(err.message);
-    }
-  };
-
   const handleRecordAudit = async () => {
     try {
       const response = await apiFetch(`/post-delivery/${shipmentId}/ecta-audit`, {
@@ -275,6 +168,7 @@ const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRe
         setAuditDialog(false);
         fetchStatus();
         if (onRefresh) onRefresh();
+        if (onAuditCompleted) onAuditCompleted();
       } else {
         alert(data.error?.message || 'Failed to record audit');
       }
@@ -424,32 +318,28 @@ const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRe
       <Card>
         <CardContent>
           <Typography variant="h6" gutterBottom>Workflow Checklist</Typography>
+          <Alert severity="info" sx={{ mb: 1 }}>
+            Payment, linked LC settlement, and NBE repatriation are completed in their respective portals. This panel shows the ledger-backed status; it does not record those actions.
+          </Alert>
           
           <List>
-            {/* Payment */}
+            {/* One bank settlement updates the canonical payment and its linked LC together. */}
             <ListItem>
               <ListItemIcon>
-                {status.paymentReceived ? (
+                {bankSettlementComplete ? (
                   <CheckCircle color="success" />
                 ) : (
                   <RadioButtonUnchecked color="disabled" />
                 )}
               </ListItemIcon>
               <ListItemText
-                primary="Payment Received"
-                secondary={status.paymentReceived && status.paymentReceivedDate
+                primary={status.lcUsed ? 'Bank Payment & LC Settlement' : 'Bank Payment Settled'}
+                secondary={bankSettlementComplete && status.paymentReceivedDate
                   ? `${status.paymentAmount} ${status.paymentCurrency} on ${new Date(status.paymentReceivedDate).toLocaleDateString()}`
-                  : 'Awaiting payment from buyer'}
+                  : status.paymentReceived && status.lcUsed && !status.lcSettled
+                    ? 'Payment is settled, but the linked LC ledger status is inconsistent. Resolve the bank settlement record before final audit.'
+                    : 'Awaiting settlement of the canonical shipment payment in Bank Payment Operations'}
               />
-              {!status.paymentReceived && ['BANK', 'ADMIN'].includes(userRole) && (
-                <Button
-                  variant="outlined"
-                  size="small"
-                  onClick={() => setPaymentDialog(true)}
-                >
-                  Record Payment
-                </Button>
-              )}
             </ListItem>
 
             <Divider variant="inset" component="li" />
@@ -466,58 +356,20 @@ const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRe
               <ListItemText
                 primary="Forex Repatriated"
                 secondary={status.forexRepatriated && status.forexRepatriationDate
-                  ? `${status.forexAmount?.toLocaleString()} ETB on ${new Date(status.forexRepatriationDate).toLocaleDateString()}`
-                  : 'Awaiting forex repatriation to Ethiopia'}
+                  ? `${status.forexAmount?.toLocaleString()} at ${status.forexRate} ETB/USD (${(Number(status.forexAmount || 0) * Number(status.forexRate || 0)).toLocaleString()} ETB) on ${new Date(status.forexRepatriationDate).toLocaleDateString()}`
+                  : 'Awaiting NBE payment-level forex repatriation on the ledger'}
               />
-              {!status.forexRepatriated && status.paymentReceived && ['NBE', 'ADMIN'].includes(userRole) && (
-                <Button
-                  variant="outlined"
-                  size="small"
-                  onClick={() => setForexDialog(true)}
-                >
-                  Record Forex
-                </Button>
-              )}
             </ListItem>
 
             <Divider variant="inset" component="li" />
 
-            {/* LC (if applicable) */}
-            {status.lcUsed && (
-              <>
-                <ListItem>
-                  <ListItemIcon>
-                    {status.lcSettled ? (
-                      <CheckCircle color="success" />
-                    ) : (
-                      <RadioButtonUnchecked color="disabled" />
-                    )}
-                  </ListItemIcon>
-                  <ListItemText
-                    primary="LC Settlement"
-                    secondary={status.lcSettled && status.lcSettlementDate
-                      ? `Settled on ${new Date(status.lcSettlementDate).toLocaleDateString()}`
-                      : 'Awaiting LC settlement'}
-                  />
-                  {!status.lcSettled && ['BANK', 'ADMIN'].includes(userRole) && (
-                    <Button
-                      variant="outlined"
-                      size="small"
-                      onClick={() => setLcDialog(true)}
-                    >
-                      Record LC Settlement
-                    </Button>
-                  )}
-                </ListItem>
-                <Divider variant="inset" component="li" />
-              </>
-            )}
-
             {/* ECTA Audit */}
             <ListItem>
               <ListItemIcon>
-                {status.ectaAuditCompleted ? (
+                {ectaAuditPassed ? (
                   <CheckCircle color="success" />
+                ) : status.ectaAuditResult === 'FAILED' ? (
+                  <ErrorIcon color="error" />
                 ) : (
                   <RadioButtonUnchecked color="disabled" />
                 )}
@@ -525,17 +377,35 @@ const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRe
               <ListItemText
                 primary="ECTA Final Audit"
                 secondary={status.ectaAuditCompleted && status.ectaAuditDate
-                  ? `${status.ectaAuditResult} on ${new Date(status.ectaAuditDate).toLocaleDateString()}`
+                  ? [
+                      `${status.ectaAuditResult} on ${new Date(status.ectaAuditDate).toLocaleDateString()}`,
+                      status.ectaAuditNotes,
+                      ...(status.ectaAuditHistory || []).map((item) =>
+                        `${item.result} by ${item.performedBy} on ${new Date(item.createdAt).toLocaleString()}${item.notes ? ` — ${item.notes}` : ''}`
+                      ),
+                    ].filter(Boolean).join('\n')
                   : 'Awaiting final audit'}
+                secondaryTypographyProps={{ sx: { whiteSpace: 'pre-line' } }}
               />
-              {!status.ectaAuditCompleted && status.forexRepatriated && ['ECTA', 'ADMIN'].includes(userRole) && (
-                <Button
-                  variant="outlined"
-                  size="small"
-                  onClick={() => setAuditDialog(true)}
+              {!ectaAuditPassed && ['ECTA', 'ADMIN'].includes(userRole) && (
+                <Tooltip
+                  title={canCompleteECTAAudit
+                    ? status.ectaAuditResult === 'FAILED'
+                      ? 'Record a new ECTA final audit decision. The previous failed decision remains in the audit history.'
+                      : 'Record the ECTA final audit.'
+                    : `Waiting for: ${auditPrerequisiteGaps.join(', ') || 'workflow status to load'}.`}
                 >
-                  Complete Audit
-                </Button>
+                  <span>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      disabled={!canCompleteECTAAudit}
+                      onClick={() => setAuditDialog(true)}
+                    >
+                      {status.ectaAuditResult === 'FAILED' ? 'Re-audit' : 'Complete Audit'}
+                    </Button>
+                  </span>
+                </Tooltip>
               )}
             </ListItem>
 
@@ -557,10 +427,9 @@ const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRe
                   : 'Ready for closure when all steps complete'}
               />
               {!status.contractClosed && 
-               status.paymentReceived && 
+               bankSettlementComplete && 
                status.forexRepatriated &&
-               (!status.lcUsed || status.lcSettled) &&
-               status.ectaAuditCompleted &&
+               ectaAuditPassed &&
                ['ECTA', 'ADMIN'].includes(userRole) && (
                 <Button
                   variant="contained"
@@ -575,132 +444,6 @@ const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRe
           </List>
         </CardContent>
       </Card>
-
-      {/* Dialogs */}
-      {/* Payment Dialog */}
-      <Dialog open={paymentDialog} onClose={() => setPaymentDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>
-          Record Payment Received
-          <IconButton
-            onClick={() => setPaymentDialog(false)}
-            sx={{ position: 'absolute', right: 8, top: 8 }}
-          >
-            <CloseIcon />
-          </IconButton>
-        </DialogTitle>
-        <DialogContent>
-          <TextField
-            fullWidth
-            label="Payment Amount"
-            type="number"
-            value={paymentForm.paymentAmount}
-            onChange={(e) => setPaymentForm({ ...paymentForm, paymentAmount: e.target.value })}
-            margin="normal"
-            required
-          />
-          <TextField
-            fullWidth
-            label="Currency"
-            value={paymentForm.paymentCurrency}
-            onChange={(e) => setPaymentForm({ ...paymentForm, paymentCurrency: e.target.value })}
-            margin="normal"
-            select
-            SelectProps={{ native: true }}
-            required
-          >
-            <option value="USD">USD</option>
-            <option value="EUR">EUR</option>
-            <option value="GBP">GBP</option>
-          </TextField>
-          <TextField
-            fullWidth
-            label="SWIFT Reference"
-            value={paymentForm.swiftReference}
-            onChange={(e) => setPaymentForm({ ...paymentForm, swiftReference: e.target.value })}
-            margin="normal"
-            required
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setPaymentDialog(false)}>Cancel</Button>
-          <Button onClick={handleRecordPayment} variant="contained" color="primary">
-            Record Payment
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* Forex Dialog */}
-      <Dialog open={forexDialog} onClose={() => setForexDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>
-          Record Forex Repatriation
-          <IconButton
-            onClick={() => setForexDialog(false)}
-            sx={{ position: 'absolute', right: 8, top: 8 }}
-          >
-            <CloseIcon />
-          </IconButton>
-        </DialogTitle>
-        <DialogContent>
-          <TextField
-            fullWidth
-            label="Forex Amount (USD)"
-            type="number"
-            value={forexForm.forexAmount}
-            onChange={(e) => setForexForm({ ...forexForm, forexAmount: e.target.value })}
-            margin="normal"
-            required
-          />
-          <TextField
-            fullWidth
-            label="Exchange Rate (ETB/USD)"
-            type="number"
-            value={forexForm.forexRate}
-            onChange={(e) => setForexForm({ ...forexForm, forexRate: e.target.value })}
-            margin="normal"
-            required
-          />
-          {forexForm.forexAmount && forexForm.forexRate && (
-            <Alert severity="info" sx={{ mt: 2 }}>
-              ETB Value: {(parseFloat(forexForm.forexAmount) * parseFloat(forexForm.forexRate)).toLocaleString()} ETB
-            </Alert>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setForexDialog(false)}>Cancel</Button>
-          <Button onClick={handleRecordForex} variant="contained" color="primary">
-            Record Forex
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* LC Dialog */}
-      <Dialog open={lcDialog} onClose={() => setLcDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>
-          Record LC Settlement
-          <IconButton
-            onClick={() => setLcDialog(false)}
-            sx={{ position: 'absolute', right: 8, top: 8 }}
-          >
-            <CloseIcon />
-          </IconButton>
-        </DialogTitle>
-        <DialogContent>
-          <TextField
-            fullWidth
-            label="LC Reference Number"
-            value={lcForm.lcReference}
-            onChange={(e) => setLcForm({ ...lcForm, lcReference: e.target.value })}
-            margin="normal"
-            required
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setLcDialog(false)}>Cancel</Button>
-          <Button onClick={handleRecordLC} variant="contained" color="primary">
-            Record Settlement
-          </Button>
-        </DialogActions>
-      </Dialog>
 
       {/* Audit Dialog */}
       <Dialog open={auditDialog} onClose={() => setAuditDialog(false)} maxWidth="sm" fullWidth>

@@ -96,228 +96,42 @@ router.get('/:shipmentId/status',
 );
 
 /**
- * @swagger
- * /api/v1/post-delivery/{shipmentId}/payment:
- *   post:
- *     summary: Record payment received
- *     tags: [Post-Delivery]
- *     parameters:
- *       - in: path
- *         name: shipmentId
- *         required: true
- *         schema:
- *           type: string
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required:
- *               - paymentAmount
- *               - paymentCurrency
- *               - swiftReference
- *             properties:
- *               paymentAmount:
- *                 type: number
- *               paymentCurrency:
- *                 type: string
- *               swiftReference:
- *                 type: string
+ * Retired shipment-level payment/forex/LC mutations. The canonical payment
+ * ledger routes own those transitions; these aliases remain only to return
+ * an explicit migration response to stale clients and bookmarks.
  */
-router.post('/:shipmentId/payment',
-  authMiddleware,
-  requireRole('BANKS', 'BANK_ADMIN'),
-  [
-    param('shipmentId').notEmpty().withMessage('Shipment ID is required'),
-    // Validation fix (2026-11-13): an amount of 0 (or negative) used to
-    // pass isNumeric and was stored with payment_received=true — a zero
-    // payment recorded as received. Amounts must be positive.
-    body('paymentAmount').isFloat({ gt: 0 }).withMessage('Payment amount must be greater than 0'),
-    body('paymentCurrency').isLength({ min: 3, max: 3 }).withMessage('Currency must be 3 characters'),
-    body('swiftReference').notEmpty().withMessage('SWIFT reference is required')
-  ],
-  validateRequest,
-  async (req: Request, res: Response) => {
-    try {
-      const { shipmentId } = req.params;
-      const { paymentAmount, paymentCurrency, swiftReference } = req.body;
-      const userId = (req as any).user.userId;
-
-      const result = await workflowService.recordPaymentReceived(
-        shipmentId,
-        parseFloat(paymentAmount),
-        paymentCurrency,
-        swiftReference,
-        userId
-      );
-
-      if (result.success) {
-        res.json({
-          success: true,
-          message: 'Payment recorded successfully',
-          timestamp: new Date().toISOString()
-        });
-      } else {
-        const failure = failureResponse(result, 'PAYMENT_RECORD_FAILED');
-        res.status(failure.status).json({
-          success: false,
-          error: {
-            code: failure.code,
-            message: result.error || 'Failed to record payment'
-          },
-          timestamp: new Date().toISOString()
-        });
-      }
-    } catch (error: any) {
-      logger.error('Error recording payment:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'Failed to record payment'
-        },
-        timestamp: new Date().toISOString()
-      });
-    }
-  }
+router.post('/:shipmentId/payment', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), (_req: Request, res: Response) =>
+  res.status(410).json({
+    success: false,
+    error: {
+      code: 'LEGACY_WORKFLOW_PATH_RETIRED',
+      message: 'Shipment-level payment recording is retired. Settle the canonical PAY-<shipmentId> payment through Bank Payment Operations at POST /api/v1/payments/:paymentID/settle after its linked MT103 is SETTLED.',
+    },
+    timestamp: new Date().toISOString(),
+  })
 );
 
-/**
- * @swagger
- * /api/v1/post-delivery/{shipmentId}/forex:
- *   post:
- *     summary: Record forex repatriation
- *     tags: [Post-Delivery]
- */
-router.post('/:shipmentId/forex',
-  authMiddleware,
-  requireRole('BANKS', 'BANK_ADMIN', 'NBE', 'NBE_ADMIN'),
-  [
-    param('shipmentId').notEmpty().withMessage('Shipment ID is required'),
-    // Validation fix (2026-11-13): a forex amount of 0 / rate of 0 used
-    // to pass isNumeric and was stored with forex_repatriated=true — a
-    // zero-rate repatriation recorded as complete. Both must be positive.
-    body('forexAmount').isFloat({ gt: 0 }).withMessage('Forex amount must be greater than 0'),
-    body('forexRate').isFloat({ gt: 0 }).withMessage('Forex rate must be greater than 0')
-  ],
-  validateRequest,
-  async (req: Request, res: Response) => {
-    try {
-      const { shipmentId } = req.params;
-      const { forexAmount, forexRate } = req.body;
-      const userId = (req as any).user.userId;
-
-      const result = await workflowService.recordForexRepatriation(
-        shipmentId,
-        parseFloat(forexAmount),
-        parseFloat(forexRate),
-        userId
-      );
-
-      if (result.success) {
-        res.json({
-          success: true,
-          message: 'Forex repatriation recorded successfully',
-          timestamp: new Date().toISOString()
-        });
-      } else {
-        const failure = failureResponse(result, 'FOREX_RECORD_FAILED');
-        res.status(failure.status).json({
-          success: false,
-          error: {
-            code: failure.code,
-            message: result.error || 'Failed to record forex repatriation'
-          },
-          timestamp: new Date().toISOString()
-        });
-      }
-    } catch (error: any) {
-      logger.error('Error recording forex repatriation:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'Failed to record forex repatriation'
-        },
-        timestamp: new Date().toISOString()
-      });
-    }
-  }
+router.post('/:shipmentId/forex', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'NBE', 'NBE_ADMIN'), (_req: Request, res: Response) =>
+  res.status(410).json({
+    success: false,
+    error: {
+      code: 'LEGACY_WORKFLOW_PATH_RETIRED',
+      message: 'Shipment-level forex recording is retired. NBE must use the canonical payment workflow in order: PUT /api/v1/payments/:paymentID/confirm, POST /api/v1/payments/:paymentID/release, POST /api/v1/payments/:paymentID/convert-retention, then POST /api/v1/payments/:paymentID/forex-repatriation.',
+    },
+    timestamp: new Date().toISOString(),
+  })
 );
 
-/**
- * @swagger
- * /api/v1/post-delivery/{shipmentId}/lc-settlement:
- *   post:
- *     summary: Record LC settlement
- *     tags: [Post-Delivery]
- */
-router.post('/:shipmentId/lc-settlement',
-  authMiddleware,
-  requireRole('BANKS', 'BANK_ADMIN'),
-  [
-    param('shipmentId').notEmpty().withMessage('Shipment ID is required'),
-    body('lcReference').notEmpty().withMessage('LC reference is required')
-  ],
-  validateRequest,
-  async (req: Request, res: Response) => {
-    try {
-      const { shipmentId } = req.params;
-      const { lcReference } = req.body;
-      const userId = (req as any).user.userId;
-
-      const result = await workflowService.recordLCSettlement(
-        shipmentId,
-        lcReference,
-        userId
-      );
-
-      if (result.success) {
-        res.json({
-          success: true,
-          message: 'LC settlement recorded successfully',
-          data: {
-            lcSettled: result.lcSettled ?? result.blockchainSettled ?? false,
-            blockchainSettled: result.blockchainSettled ?? false,
-            settleTxId: result.settleTxId ?? null,
-            alreadySettled: result.alreadySettled ?? false,
-            postDeliveryRecordFound: result.postDeliveryRecordFound ?? true,
-          },
-          timestamp: new Date().toISOString()
-        });
-      } else {
-        const failure = failureResponse(result, 'LC_SETTLEMENT_FAILED');
-        res.status(failure.status).json({
-          success: false,
-          error: {
-            code: failure.code,
-            message: result.error || 'Failed to record LC settlement'
-          },
-          timestamp: new Date().toISOString()
-        });
-      }
-    } catch (error: any) {
-      logger.error('Error recording LC settlement:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'Failed to record LC settlement'
-        },
-        timestamp: new Date().toISOString()
-      });
-    }
-  }
+router.post('/:shipmentId/lc-settlement', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), (_req: Request, res: Response) =>
+  res.status(410).json({
+    success: false,
+    error: {
+      code: 'LEGACY_WORKFLOW_PATH_RETIRED',
+      message: 'There is no separate shipment-level LC settlement action. Settle the canonical PAY-<shipmentId> payment at POST /api/v1/payments/:paymentID/settle; that ledger transaction settles its linked LC atomically after the linked MT103 is SETTLED.',
+    },
+    timestamp: new Date().toISOString(),
+  })
 );
-
-/**
- * @swagger
- * /api/v1/post-delivery/{shipmentId}/ecta-audit:
- *   post:
- *     summary: Record ECTA audit result
- *     tags: [Post-Delivery]
- */
 router.post('/:shipmentId/ecta-audit',
   authMiddleware,
   requireRole('ECTA', 'ECTA_ADMIN'),
@@ -435,46 +249,17 @@ router.post('/:shipmentId/close-contract',
  * @swagger
  * /api/v1/post-delivery/dashboard:
  *   get:
- *     summary: Get post-delivery dashboard data
+ *     summary: Retired post-delivery dashboard (410)
  *     tags: [Post-Delivery]
  */
-router.get('/dashboard',
-  authMiddleware,
-  async (req: Request, res: Response) => {
-    try {
-      const { DatabaseService } = require('../services/databaseService');
-      const db = DatabaseService.getInstance();
-
-      // Get summary statistics
-      const summary = await db.query('SELECT * FROM v_post_delivery_summary');
-      const pendingPayments = await db.query('SELECT * FROM v_pending_payments LIMIT 10');
-      const pendingForex = await db.query('SELECT * FROM v_pending_forex LIMIT 10');
-      const pendingAudits = await db.query('SELECT * FROM v_pending_ecta_audits LIMIT 10');
-      const readyForClosure = await db.query('SELECT * FROM v_ready_for_closure LIMIT 10');
-
-      res.json({
-        success: true,
-        data: {
-          summary: summary.rows,
-          pendingPayments: pendingPayments.rows,
-          pendingForex: pendingForex.rows,
-          pendingAudits: pendingAudits.rows,
-          readyForClosure: readyForClosure.rows
-        },
-        timestamp: new Date().toISOString()
-      });
-    } catch (error: any) {
-      logger.error('Error getting dashboard data:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'Failed to retrieve dashboard data'
-        },
-        timestamp: new Date().toISOString()
-      });
-    }
-  }
+router.get('/dashboard', authMiddleware, (_req: Request, res: Response) =>
+  res.status(410).json({
+    success: false,
+    error: {
+      code: 'LEGACY_WORKFLOW_PATH_RETIRED',
+      message: 'The former post-delivery aggregate dashboard is retired. Read each shipment from GET /api/v1/post-delivery/:shipmentId/status and use the Bank, NBE, and ECTA portal queues for their current actions.',
+    },
+    timestamp: new Date().toISOString(),
+  })
 );
-
 export default router;

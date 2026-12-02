@@ -49,6 +49,7 @@ import api from '@/utils/api';
 import { resolvePortalTabIndex } from '@/utils/portalTabNames';
 import { usePortalLiveRefresh, type LiveNotificationRow } from '@/utils/useLiveNotifications';
 import { validateBIC } from '@/utils/fieldValidation';
+import { getBankByName } from '@/utils/banks';
 import { couchDBService } from '@/services/couchdbService';
 import {
   AccountBalance,
@@ -59,6 +60,7 @@ import {
   Payment,
   Description,
   TrendingUp,
+  Sync,
   Warning,
   AttachMoney,
   AccessTime,
@@ -106,7 +108,6 @@ import {
   PortalField,
   getPortalBrand,
 } from '@/components/shared/portal';
-import { PaymentDocuments } from './PaymentDocuments';
 import { PaymentMethodForms } from './PaymentMethodForms';
 import { NotificationDialog } from '@/components/common/NotificationDialog';
 
@@ -210,6 +211,7 @@ interface ForexAllocation {
   currency: string;
   exchangeRate: number;
   retentionRate: number;
+  nbeApprovalRef?: string;
   status: string;
   expiryDate: string | null;
   isDraft?: boolean;
@@ -309,11 +311,15 @@ const BANKS_LIVE_TYPES = new Set([
   'contract_approved',
   'forex_allocated', 'forex_requested', 'forex_utilised',
   'swift_message_created', 'swift_received', 'swift_approved', 'swift_nbe_approved',
-  'swift_sent', 'swift_processed', 'swift_settled', 'swift_rejected',
+  'swift_sent', 'swift_processed', 'swift_settled', 'swift_rejected', 'swift_buyer_bank_response_simulated',
+  'payment_documents_submitted', 'payment_documents_verified', 'payment_documents_rejected',
+  'payment_swift_initiated', 'payment_swift_received', 'payment_confirmed',
   'payment_received', 'payment_settled', 'payment_released',
   'shipment_delivered', 'customs_cleared', 'permit_issued',
   'repatriation_recorded',
 ]);
+
+const BANK_ORG_CODES = new Set(['BANKS', 'BANK', 'BANK_ADMIN', 'BANKS_ADMIN', 'BANKSMSP']);
 
 const BanksPortal: React.FC = () => {
   // 🔇 Logging Control - Set to true to enable verbose logs
@@ -384,8 +390,12 @@ const BanksPortal: React.FC = () => {
   // button lives. Without this list the dialog (and the button) was
   // unreachable: nothing ever set selectedPaymentForDetails.
   const [payments, setPayments] = useState<any[]>([]);
+  const [paymentsLoadError, setPaymentsLoadError] = useState<string | null>(null);
+  const [forexLoadError, setForexLoadError] = useState<string | null>(null);
   const [swiftStats, setSwiftStats] = useState<any>(null);
   const [swiftMessages, setSwiftMessages] = useState<any[]>([]);
+  const [swiftBuyerResponseLoadingId, setSwiftBuyerResponseLoadingId] = useState<string | null>(null);
+  const [swiftNetworkResponseLoadingId, setSwiftNetworkResponseLoadingId] = useState<string | null>(null);
   const [selectedPayment, setSelectedPayment] = useState<any | null>(null);
   const [verificationDialogOpen, setVerificationDialogOpen] = useState(false);
   const [documentUploadDialogOpen, setDocumentUploadDialogOpen] = useState(false);
@@ -406,8 +416,6 @@ const BanksPortal: React.FC = () => {
   const [bulkApproving, setBulkApproving] = useState(false);
   
   // Phase 1: Document Examination & Payment Release state
-  const [documentExaminationOpen, setDocumentExaminationOpen] = useState(false);
-  const [verifyingDocumentId, setVerifyingDocumentId] = useState<string | null>(null); // ✅ Track which document is being verified
   const [uploadShippingDocDialogOpen, setUploadShippingDocDialogOpen] = useState(false);
   const [uploadingDocument, setUploadingDocument] = useState(false);
   const [uploadingDocType, setUploadingDocType] = useState<string | null>(null);
@@ -429,7 +437,7 @@ const BanksPortal: React.FC = () => {
   const [settling, setSettling] = useState(false);
   const [settleForm, setSettleForm] = useState({
     exchangeRate: '',
-    retentionRate: '40',
+    retentionRate: '',
     payingBank: 'Commercial Bank of Ethiopia',
     payingBankBIC: 'CBETETAA',
     swiftReference: '',
@@ -437,6 +445,32 @@ const BanksPortal: React.FC = () => {
   });
   const [selectedForex, setSelectedForex] = useState<ForexAllocation | null>(null);
   const [selectedPaymentForDetails, setSelectedPaymentForDetails] = useState<any | null>(null);
+  const getPaymentBankDetails = (payment: any) => {
+    const contractId = String(payment?.contractId || payment?.ContractID || payment?.contractID || '').trim();
+    const lcId = String(payment?.lcId || payment?.LCID || payment?.lcID || '').trim();
+    const contract = contracts.find((row: any) => String(row.contractId || row.contractID || row.ContractID || '').trim() === contractId);
+    const lc = letterOfCredits.find((row: any) => String(row.lcId || row.LCID || row.LcId || '').trim() === lcId);
+    const storedPayingBank = String(payment?.payingBank || payment?.PayingBank || '').trim();
+    const contractPayingBank = String(contract?.buyerBank || '').trim();
+    const lcPayingBank = String(lc?.issuingBank || '').trim();
+    const payingBank = String(
+      contractPayingBank || lcPayingBank ||
+      (!lcId && !BANK_ORG_CODES.has(storedPayingBank.toUpperCase()) ? storedPayingBank : '')
+    ).trim();
+    const receivingBank = String(
+      payment?.receivingBank || payment?.ReceivingBank ||
+      contract?.exporterBank || lc?.advisingBank || ''
+    ).trim();
+    const storedPayingBankBIC = String(
+      payment?.payingBankBIC || payment?.PayingBankBIC || payment?.payingBankBic || payment?.PayingBankBic || ''
+    ).trim().toUpperCase();
+    const payingBankBIC = getBankByName(payingBank)?.swiftCode ||
+      (storedPayingBank.toLowerCase() === payingBank.toLowerCase() ? storedPayingBankBIC : '');
+    const receivingBankBIC = String(
+      payment?.receivingBankBIC || payment?.ReceivingBankBIC || payment?.receivingBankBic || payment?.ReceivingBankBic || ''
+    ).trim().toUpperCase();
+    return { payingBank, payingBankBIC, receivingBank, receivingBankBIC };
+  };
   // Standby LC issuance (Issue 6, 2026-11-14): POST /banking/lc/standby/issue
   // was API-only. The form lives on the Payment Methods tab (the All LCs
   // tab, tab 10, was removed in the 2026-11-18 merge); the chaincode
@@ -479,6 +513,8 @@ const BanksPortal: React.FC = () => {
   const [swiftDetailsDialogOpen, setSwiftDetailsDialogOpen] = useState(false);
   const [swiftLedgerProof, setSwiftLedgerProof] = useState<any | null>(null);
   const [swiftLedgerProofLoading, setSwiftLedgerProofLoading] = useState(false);
+  const [swiftTransportEvidence, setSwiftTransportEvidence] = useState<any | null>(null);
+  const [swiftTransportEvidenceLoading, setSwiftTransportEvidenceLoading] = useState(false);
   const [swiftForm, setSwiftForm] = useState<any>({
     messageID: '',
     messageType: 'MT103',
@@ -502,13 +538,32 @@ const BanksPortal: React.FC = () => {
   });
   const [documentExaminationFilter, setDocumentExaminationFilter] = useState<'PENDING_EXAMINATION' | 'VERIFIED'>('PENDING_EXAMINATION');
   const [paymentReleaseFilter, setPaymentReleaseFilter] = useState<'READY_FOR_PAYMENT' | 'RELEASED_TODAY' | 'TOTAL_RELEASED'>('READY_FOR_PAYMENT');
-  const [lcsForExamination, setLcsForExamination] = useState<LetterOfCredit[]>([]);
   const [lcsForPaymentRelease, setLcsForPaymentRelease] = useState<LetterOfCredit[]>([]);
+
+  const getSwiftMessageCreatorLabel = (message: any, proof: any, proofLoading = false): string => {
+    const storedCreator = String(message?.createdBy || message?.CreatedBy || '').trim();
+    if (storedCreator) return storedCreator;
+    if (proofLoading) return 'Checking Fabric signer…';
+
+    const events = Array.isArray(proof?.events) ? proof.events : [];
+    const creationEvent = events.find((event: any) => {
+      const fn = String(event?.transaction?.chaincodeFunction || '').toUpperCase();
+      return fn === 'CREATEMT103_PAYMENT' || fn === 'CREATESWIFTMESSAGE';
+    }) || events.find((event: any) => event?.transaction?.creator);
+    const creator = creationEvent?.transaction?.creator;
+    const subject = String(creator?.certificateSubject || '');
+    const commonName = subject.match(/(?:^|[\n,])\s*CN=([^,\n]+)/i)?.[1]?.trim();
+    const mspId = String(creator?.mspId || '').trim();
+    if (commonName && mspId) return `${commonName} (${mspId})`;
+    if (commonName) return commonName;
+    return mspId ? `${mspId} ledger signer` : 'Unavailable';
+  };
 
   const openSwiftMessageDetails = async (message: any) => {
     setSelectedSwiftMessage(message);
     setSwiftDetailsDialogOpen(true);
     setSwiftLedgerProof(null);
+    setSwiftTransportEvidence(null);
     const messageId = message?.messageId || message?.MessageID || message?.messageID;
     if (!messageId) {
       setSwiftLedgerProof({ events: [], error: 'This SWIFT record has no message ID to query in Fabric history.' });
@@ -516,15 +571,19 @@ const BanksPortal: React.FC = () => {
     }
 
     setSwiftLedgerProofLoading(true);
+    setSwiftTransportEvidenceLoading(true);
     try {
-      const response = await apiFetch(`/swift/messages/${encodeURIComponent(messageId)}/ledger-proof`, {
-        headers: getAuthHeaders(),
-      });
+      const [response, transportResponse] = await Promise.all([
+        apiFetch(`/swift/messages/${encodeURIComponent(messageId)}/ledger-proof`, { headers: getAuthHeaders() }),
+        apiFetch(`/swift/messages/${encodeURIComponent(messageId)}/transport`, { headers: getAuthHeaders() }),
+      ]);
       const result = await response.json() as {
         success?: boolean;
         data?: any;
         error?: { message?: string } | string;
       };
+      const transportResult = await transportResponse.json().catch(() => null) as any;
+      setSwiftTransportEvidence(transportResult?.success ? transportResult.data : null);
       const errorMessage = typeof result.error === 'string'
         ? result.error
         : result.error?.message;
@@ -538,6 +597,27 @@ const BanksPortal: React.FC = () => {
       });
     } finally {
       setSwiftLedgerProofLoading(false);
+      setSwiftTransportEvidenceLoading(false);
+    }
+  };
+
+  const refreshSwiftTransmissionReport = async (messageId: string) => {
+    setSwiftTransportEvidenceLoading(true);
+    try {
+      const response = await apiFetch(`/swift/messages/${encodeURIComponent(messageId)}/transport?refresh=true`, {
+        headers: getAuthHeaders(),
+      });
+      const result = await response.json();
+      if (!response.ok || !result?.success) {
+        showError('Transmission Report Unavailable', result?.error?.message || 'Could not fetch the Alliance Cloud transmission report.');
+        return;
+      }
+      setSwiftTransportEvidence(result.data);
+      showSuccess('Transmission Report Refreshed', 'Alliance Cloud transport evidence was refreshed. This report does not establish buyer-bank acknowledgement or payment settlement.');
+    } catch (error: any) {
+      showError('Transmission Report Unavailable', error.message || 'Could not fetch the Alliance Cloud transmission report.');
+    } finally {
+      setSwiftTransportEvidenceLoading(false);
     }
   };
   
@@ -622,11 +702,15 @@ const BanksPortal: React.FC = () => {
   const [paymentConfirmOpen, setPaymentConfirmOpen] = useState(false);
   const [paymentConfirmData, setPaymentConfirmData] = useState<{
     lcId: string;
+    paymentId?: string;
     exporterId: string;
     amount: number;
     currency: string;
   } | null>(null);
   const [paymentReleasing, setPaymentReleasing] = useState(false);
+  const [paymentReconcileConfirmOpen, setPaymentReconcileConfirmOpen] = useState(false);
+  const [paymentReconcileConfirmData, setPaymentReconcileConfirmData] = useState<{ lcId: string; paymentId: string } | null>(null);
+  const [paymentReconciling, setPaymentReconciling] = useState(false);
   const [lcDiscrepancyStats, setLcDiscrepancyStats] = useState({
     total: 0,
     open: 0,
@@ -672,7 +756,7 @@ const BanksPortal: React.FC = () => {
           },
           { 
             id: 'document-examination', 
-            label: `Document Examination${pendingExaminationCount > 0 ? ` (${pendingExaminationCount})` : ''}`, 
+            label: `Document Examination${pendingPaymentDocumentReviewCount > 0 ? ` (${pendingPaymentDocumentReviewCount})` : ''}`,
             icon: React.createElement(Description),
             roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Document Officer'],
             tabIndex: 2
@@ -780,14 +864,16 @@ const BanksPortal: React.FC = () => {
       .filter(parent => parent.children.length > 0); // Remove parents with no accessible children
   };
   
-  // S6 (2026-11-18, banks-tabs-status fix): lcsForExamination
-  // deliberately includes already-examined UTILIZED / PAYMENT_RELEASED
-  // rows for audit trail, so its length overstates truly-pending
-  // examinations. The badge, the "Pending Examination" KPI and the
-  // PENDING view all count only FOREX_ALLOCATED rows; examined rows
-  // live under the VERIFIED view instead (see
-  // getFilteredDocumentExaminationLCs).
-  const pendingExaminationCount = lcsForExamination.filter((lc: any) => lc.status === 'FOREX_ALLOCATED').length;
+  const paymentDocumentReviewHistoryStatuses = new Set(['VERIFIED', 'SWIFT_INITIATED', 'SWIFT_RECEIVED', 'SWIFT_FAILED', 'SETTLED', 'CONFIRMED', 'DOCUMENTS_RELEASED', 'COMPLETED', 'REJECTED', 'CANCELLED']);
+  const paymentsAwaitingDocumentReview = payments.filter((payment: any) =>
+    String(payment.status || payment.Status || '').toUpperCase() === 'DOCUMENTS_SUBMITTED'
+  );
+  // Keep a payment's submitted files available in the Verified view after
+  // examination, including while it continues through settlement.
+  const paymentsWithReviewedDocuments = payments.filter((payment: any) =>
+    paymentDocumentReviewHistoryStatuses.has(String(payment.status || payment.Status || '').toUpperCase())
+  );
+  const pendingPaymentDocumentReviewCount = paymentsAwaitingDocumentReview.length;
 
   const tabStructure = getHierarchicalTabStructure();
   
@@ -899,7 +985,7 @@ const BanksPortal: React.FC = () => {
     const allTabs = [
       { index: 0, label: 'Payment Methods', icon: React.createElement(Payment), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'LC Officer', 'Payment Officer'] },
       { index: 1, label: `Forex Allocations${persistedForexAllocations.length > 0 ? ` (${persistedForexAllocations.length})` : ''}`, icon: React.createElement(CurrencyExchange), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Forex Officer'] },
-      { index: 2, label: `Document Examination${pendingExaminationCount > 0 ? ` (${pendingExaminationCount})` : ''}`, icon: React.createElement(Description), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Document Officer'] },
+      { index: 2, label: `Document Examination${pendingPaymentDocumentReviewCount > 0 ? ` (${pendingPaymentDocumentReviewCount})` : ''}`, icon: React.createElement(Description), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Document Officer'] },
       { index: 3, label: `Payment Release${lcsForPaymentRelease.length > 0 ? ` (${lcsForPaymentRelease.length})` : ''}`, icon: React.createElement(AttachMoney), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Payment Officer'] },
       { index: 4, label: `SWIFT Messages${swiftMessages.length > 0 ? ` (${swiftMessages.length})` : ''}`, icon: React.createElement(AccountBalance), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'SWIFT Officer'] },
       { index: 5, label: `LC Settlements${deliveredShipments.length > 0 ? ` (${deliveredShipments.length})` : ''}`, icon: React.createElement(CheckCircle), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'LC Officer', 'Payment Officer'] },
@@ -923,7 +1009,7 @@ const BanksPortal: React.FC = () => {
     {
       id: 'LC',
       name: 'Letter of Credit',
-      steps: ['Request LC', 'Approve LC', 'Issue LC', 'Ship Goods', 'Examine Documents', 'Release Payment'],
+      steps: ['Request LC', 'Approve LC', 'Issue LC', 'Allocate Forex', 'Deliver Shipment', 'Submit Payment Documents', 'Review Payment Documents', 'Release Payment', 'Settle Linked MT103', 'Record Settlement'],
     },
     {
       id: 'CAD',
@@ -1012,8 +1098,33 @@ const BanksPortal: React.FC = () => {
         }
       };
 
+      const loadPayments = async (): Promise<any[]> => {
+        try {
+          const response = await apiFetch('/api/v1/payments', {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (!response.ok) throw new globalThis.Error(`${response.status} ${response.statusText}`);
+          const payload = await response.json();
+          if (!payload?.success || !Array.isArray(payload.data)) {
+            throw new globalThis.Error(payload?.error?.message || 'Payment queue response was incomplete');
+          }
+          setPaymentsLoadError(null);
+          setPayments(payload.data);
+          devLog(`[BANKS] Payments loaded: ${payload.data.length}`);
+          return payload.data;
+        } catch (error: any) {
+          const message = error?.message || 'Payment records could not be loaded';
+          console.warn('[BANKS] Payment queue failed:', error);
+          setPaymentsLoadError(message);
+          // Keep the last successful rows on screen and label them stale;
+          // an outage must not be presented as an empty review queue.
+          return payments;
+        }
+      };
+
       // Launch ALL requests in parallel - each updates state as soon as it completes
       devLog('[BANKS] 🚀 Starting parallel data load with CONTRACTS support...');
+      let forexLoaded = false;
       
       const [contractsPromise, lcPromise, swiftPromise, forexPromise, shipmentsPromise, collectionsPromise, advancesPromise, consignmentsPromise, paymentsPromise] = [
         // 0. Contracts (for LC issuance) - NEWLY ADDED!
@@ -1098,16 +1209,23 @@ const BanksPortal: React.FC = () => {
         apiFetch('/api/v1/forex', { headers: { 'Authorization': `Bearer ${token}` }})
           .then(r => r.json())
           .then(result => {
-            if (result.success) {
+            if (result.success && Array.isArray(result.data)) {
+              forexLoaded = true;
+              setForexLoadError(null);
               devLog(`[BANKS] ⚡ Forex loaded: ${result.data?.length || 0}`);
               if (result.data && result.data.length > 0) {
                 devLog(`[BANKS] 🔍 Forex statuses:`, result.data.map((f: any) => ({ id: f.forexId, status: f.status })));
               }
               return result.data || [];
             }
+            setForexLoadError(result?.error?.message || 'Forex allocations could not be loaded');
             return [];
           })
-          .catch(err => { console.warn('[BANKS] Forex failed:', err); return []; }),
+          .catch(err => {
+            console.warn('[BANKS] Forex failed:', err);
+            setForexLoadError(err?.message || 'Forex allocations could not be loaded');
+            return [];
+          }),
 
         // 4. Shipments
         // Document examination begins only after the exporter has created
@@ -1141,14 +1259,10 @@ const BanksPortal: React.FC = () => {
 
         // 8. Raw payment records — feeds the Payments table and the
         // payment details dialog (the only place Settle Payment lives)
-        loadLedgerList('/api/v1/payments', 'Payments', setPayments),
+        loadPayments(),
 
-        // 9. Export permits — feeds the LC Settlements tab gate (F16):
-        // the "Issue Export Permit" button is hidden once a permit
-        // already exists for the shipment's contract. The permits list
-        // carries contractId but no shipmentId, so the gate matches on
-        // contractId. A failed load leaves the list empty, which only
-        // means the button stays visible (fail-open, as before).
+        // 9. Export permits — read-only status shown in the LC Settlements
+        // view. Permit issuance belongs to ECTA after quality inspection.
         loadLedgerList('/api/v1/permits', 'Export permits', setExportPermits),
 
         // 10. Analytics summary — feeds the Analytics tab KPI (F26).
@@ -1196,9 +1310,12 @@ const BanksPortal: React.FC = () => {
       // (LC lookup + PostDeliveryWorkflowPanel), and the Payment
       // Release tab keeps its own lcsForPaymentRelease list.
 
-      // Process forex allocations with buyer names from LCs
-      if (forex && forex.length > 0) {
-        const mappedForex = forex.map((f: any) => {
+      // Process forex allocations with buyer names from LCs. A successful
+      // empty ledger response still creates draft requests for issued LCs;
+      // a failed read preserves the last successful list instead of
+      // disguising the outage as a new request opportunity.
+      if (forexLoaded) {
+        const mappedForex = (forex || []).map((f: any) => {
           const matchingLC = lcs?.find((lc: any) => lc.lcId === f.lcId || lc.contractId === f.contractId);
           return {
             forexId: f.forexId || '',
@@ -1212,6 +1329,7 @@ const BanksPortal: React.FC = () => {
             currency: f.currency || 'USD',
             exchangeRate: f.exchangeRate || 0,
             retentionRate: f.retentionRate || 0,
+            nbeApprovalRef: f.nbeApprovalRef || '',
             status: f.status || 'REQUESTED',
             expiryDate: f.expiryDate || null,
           };
@@ -1247,117 +1365,25 @@ const BanksPortal: React.FC = () => {
         devLog(`[BANKS] ⚡ Total forex: ${mappedForex.length}`);
       }
 
-      // Filter LCs for document examination. FOREX_ALLOCATED alone is not
-      // enough: the exporter must first register a shipment and submit its
-      // shipment documents to the bank (recorded on the LC ledger).
-      if (lcs && lcs.length > 0) {
-        const forExam = lcs.filter((lc: any) => {
-          // ✅ FOREX_ALLOCATED is REQUIRED before document examination
-          // Pending: {FOREX_ALLOCATED only}
-          // Completed: {UTILIZED, PAYMENT_RELEASED} for audit trail
-          const isRelevantStatus = ['FOREX_ALLOCATED', 'UTILIZED', 'PAYMENT_RELEASED'].includes(lc.status);
-          if (!isRelevantStatus) {
-            if (lc.status === 'ISSUED') {
-              devLog(`[BANKS] ⚠️ LC ${lc.lcId} is ISSUED but needs forex allocation first (use Forex Allocations tab)`);
-            }
-            return false;
-          }
-          
-          if (lc.status === 'FOREX_ALLOCATED') {
-            const contractId = lc.contractId || lc.contract_id;
-            const relatedShipments = (shipments || []).filter((shipment: any) =>
-              (shipment.contractId || shipment.contract_id) === contractId
-            );
-            if (relatedShipments.length === 0) {
-              devLog(`[BANKS] ⏸️ LC ${lc.lcId} waits for exporter shipment creation`);
-              return false;
-            }
-
-            const submittedIds = new Set<string>(
-              Array.isArray(lc.ledgerDocuments) ? lc.ledgerDocuments : []
-            );
-            const shipmentIds = new Set<string>(relatedShipments.map((shipment: any) =>
-              shipment.shipmentId || shipment.shipment_id
-            ).filter(Boolean));
-            const hasSubmittedShipmentDocuments = (lc.documents || []).some((document: any) =>
-              String(document.entityType || document.entity_type || '').toUpperCase() === 'SHIPMENT' &&
-              shipmentIds.has(document.entityId || document.entity_id) &&
-              submittedIds.has(document.documentId || document.document_id)
-            );
-            if (!hasSubmittedShipmentDocuments) {
-              devLog(`[BANKS] ⏸️ LC ${lc.lcId} waits for exporter to submit shipment documents`);
-              return false;
-            }
-          }
-
-          devLog(`[BANKS] ✅ LC ${lc.lcId} for examination tab - status: ${lc.status}`);
-          return true;
-        });
-        setLcsForExamination(forExam);
-        devLog(`[BANKS] ⚡ LCs for document examination: ${forExam.length}`);
-        if (forExam.length > 0) {
-          devLog(`[BANKS] 📋 LCs awaiting examination:`, forExam.map((lc: any) => ({
-            lcId: lc.lcId,
-            status: lc.status,
-            contractId: lc.contractId,
-            shipmentId: shipments?.find((s: any) => s.contractId === lc.contractId)?.shipmentId
-          })));
-        }
-
-        // Filter LCs for payment release (documents examined and compliant, awaiting payment)
-        console.log('[BANKS] 🚀 Starting payment release filter, total LCs:', lcs.length);
-        console.log('[BANKS] 🔍 Sample LC data:', lcs[0]);
+        // Keep active release work separate from completed release history.
+        // A verified canonical payment stays visible even if a legacy review
+        // left the LC status or shipment link inconsistent; the row below
+        // then shows the exact release blockers instead of silently hiding it.
+        const terminalReleaseStatuses = new Set(['PAYMENT_RELEASED', 'SETTLED']);
+        const verifiedPaymentLCIds = new Set(
+          (paymentRows || [])
+            .filter((payment: any) => String(payment.status || payment.Status || '').toUpperCase() === 'VERIFIED')
+            .map((payment: any) => String(payment.lcId || payment.LCID || payment.lcID || '').trim().toLowerCase())
+            .filter(Boolean),
+        );
         const forPayment = lcs.filter((lc: any) => {
-          const isTarget = lc.lcId === 'LC1789460822330';
-          if (isTarget) console.log('[BANKS] 🎯 Found target LC1789460822330, checking conditions...');
-          
-          // Must have documents
-          if (!lc.documents || lc.documents.length === 0) {
-            if (isTarget) console.log('[BANKS] ❌ FAIL: No documents');
-            return false;
-          }
-          if (isTarget) console.log('[BANKS] ✅ Has documents:', lc.documents.length);
-          
-          // ✅ Must be UTILIZED (documents examined) to release payment
-          // Show both pending (UTILIZED) and completed (PAYMENT_RELEASED) for audit trail
-          const isRelevantPaymentStatus = ['UTILIZED', 'PAYMENT_RELEASED'].includes(lc.status);
-          if (!isRelevantPaymentStatus) {
-            if (isTarget) console.log('[BANKS] ❌ FAIL: Status not UTILIZED or PAYMENT_RELEASED. Current:', lc.status);
-            return false;
-          }
-          if (isTarget) console.log('[BANKS] ✅ Status OK:', lc.status);
-          
-          // ✅ All documents must be verified/compliant through Document Examination workflow
-          // Documents must be explicitly verified by bank officers - NO AUTO-VERIFICATION
-          const allDocsVerified = lc.documents.every((d: any) => {
-            const docStatus = d.verificationStatus || d.status || '';
-            const isVerified = docStatus === 'verified' || docStatus === 'approved' || docStatus === 'compliant';
-            
-            if (isTarget && !isVerified) {
-              console.log('[BANKS] ❌ Doc not verified:', d.documentType, 'status:', docStatus);
-            }
-            
-            return isVerified;
-          });
-          
-          if (!allDocsVerified) {
-            if (isTarget) console.log('[BANKS] ❌ FAIL: Not all docs verified');
-            return false;
-          }
-          if (isTarget) console.log('[BANKS] ✅ All docs verified');
-          
-          // ✅ At this point:
-          // - LC status is UTILIZED (documents examined)
-          // - All documents are verified by bank
-          // - Ready for payment release
-          
-          if (isTarget) console.log('[BANKS] ✅✅✅ ALL CHECKS PASSED! LC ready for payment release');
-          
-          return true;
+          const status = String(lc.status || '').toUpperCase();
+          if (terminalReleaseStatuses.has(status)) return false;
+          const lcId = String(lc.lcId || lc.LCID || '').trim().toLowerCase();
+          return status === 'UTILIZED' || verifiedPaymentLCIds.has(lcId);
         });
-        console.log('[BANKS] 🚀 Payment filter complete, forPayment count:', forPayment.length);
         setLcsForPaymentRelease(forPayment);
-        devLog(`[BANKS] ⚡ LCs ready for payment release: ${forPayment.length}`);
+        devLog(`[BANKS] ⚡ Active payment-release queue rows: ${forPayment.length}`);
         
         // ✅ ENHANCED DEBUG: Show why LCs are not qualifying for payment release
         if (forPayment.length === 0 && lcs.length > 0) {
@@ -1366,7 +1392,7 @@ const BanksPortal: React.FC = () => {
           devLog(`  - Total LCs: ${lcs.length}`);
           devLog(`  - LCs in UTILIZED status: ${utilizedLCs.length}`);
           devLog(`  - LCs with documents: ${lcs.filter((lc: any) => lc.documents && lc.documents.length > 0).length}`);
-          
+
           // Check LCs with verified docs (using same logic as filter)
           const lcsWithVerifiedDocs = lcs.filter((lc: any) => {
             if (!lc.documents || lc.documents.length === 0) return false;
@@ -1427,7 +1453,6 @@ const BanksPortal: React.FC = () => {
             currency: lc.currency
           })));
         }
-      }
 
       devLog('[BANKS] ⚡ All critical data loaded!');
     } catch (error: any) {
@@ -1529,16 +1554,131 @@ const BanksPortal: React.FC = () => {
   const chipStatus = (status?: string | null) => (status || 'PENDING') as any;
 
   // --- F6/F9/F10/F15/F16/F26: honest KPI helpers ---
-  // F9/F10: the release date of an LC is the date of its bridge payment.
-  // ReleaseLCPayment creates payment `PAY_<lcId>` (VERIFIED) at release
-  // time, and the portal already loads GET /payments — so no extra fetch
-  // is needed. The LC list rows themselves carry no payment/release date
-  // (only requestDate/issueDate/expiryDate).
+  // Release date is written to the LC on-chain. PAY_<LC> is retained only
+  // as a read-only history fallback for legacy bridge records; it is never
+  // accepted by the canonical settlement checks or release queue.
   const bridgePaymentForLc = (lcId: string) =>
     payments.find((p: any) => (p.paymentId || p.PaymentID) === `PAY_${lcId}`);
+  const paymentsForLc = (lcId: string) =>
+    payments.filter((payment: any) =>
+      String(payment.lcId || payment.LCID || payment.lcID || '').trim().toLowerCase() === String(lcId).trim().toLowerCase()
+    );
+  const releasePaymentForLc = (lc: LetterOfCredit): any | null => {
+    const lcPayments = paymentsForLc(lc.lcId);
+    const canonical = lcPayments.find((payment: any) => {
+      const paymentId = String(payment.paymentId || payment.PaymentID || payment.paymentID || '').trim();
+      const shipmentId = String(payment.shipmentId || payment.ShipmentID || payment.shipmentID || '').trim();
+      return shipmentId.length > 0 && paymentId === `PAY-${shipmentId}`;
+    });
+    if (canonical) return canonical;
+
+    const alreadyReleased = lcPayments.filter((payment: any) =>
+      String(payment.releasedAt || payment.ReleasedAt || '').trim() !== ''
+    );
+    if (alreadyReleased.length === 1) return alreadyReleased[0];
+    if (lcPayments.length === 1) return lcPayments[0];
+    return bridgePaymentForLc(lc.lcId) || null;
+  };
+  const getPaymentReleaseBlockers = (lc: LetterOfCredit): string[] => {
+    const blockers: string[] = [];
+    const lcStatus = String(lc.status || '').toUpperCase();
+    if (lcStatus !== 'UTILIZED') {
+      blockers.push(`LC must be UTILIZED (currently ${lcStatus || 'UNKNOWN'})`);
+    }
+
+    const lcPayments = paymentsForLc(lc.lcId);
+    if (lcPayments.length === 0) {
+      blockers.push('Exporter payment not found');
+      return blockers;
+    }
+    if (lcPayments.length > 1) {
+      blockers.push('Resolve duplicate LC payments');
+      return blockers;
+    }
+
+    const payment: any = lcPayments[0];
+    const paymentId = String(payment.paymentId || payment.PaymentID || payment.paymentID || '').trim();
+    const shipmentId = String(payment.shipmentId || payment.ShipmentID || payment.shipmentID || '').trim();
+    const paymentLcId = String(payment.lcId || payment.LCID || payment.lcID || '').trim();
+    const paymentStatus = String(payment.status || payment.Status || '').toUpperCase();
+    const paymentMethod = String(payment.paymentMethod || payment.PaymentMethod || '').toUpperCase();
+    if (paymentMethod !== 'LC') {
+      blockers.push('Payment is not an LC payment');
+    }
+    if (paymentStatus !== 'VERIFIED') {
+      blockers.push(`Payment must be VERIFIED (currently ${paymentStatus || 'UNKNOWN'})`);
+    }
+    if (!shipmentId || paymentId !== `PAY-${shipmentId}`) {
+      blockers.push('Canonical shipment payment link is missing');
+    }
+    if (paymentLcId.toLowerCase() !== String(lc.lcId).trim().toLowerCase()) {
+      blockers.push('Payment is linked to a different LC');
+    }
+    const paymentAmount = Number(payment.amount ?? payment.Amount);
+    const lcAmount = Number(lc.amount);
+    if (!Number.isFinite(paymentAmount) || !Number.isFinite(lcAmount) || paymentAmount <= 0 || paymentAmount > lcAmount + 0.01) {
+      blockers.push('Payment amount is invalid or exceeds the LC amount');
+    }
+    const paymentCurrency = String(payment.currency || payment.Currency || '').toUpperCase();
+    const lcCurrency = String(lc.currency || '').toUpperCase();
+    if (!paymentCurrency || paymentCurrency !== lcCurrency) {
+      blockers.push('Payment currency does not match LC currency');
+    }
+    return blockers;
+  };
+  const canReconcileVerifiedPayment = (lc: LetterOfCredit, payment: any): boolean => {
+    if (!payment) return false;
+    const lcStatus = String(lc.status || '').toUpperCase();
+    const paymentId = String(payment.paymentId || payment.PaymentID || payment.paymentID || '').trim();
+    const paymentLcId = String(payment.lcId || payment.LCID || payment.lcID || '').trim();
+    const paymentStatus = String(payment.status || payment.Status || '').toUpperCase();
+    const paymentMethod = String(payment.paymentMethod || payment.PaymentMethod || '').toUpperCase();
+    const shipmentId = String(payment.shipmentId || payment.ShipmentID || payment.shipmentID || '').trim();
+    const canonicalShipmentId = paymentId.startsWith('PAY-') ? paymentId.slice(4) : '';
+    const paymentAmount = Number(payment.amount ?? payment.Amount);
+    const lcAmount = Number(lc.amount);
+    const paymentCurrency = String(payment.currency || payment.Currency || '').toUpperCase();
+    const lcCurrency = String(lc.currency || '').toUpperCase();
+    const documents = payment.documents || payment.Documents;
+    const reviewedBy = String(payment.verifiedBy || payment.VerifiedBy || '').trim();
+    const reviewRejected = Boolean(payment.documentReviewRejected ?? payment.DocumentReviewRejected);
+    const lcShipmentId = String((lc as any).shipmentId || (lc as any).ShipmentID || '').trim();
+
+    return (lcStatus === 'FOREX_ALLOCATED' || lcStatus === 'UTILIZED') &&
+      paymentStatus === 'VERIFIED' && !reviewRejected && reviewedBy.length > 0 &&
+      paymentMethod === 'LC' &&
+      paymentLcId.toLowerCase() === String(lc.lcId).trim().toLowerCase() &&
+      canonicalShipmentId.length > 0 && paymentId === `PAY-${canonicalShipmentId}` &&
+      (!shipmentId || shipmentId === canonicalShipmentId) &&
+      (!lcShipmentId || lcShipmentId === canonicalShipmentId) &&
+      Array.isArray(documents) && documents.length > 0 &&
+      Number.isFinite(paymentAmount) && Number.isFinite(lcAmount) && paymentAmount > 0 && paymentAmount <= lcAmount + 0.01 &&
+      paymentCurrency.length > 0 && paymentCurrency === lcCurrency;
+  };
+  const readyForPaymentReleaseCount = lcsForPaymentRelease.filter(
+    (lc) => getPaymentReleaseBlockers(lc).length === 0,
+  ).length;
   const releaseDateForLc = (lc: LetterOfCredit): string | null => {
-    const pay = bridgePaymentForLc(lc.lcId);
-    return (pay?.paymentDate || pay?.createdAt || null) as string | null;
+    const payment = releasePaymentForLc(lc);
+    const releaseDate =
+      (lc as any).utilizationDate || (lc as any).UtilizationDate || (lc as any).utilization_date ||
+      payment?.releasedAt || payment?.ReleasedAt || payment?.paymentDate || payment?.PaymentDate ||
+      bridgePaymentForLc(lc.lcId)?.paymentDate || null;
+    return releaseDate ? String(releaseDate) : null;
+  };
+  const hasReleaseRecord = (lc: LetterOfCredit): boolean => {
+    const status = String(lc.status || '').toUpperCase();
+    const payment = releasePaymentForLc(lc);
+    return ['PAYMENT_RELEASED', 'SETTLED'].includes(status) ||
+      String(payment?.releasedAt || payment?.ReleasedAt || '').trim() !== '';
+  };
+  const releaseHistoryLCs = letterOfCredits
+    .filter(hasReleaseRecord)
+    .sort((a, b) => new Date(releaseDateForLc(b) || 0).getTime() - new Date(releaseDateForLc(a) || 0).getTime());
+  const releaseAmountForLc = (lc: LetterOfCredit): number => {
+    const payment = releasePaymentForLc(lc);
+    const amount = Number(payment?.amount ?? payment?.Amount ?? lc.amount ?? 0);
+    return Number.isFinite(amount) ? amount : 0;
   };
   const isSameLocalDay = (iso: string | null | undefined, ref = new Date()): boolean => {
     if (!iso) return false;
@@ -1550,16 +1690,18 @@ const BanksPortal: React.FC = () => {
     const d = new Date(iso);
     return d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth();
   };
-  // F9: PAYMENT_RELEASED LCs whose bridge payment landed today / this
-  // month. An LC with no bridge payment has no known release date and is
-  // counted in neither bucket (0 live — every released LC has its bridge
-  // payment). Amounts arrive as strings ("275000.00") — coerce with
-  // Number, or the sum concatenates and renders $NaNM (seen live).
+  // Count released and settled LCs in release-date KPIs. Settlement is a
+  // later state, so filtering only PAYMENT_RELEASED made completed payments
+  // disappear from the totals.
   const releasedTodayLCs = letterOfCredits.filter(
-    (lc) => lc.status === 'PAYMENT_RELEASED' && isSameLocalDay(releaseDateForLc(lc)),
+    (lc) => hasReleaseRecord(lc) && isSameLocalDay(releaseDateForLc(lc)),
   );
   const releasedThisMonthLCs = letterOfCredits.filter(
-    (lc) => lc.status === 'PAYMENT_RELEASED' && isSameLocalMonth(releaseDateForLc(lc)),
+    (lc) => hasReleaseRecord(lc) && isSameLocalMonth(releaseDateForLc(lc)),
+  );
+  const releasedThisMonthTotal = releasedThisMonthLCs.reduce(
+    (sum, lc) => sum + releaseAmountForLc(lc),
+    0,
   );
   // F10: mean request → release time across released LCs with a known
   // release date. No examination timestamp exists on the LC row (the
@@ -1568,7 +1710,7 @@ const BanksPortal: React.FC = () => {
   // the subtitle says so. Null when there is nothing to average.
   const avgReleaseTimeMs = (() => {
     const spans = letterOfCredits
-      .filter((lc) => lc.status === 'PAYMENT_RELEASED')
+      .filter(hasReleaseRecord)
       .map((lc) => {
         const rel = releaseDateForLc(lc);
         const req = (lc as any).requestDate;
@@ -1593,6 +1735,40 @@ const BanksPortal: React.FC = () => {
   // as pending (0 live).
   const lcForShipment = (shipment: any) =>
     letterOfCredits.find((l) => l.contractId === (shipment.contractId || shipment.contractID));
+  const isLinkedLCReleased = (payment: any): boolean => {
+    const lcID = payment?.lcId || payment?.LCID || payment?.lcID;
+    if (!lcID) return true;
+    const linkedLC = letterOfCredits.find((lc: any) => String(lc.lcId || '').toLowerCase() === String(lcID).toLowerCase());
+    return linkedLC?.status === 'PAYMENT_RELEASED';
+  };
+  const hasSettledLinkedMT103 = (payment: any): boolean => {
+    const paymentID = String(payment?.paymentId || payment?.paymentID || payment?.id || '').trim();
+    const lcID = String(payment?.lcId || payment?.LCID || payment?.lcID || '').trim();
+    if (!paymentID || !lcID) return false;
+
+    const linkedMessageID = String(
+      payment?.linkedSwiftMessageId || payment?.LinkedSWIFTMessageID || payment?.linkedSWIFTMessageID || ''
+    ).trim();
+    const matches = swiftMessages.filter((message: any) => {
+      const messageID = String(message.messageId || message.messageID || message.MessageID || '').trim();
+      const linkedPaymentID = String(message.linkedPaymentId || message.LinkedPaymentID || message.linkedPaymentID || '').trim();
+      const linkedLCID = String(message.linkedLcId || message.linkedLCId || message.LinkedLCID || message.linkedLCID || '').trim();
+      const messageType = String(message.messageType || message.MessageType || '').toUpperCase();
+      return messageType === 'MT103' &&
+        linkedPaymentID.toLowerCase() === paymentID.toLowerCase() &&
+        linkedLCID.toLowerCase() === lcID.toLowerCase() &&
+        (!linkedMessageID || messageID.toLowerCase() === linkedMessageID.toLowerCase());
+    });
+
+    return matches.length === 1 &&
+      String(matches[0].status || matches[0].Status || '').toUpperCase() === 'SETTLED';
+  };
+  const canSettlePayment = (payment: any): boolean => {
+    const status = String(payment?.status || payment?.Status || '').toUpperCase();
+    if (!['VERIFIED', 'SWIFT_RECEIVED'].includes(status)) return false;
+    const hasLinkedLC = Boolean(payment?.lcId || payment?.LCID || payment?.lcID);
+    return !hasLinkedLC || (isLinkedLCReleased(payment) && hasSettledLinkedMT103(payment));
+  };
   const settledShipments = deliveredShipments.filter((s) => lcForShipment(s)?.status === 'SETTLED');
   const pendingSettlementShipments = deliveredShipments.filter((s) => lcForShipment(s)?.status !== 'SETTLED');
   // F16: a permit already issued for a contract. The permits list carries
@@ -2186,34 +2362,47 @@ const BanksPortal: React.FC = () => {
     const token = localStorage.getItem('authToken');
     if (!selectedPayment) return;
 
-    // VerifyPaymentDocuments only records VERIFIED on-chain — there is no
-    // payment-document reject transition (payment.go VerifyPaymentDocuments
-    // requires DOCUMENTS_SUBMITTED and sets VERIFIED). A discrepant set must
-    // be recorded as an LC discrepancy (Tab 9), never "verified" here.
-    if (!approved) {
-      showError(
-        'Cannot Reject From This Dialog',
-        'Payment documents can only be verified here. Record discrepant documents as an LC discrepancy instead (Tab 9 — LC Discrepancies).',
-        'Chaincode VerifyPaymentDocuments has no reject path: it only moves DOCUMENTS_SUBMITTED → VERIFIED.'
-      );
-      return;
-    }
-
     try {
-      // Route requires verifiedBy (validateRequest) and calls chaincode
-      // VerifyPaymentDocuments, which requires DOCUMENTS_SUBMITTED.
-      const response = await apiFetch(`/banking/payment/${selectedPayment.paymentID}/verify-documents`, {
+      const paymentID = selectedPayment.paymentID || selectedPayment.paymentId || selectedPayment.id;
+      const checklistLabels: Record<string, string> = {
+        billOfLading: 'Bill of Lading',
+        commercialInvoice: 'Commercial Invoice',
+        packingList: 'Packing List',
+        certificateOfOrigin: 'Certificate of Origin',
+        insuranceCertificate: 'Insurance Certificate',
+        inspectionCertificate: 'Quality Inspection Certificate',
+        phytosanitaryCertificate: 'Phytosanitary Certificate',
+        customsDeclaration: 'Customs Declaration / Clearance',
+        exportPermit: 'ECTA Export Permit',
+        eudrStatement: 'EUDR Due Diligence Statement',
+      };
+      const checkedDocuments = Object.entries(checklist || {})
+        .filter(([, checked]) => checked === true)
+        .map(([key]) => checklistLabels[key] || key);
+      const reviewNotes = [
+        String(comments || '').trim(),
+        `Officer checklist marked complete: ${checkedDocuments.length ? checkedDocuments.join(', ') : 'no documents'}`,
+      ].filter(Boolean).join('\n\n');
+      const response = await apiFetch(approved
+        ? `/payments/${paymentID}/verify`
+        : `/payments/${paymentID}/documents/reject`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: JSON.stringify(approved ? {
           verifiedBy: user?.username || user?.fullName || 'Bank Officer',
-          comments: comments || 'Documents verified against LC terms',
+          comments: reviewNotes || 'Documents verified against LC terms',
+        } : {
+          reason: reviewNotes || 'Payment documents rejected as discrepant',
         }),
       });
 
       const result = await response.json();
       if (result.success) {
-        showSuccess('Documents Verified', 'Payment documents approved. Payment can proceed to settlement.', undefined, extractTxId(result));
+        if (approved) {
+          showSuccess('Documents Verified', 'Payment documents approved. The linked LC is now UTILIZED and available in Payment Release.', undefined, extractTxId(result));
+        } else {
+          showWarning('Documents Rejected', 'The decision and reason were recorded on the ledger. The exporter can correct and resubmit the documents.');
+        }
         setVerificationDialogOpen(false);
         setSelectedPayment(null);
         loadBankingData();
@@ -2275,173 +2464,184 @@ const BanksPortal: React.FC = () => {
     }
   };
 
-  // LC Document Examination - Bank verifies shipping documents against LC terms
-  const handleExamineLCDocuments = async (lcId: string, documentsCompliant: boolean, discrepancies: string = '') => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
-
-    try {
-      const response = await apiFetch(`/banking/lc/${lcId}/examine-documents`, {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          compliant: documentsCompliant,
-          discrepancies: discrepancies,
-          examinationDate: new Date().toISOString(),
-        }),
-      });
-
-      const result = await response.json();
-      if (result.success) {
-        if (documentsCompliant) {
-          showSuccess('Documents Compliant', 'Shipping documents comply with LC terms. Payment authorized.', undefined, extractTxId(result));
-        } else {
-          showWarning('Discrepancies Found', `Document discrepancies: ${discrepancies}`);
-        }
-        loadBankingData();
-      } else {
-        showError('Examination Failed', result.error?.message || 'Unknown error');
-      }
-    } catch (error: any) {
-      showError('Network Error', error.message);
-    }
-  };
-
-  // Verify Individual Document - Bank approves/rejects specific document
-  const handleVerifyDocument = async (documentId: string, approved: boolean) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
-
-    // ✅ IMMEDIATE UI FEEDBACK: Set loading state and optimistically update document
-    setVerifyingDocumentId(documentId);
-    
-    // Optimistic update: immediately show new status in UI
-    if (selectedLC && selectedLC.documents) {
-      const optimisticDocs = selectedLC.documents.map((d: any) => 
-        d.documentId === documentId || d.document_id === documentId
-          ? { ...d, verificationStatus: approved ? 'verified' : 'rejected', status: approved ? 'verified' : 'rejected' }
-          : d
+  const openSettlePaymentDialog = async () => {
+    const payment = selectedPaymentForDetails;
+    if (!payment) return;
+    const lcID = String(payment.lcId || payment.LCID || payment.lcID || '');
+    const paymentID = String(payment.paymentId || payment.paymentID || payment.id || '');
+    const bankDetails = getPaymentBankDetails(payment);
+    let linkedSenderBIC = '';
+    let linkedMessage: any = null;
+    let linkedMessageId = '';
+    let forex: any = null;
+    let swiftReference = String(payment.swiftReference || payment.SWIFTDetails?.swiftReference || '');
+    if (lcID) {
+      const activeForex = forexAllocations.filter((row: any) =>
+        !row.isDraft &&
+        String(row.lcId || '').toUpperCase() === lcID.toUpperCase() &&
+        ['ALLOCATED', 'UTILIZED'].includes(String(row.status || '').toUpperCase())
       );
-      setSelectedLC({ ...selectedLC, documents: optimisticDocs });
-    }
-
-    try {
-      const response = await apiFetch(`/documents/${documentId}/verify`, {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          verified: approved,  // ✅ Backend expects "verified" not "approved"
-          remarks: approved ? 'Document verified and complies with LC terms' : 'Document does not comply',
-        }),
-      });
-
-      const result = await response.json();
-      if (result.success) {
-        showSuccess(
-          approved ? 'Document Approved ✅' : 'Document Rejected ❌',
-          approved ? 'Document verified successfully with blockchain signature' : 'Document marked as non-compliant',
-          undefined,
-          extractTxId(result),
-        );
-        
-        // ✅ Refresh the document dialog to show updated status from server
-        if (selectedLC?.lcId) {
-          try {
-            // Fetch updated LC data
-            const lcResponse = await apiFetch(`/banking/lc/${selectedLC.lcId}`, {
-              headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
-            });
-            const lcResult = await lcResponse.json();
-            let lcData = lcResult.success && lcResult.data ? lcResult.data : selectedLC;
-            
-            // Also re-fetch shipment documents if there's a related shipment
-            if (selectedLC.relatedShipments && selectedLC.relatedShipments.length > 0) {
-              const shipmentId = selectedLC.relatedShipments[0].shipmentId;
-              console.log('[VERIFY] Re-fetching shipment documents for:', shipmentId);
-              
-              let shipmentDocuments: any[] = [];
-              
-              // Fetch SHIPMENT documents
-              const shipmentDocsResponse = await apiFetch(
-                `/documents/entity/SHIPMENT/${encodeURIComponent(shipmentId)}`,
-                { headers: { 'Authorization': `Bearer ${token}` } }
-              );
-              if (shipmentDocsResponse.ok) {
-                const shipmentDocsResult = await shipmentDocsResponse.json();
-                if (shipmentDocsResult.success && shipmentDocsResult.data) {
-                  shipmentDocuments = [...shipmentDocuments, ...shipmentDocsResult.data];
-                }
-              }
-              
-              // Fetch CUSTOMS_DECLARATION documents
-              const customsDocsResponse = await apiFetch(
-                `/documents/entity/CUSTOMS_DECLARATION/${encodeURIComponent(shipmentId)}`,
-                { headers: { 'Authorization': `Bearer ${token}` } }
-              );
-              if (customsDocsResponse.ok) {
-                const customsDocsResult = await customsDocsResponse.json();
-                if (customsDocsResult.success && customsDocsResult.data) {
-                  shipmentDocuments = [...shipmentDocuments, ...customsDocsResult.data];
-                }
-              }
-              
-              // B8/D3: normalise the raw /documents/entity/* rows to
-              // camelCase and drop any row already present in the LC
-              // detail (which already carries the SHIPMENT rows) — a
-              // blind append of snake_case rows poisoned the Compliant
-              // gate with status 'active' and collapsed the dedupe.
-              lcData = {
-                ...lcData,
-                documents: mergeEntityDocuments(lcData.documents || [], shipmentDocuments),
-                relatedShipments: selectedLC.relatedShipments
-              };
-            }
-            
-            setSelectedLC(lcData);  // ✅ Update dialog with fresh document statuses
-          } catch (refreshError) {
-            console.warn('Could not refresh LC documents:', refreshError);
-          }
-        }
-        
-        loadBankingData(); // Refresh main LC list
-      } else {
-        // Revert optimistic update on error
-        if (selectedLC?.lcId) {
-          const lcResponse = await apiFetch(`/banking/lc/${selectedLC.lcId}`, {
-            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
-          });
-          const lcResult = await lcResponse.json();
-          if (lcResult.success && lcResult.data) {
-            setSelectedLC(lcResult.data);
-          }
-        }
-        showError('Verification Failed', result.error?.message || 'Unknown error');
+      if (activeForex.length !== 1 || !activeForex[0].nbeApprovalRef) {
+        showError('Settlement Terms Missing', `Payment ${payment.paymentId || payment.paymentID} needs exactly one active forex allocation with its recorded allocation/approval reference before settlement.`);
+        return;
       }
-    } catch (error: any) {
-      // Revert optimistic update on error
-      if (selectedLC?.lcId) {
+      forex = activeForex[0];
+
+      linkedMessageId = String(
+        payment.linkedSwiftMessageId || payment.LinkedSWIFTMessageID || payment.linkedSWIFTMessageID || ''
+      ).trim();
+      const matchesPayment = (message: any) => {
+        const messageId = String(message.messageId || message.messageID || message.MessageID || '').trim();
+        const linkedPaymentId = String(message.linkedPaymentId || message.LinkedPaymentID || message.linkedPaymentID || '').trim();
+        const linkedLcId = String(message.linkedLcId || message.LinkedLCID || message.linkedLCID || '').trim();
+        const messageType = String(message.messageType || message.MessageType || '').toUpperCase();
+        if (messageType !== 'MT103') return false;
+        if (linkedMessageId && messageId.toLowerCase() !== linkedMessageId.toLowerCase()) return false;
+        if (linkedPaymentId.toLowerCase() !== paymentID.toLowerCase()) return false;
+        return linkedLcId.toLowerCase() === lcID.toLowerCase();
+      };
+
+      let linkedMessages = swiftMessages.filter(matchesPayment);
+      // The payment is the authoritative pointer. If the SWIFT list index
+      // has not caught up yet, read the linked message directly from Fabric.
+      if (linkedMessages.length === 0 && linkedMessageId) {
+        const token = localStorage.getItem('authToken');
         try {
-          const lcResponse = await apiFetch(`/banking/lc/${selectedLC.lcId}`, {
-            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
+          const response = await apiFetch(`/swift/messages/${encodeURIComponent(linkedMessageId)}`, {
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
           });
-          const lcResult = await lcResponse.json();
-          if (lcResult.success && lcResult.data) {
-            setSelectedLC(lcResult.data);
-          }
-        } catch {
-          // Ignore refresh error
+          const result = await response.json();
+          const message = result?.success ? result.data : null;
+          if (message && matchesPayment(message)) linkedMessages = [message];
+        } catch (error) {
+          console.warn('[BANKS] Could not fetch the linked MT103 before settlement:', error);
         }
       }
-      showError('Network Error', error.message);
-    } finally {
-      setVerifyingDocumentId(null); // ✅ Clear loading state
+      if (linkedMessages.length !== 1) {
+        showError(
+          'Linked MT103 Required',
+          linkedMessages.length > 1
+            ? `Payment ${paymentID} has more than one matching MT103. Resolve the duplicate SWIFT links before settling.`
+            : `Payment ${paymentID} has no readable MT103 linked to LC ${lcID}. Refresh the SWIFT tab or correct the payment's linked message before settling.`
+        );
+        return;
+      }
+      linkedMessage = linkedMessages[0];
+      linkedSenderBIC = String(linkedMessage.senderBic || linkedMessage.SenderBIC || linkedMessage.senderBIC || '').trim().toUpperCase();
+      const swiftStatus = String(linkedMessage.status || linkedMessage.Status || '').toUpperCase();
+      if (swiftStatus !== 'SETTLED') {
+        showWarning(
+          'SWIFT Transfer Not Settled',
+          `The linked MT103 is ${swiftStatus || 'in an unknown state'}.`,
+          'Complete its approve, send, receive, process, and settle actions in the SWIFT Messages tab first.'
+        );
+        return;
+      }
+      swiftReference = String(linkedMessage.swiftReference || linkedMessage.SWIFTReference || '').trim();
+      if (!swiftReference) {
+        showError('SWIFT Reference Missing', `The settled MT103 linked to payment ${paymentID} has no reference.`);
+        return;
+      }
     }
+
+    const exchangeRate = Number(forex?.exchangeRate ?? payment.exchangeRate ?? payment.ExchangeRate ?? 0);
+    const retentionRate = Number(forex?.retentionRate ?? payment.retentionRate ?? payment.RetentionRate ?? 0);
+    const nbeApprovalRef = String(forex?.nbeApprovalRef ?? payment.nbeApprovalRef ?? payment.NBEApprovalRef ?? '');
+    if (!(exchangeRate > 0) || !(retentionRate > 0 && retentionRate <= 100)) {
+      showError('Settlement Terms Missing', 'A valid exchange rate and retention rate must be loaded from the linked ledger allocation before settlement.');
+      return;
+    }
+    if (!nbeApprovalRef) {
+      showError('Forex Reference Missing', 'The allocation/approval reference must be loaded from the linked forex record before settlement.');
+      return;
+    }
+
+    if (lcID && (!bankDetails.payingBank || !bankDetails.receivingBank)) {
+      showError('Contract Bank Details Missing', 'The linked contract/LC must identify both the buyer paying bank and exporter receiving bank before settlement.');
+      return;
+    }
+    if (lcID && bankDetails.payingBank.toLowerCase() === bankDetails.receivingBank.toLowerCase()) {
+      showError('Bank Details Conflict', `The linked contract identifies ${bankDetails.payingBank} as both paying and receiving bank. Correct the buyer and exporter bank details before settlement.`);
+      return;
+    }
+    if (linkedSenderBIC && bankDetails.payingBankBIC && linkedSenderBIC.slice(0, 8) !== bankDetails.payingBankBIC.slice(0, 8)) {
+      // Use the canonical linked MT103 fetched above. The SWIFT table cache
+      // can lag or be filtered, and must not decide whether a ledger record
+      // is eligible for this mock-only correction.
+      const sentBy = String(linkedMessage.sentBy || linkedMessage.SentBy || '');
+      const receivedBy = String(linkedMessage.receivedBy || linkedMessage.ReceivedBy || '');
+      const processedBy = String(linkedMessage.processedBy || linkedMessage.ProcessedBy || '');
+      const mockSend = sentBy.startsWith('SIMULATED_SENDING_BANK:');
+      const legacyFullSimulation = receivedBy.startsWith('SIMULATED_BUYER_BANK:') &&
+        processedBy.startsWith('SIMULATED_BANK_PROCESSOR:');
+
+      const manualNoTransmissionAttested = !mockSend && !legacyFullSimulation;
+      if (manualNoTransmissionAttested && !window.confirm(
+        `The SENT actor on ${linkedMessageId} is recorded as a bank officer, not as a mock sender. Confirm that this MT103 was NOT transmitted through SWIFT or any other external bank network and was only recorded locally. If it was transmitted, cancel or amend it through the bank's SWIFT channel instead.\n\nContinue only if no external transmission occurred?`
+      )) return;
+
+      const confirmed = window.confirm(
+        `Correct this ${manualNoTransmissionAttested ? 'local-only' : 'simulated'} MT103 sender?\n\nCurrent sender: ${linkedSenderBIC}\nContract buyer bank: ${bankDetails.payingBank} (${bankDetails.payingBankBIC})\n\nFabric will record an auditable counterparty correction. ${manualNoTransmissionAttested ? 'Your no-external-transmission attestation will be recorded with the correction.' : 'This record carries mock workflow markers.'} The server rejects the correction if an Alliance Cloud transmission exists. This correction sends no network message.`
+      );
+      if (!confirmed) return;
+
+      try {
+        const token = localStorage.getItem('authToken');
+        const correctionMessageId = String(linkedMessage.messageId || linkedMessage.messageID || linkedMessage.MessageID || linkedMessageId).trim();
+        const response = await apiFetch(`/swift/messages/${encodeURIComponent(correctionMessageId)}/correct-simulated-sender-bic`, {
+          method: 'POST',
+          headers: {
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            reason: `Corrected the MT103 sender to the contract buyer's issuing bank ${bankDetails.payingBank}.`,
+            noExternalTransmissionAttested: manualNoTransmissionAttested,
+          }),
+        });
+        const correctionResult = await response.json();
+        if (!response.ok || !correctionResult?.success) {
+          showError('MT103 Correction Failed', correctionResult?.error?.message || 'Fabric did not record the simulated MT103 correction.');
+          return;
+        }
+        linkedSenderBIC = String(correctionResult.data?.senderBIC || bankDetails.payingBankBIC).toUpperCase();
+        showSuccess('MT103 Sender Corrected', correctionResult.message || `MT103 sender corrected to ${bankDetails.payingBank}.`, undefined, extractTxId(correctionResult));
+        void loadBankingData();
+      } catch (correctionError: any) {
+        showError('MT103 Correction Failed', correctionError?.message || 'Could not record the simulated MT103 correction.');
+        return;
+      }
+    }
+    const paymentBic = linkedSenderBIC || bankDetails.payingBankBIC;
+    if (!paymentBic) {
+      showError('Paying Bank BIC Missing', `Could not determine a verified BIC for paying bank ${bankDetails.payingBank || '(unknown)'}.`);
+      return;
+    }
+    setSettleForm({
+      exchangeRate: String(exchangeRate),
+      retentionRate: String(retentionRate),
+      payingBank: bankDetails.payingBank,
+      payingBankBIC: paymentBic,
+      swiftReference,
+      nbeApprovalRef,
+    });
+    setSettleDialogOpen(true);
   };
 
   // Release Payment - Bank releases payment after document compliance
-  const handleReleasePayment = async (lcId: string, amount: number, currency: string) => {
+  const handleReleasePayment = async (lcId: string, amount: number, currency: string, paymentId?: string): Promise<boolean> => {
     const token = localStorage.getItem('authToken');
-    if (!token) return;
+    if (!paymentId) {
+      showError(
+        'Exporter Shipment Payment Required',
+        `LC ${lcId} has no linked exporter shipment payment. The exporter must initiate the payment from the delivered shipment before the bank can release it.`,
+      );
+      return false;
+    }
+    if (!token) {
+      showError('Authentication Required', 'You are not authenticated');
+      return false;
+    }
 
     try {
       const response = await apiFetch(`/banking/lc/${lcId}/release-payment`, {
@@ -2451,69 +2651,52 @@ const BanksPortal: React.FC = () => {
           amount: amount.toString(),
           currency: currency,
           paymentDate: new Date().toISOString(),
+          ...(paymentId ? { paymentID: paymentId } : {}),
         }),
       });
 
       const result = await response.json();
       if (result.success) {
-        showSuccess('Payment Released', `${currency} ${amount.toLocaleString()} released to exporter via SWIFT`, undefined, extractTxId(result));
+        const swiftNextStep = result.swiftMessageReady
+          ? ` MT103 ${result.swiftMessageID || ''} is in Draft; approve it in Communication & Issues → SWIFT Messages. This records the bank workflow only; the portal does not transmit to the SWIFT network.`
+          : ` ${result.message || 'The linked MT103 could not be prepared; resolve the reported SWIFT preparation issue before proceeding.'}`;
+        showSuccess('Payment Release Recorded', `${currency} ${amount.toLocaleString()} released${paymentId ? ` for payment ${paymentId}` : ''}.${swiftNextStep}`, undefined, extractTxId(result));
         loadBankingData();
+        return true;
       } else {
         showError('Payment Failed', result.error?.message || 'Unknown error');
+        return false;
       }
     } catch (error: any) {
       showError('Network Error', error.message);
+      return false;
     }
   };
 
-  // Issue Export Permit — POST /permits (slice-6 fix: the permit step had
-  // no UI caller anywhere in the app; API_ENDPOINTS.permits existed but
-  // was never used). The API resolves the commercial terms from the
-  // contract (leg2 #1/#2 — no 85000/'Germany' defaults), so send the
-  // contract's own amount/currency/destination when known; the API
-  // still 400s honestly if no contract can be resolved.
-  const handleIssueExportPermit = async (shipment: any) => {
+  const handleReconcileVerifiedPayment = async (lcId: string, paymentId: string): Promise<boolean> => {
     const token = localStorage.getItem('authToken');
-    if (!token) return;
-    const shipmentId = shipment.shipmentId || shipment.shipmentID;
-    const contractId = shipment.contractId || shipment.contractID || '';
-    const lc = letterOfCredits.find((l: any) => l.contractId === contractId);
-    const contract = contracts.find((c: any) => c.contractId === contractId);
-
-    // F16: refuse a re-issue when this contract already has a permit
-    // (the card hides the button; this is the backstop if it is reached
-    // while the permits list is still loading).
-    const existingPermit = permitForContract(contractId);
-    if (existingPermit) {
-      showWarning('Permit Already Issued', `Contract ${contractId} already has export permit ${existingPermit.permitId}. A second permit will not be issued.`);
-      return;
+    if (!token) {
+      showError('Authentication Required', 'You are not authenticated');
+      return false;
     }
-
     try {
-      const response = await apiFetch('/permits', {
+      const response = await apiFetch(`/banking/lc/${encodeURIComponent(lcId)}/reconcile-verified-payment`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          shipmentID: shipmentId,
-          contractID: contractId,
-          exporterID: shipment.exporterId || shipment.exporterID || lc?.exporterId || '',
-          lcID: lc?.lcId || '',
-          paymentMethod: 'LC',
-          amount: contract?.totalValue,
-          currency: contract?.currency,
-          destination: contract?.buyerCountry,
-        }),
+        body: JSON.stringify({ paymentID: paymentId }),
       });
-
       const result = await response.json();
-      if (result.success) {
-        showSuccess('Export Permit Issued', `Permit ${result.data?.permitId || ''} issued for shipment ${shipmentId}.`, undefined, extractTxId(result));
-        loadBankingData();
-      } else {
-        showError('Permit Issue Failed', result.error?.message || 'Unknown error');
+      if (!response.ok || !result.success) {
+        showError('Payment Reconciliation Failed', result.error?.message || 'The ledger did not accept the reconciliation.');
+        return false;
       }
+      showSuccess('Verified Review Reconciled', `Payment ${paymentId} is now linked to its delivered shipment and LC. No funds were released; continue to Payment Release.`,
+        undefined, extractTxId(result));
+      await loadBankingData();
+      return true;
     } catch (error: any) {
-      showError('Network Error', error.message);
+      showError('Network Error', error.message || 'Could not reconcile the verified payment.');
+      return false;
     }
   };
 
@@ -2555,8 +2738,8 @@ const BanksPortal: React.FC = () => {
 
         showSuccess(
           'Forex Request Submitted',
-          `Request ${forexId} was sent to NBE for confirmation.`,
-          'Allocation becomes available after NBE confirms the request.',
+          `Request ${forexId} was recorded for LC ${forex.lcId}.`,
+          'The bank can allocate using the active NBE exchange rate and retention policy. NBE may also confirm the request first.',
           extractTxId(requestResult),
         );
         loadBankingData();
@@ -2640,52 +2823,63 @@ const BanksPortal: React.FC = () => {
 
   // Utilise Forex — POST /forex/utilize (BANKS). Chaincode UtilizeForex:
   // ALLOCATED → UTILIZED, amount > 0 and <= AllocatedAmount.
+  const isLCBackedForex = (forex: any) => Boolean(String(forex?.lcId || forex?.LCID || forex?.lc_id || '').trim());
   const handleUtilizeForex = async (forex: any) => {
+    if (isLCBackedForex(forex)) {
+      showInfo('Recorded at Payment Settlement', 'LC-backed forex is marked utilized with the bank settlement after its linked MT103 reaches SETTLED.');
+      return;
+    }
     const max = Number(forex.allocatedAmount) || 0;
     if (max <= 0) {
       showError('Nothing To Utilise', `Forex ${forex.forexId} has no allocated amount.`);
       return;
     }
+    const token = localStorage.getItem('authToken');
+    if (!token) {
+      showError('Authentication Required', 'You are not authenticated');
+      return;
+    }
+    if (!forex.contractId && !forex.lcId) {
+      showError('Shipment Link Missing', `Forex ${forex.forexId} has no contract or LC link to validate its shipment.`);
+      return;
+    }
     
-    // ✅ WORKFLOW ENFORCEMENT: Check if shipment exists before allowing utilization
-    // UCP 600 requires: LC → Forex Allocated → Shipment Created → Document Examination → Forex Utilized
+    // Give the officer an immediate explanation, while the API independently
+    // verifies the same prerequisite against Fabric before writing anything.
     try {
-      const token = localStorage.getItem('authToken');
-      if (token && forex.contractId) {
-        // D1/B6 (2026-11-18, merge fix): GET /shipments returns
-        // {success, data, pagination} — there is no `.shipments` field,
-        // so reading it always yielded [] and this gate always warned
-        // "Shipment Required" and the dialog never opened. Use
-        // api.getShipments (which pages through the whole list and
-        // returns .data) and accept either payload shape defensively.
-        // Shipments carry no lcId, so match on the contract only.
-        const shipmentsResult = await api.getShipments({});
-        const payload: any = shipmentsResult as any;
-        const shipments = Array.isArray(payload?.data)
-          ? payload.data
-          : Array.isArray(payload?.shipments)
-            ? payload.shipments
-            : Array.isArray(payload)
-              ? payload
-              : [];
+      const shipmentsResult = await api.getShipments({});
+      const payload: any = shipmentsResult as any;
+      if (payload?.success === false || (
+        !Array.isArray(payload?.data) && !Array.isArray(payload?.shipments) && !Array.isArray(payload)
+      )) {
+        throw new globalThis.Error('Shipment list could not be loaded');
+      }
+      const shipments = Array.isArray(payload?.data)
+        ? payload.data
+        : Array.isArray(payload?.shipments)
+          ? payload.shipments
+          : Array.isArray(payload)
+            ? payload
+            : [];
+      const contractId = String(forex.contractId || '').trim().toLowerCase();
+      const lcId = String(forex.lcId || '').trim().toLowerCase();
+      const hasShipment = shipments.some((shipment: any) =>
+        (contractId && String(shipment.contractId || shipment.contract_id || '').trim().toLowerCase() === contractId) ||
+        (lcId && String(shipment.lcId || shipment.lc_id || '').trim().toLowerCase() === lcId)
+      );
 
-        // Check if any shipment exists for this contract
-        const hasShipment = shipments.some((s: any) =>
-          (s.contractId ?? s.contract_id) === forex.contractId
+      if (!hasShipment) {
+        showWarning(
+          'Shipment Required',
+          'Forex cannot be utilized before a linked shipment is recorded.',
+          'Go to Exporter Portal → Shipments and register a shipment for this contract or LC.'
         );
-
-        if (!hasShipment) {
-          showWarning(
-            'Shipment Required',
-            'Forex cannot be utilized before shipment creation',
-            'Please create a shipment first to comply with UCP 600 workflow requirements. Go to Exporter Portal → Shipments to create a shipment for this contract.'
-          );
-          return;
-        }
+        return;
       }
     } catch (validationError) {
-      console.warn('Shipment validation check failed (continuing):', validationError);
-      // Continue if validation fails - don't block legitimate operations
+      console.warn('Shipment validation check failed:', validationError);
+      showError('Shipment Status Unavailable', 'Could not verify the linked shipment. Refresh and retry before utilizing this forex allocation.');
+      return;
     }
     
     // Open utilize dialog with pre-filled max amount
@@ -2845,7 +3039,7 @@ const BanksPortal: React.FC = () => {
 
       const result = await response.json();
       if (result.success) {
-        showSuccess('SWIFT Message Created', `Message ${payload.messageID} created as DRAFT. Approve it from the SWIFT tab, then send it.`);
+        showSuccess('SWIFT Message Created', `Message ${payload.messageID} created as DRAFT. Approve it from the SWIFT tab, then record its external transmission after sending it through the bank's SWIFT channel.`);
         loadBankingData();
         return true;
       } else {
@@ -2947,6 +3141,153 @@ const BanksPortal: React.FC = () => {
         : null,
   });
 
+  // Record only an explicitly simulated buyer-bank ACK after the sending
+  // bank has externally transmitted the MT103 and recorded SENT on Fabric.
+  const handleSimulateBuyerBankResponse = async (msg: any) => {
+    const token = localStorage.getItem('authToken');
+    if (!token) {
+      showError('Authentication Required', 'You are not authenticated');
+      return;
+    }
+    const messageId = msg.messageId || msg.messageID || msg.MessageID;
+    if (!messageId) {
+      showError('Missing Message ID', 'This SWIFT record has no message ID for a buyer-bank response.');
+      return;
+    }
+    if (String(msg.status || msg.Status || '').toUpperCase() !== 'SENT') {
+      showError('Message Not Sent', 'A simulated buyer-bank acknowledgement is available only after an external send has been recorded as SENT.');
+      return;
+    }
+    if (!window.confirm(
+      `No buyer-bank response is available for ${messageId}. Record a clearly simulated positive acknowledgement so the workflow can continue to the separate Processing step? This does not contact SWIFT, confirm beneficiary credit, or settle funds.`
+    )) return;
+
+    setSwiftBuyerResponseLoadingId(messageId);
+    try {
+      const response = await apiFetch(`/swift/messages/${encodeURIComponent(messageId)}/simulate-buyer-bank-response`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        showError('Buyer-Bank Acknowledgement Failed', result.error?.message || 'The buyer-bank acknowledgement could not be recorded.');
+        return;
+      }
+      setSwiftMessages((prev: any[]) => prev.map((message: any) =>
+        (message.messageId || message.messageID || message.MessageID) === messageId
+          ? { ...message, status: 'RECEIVED', receivedBy: result.data?.receivedBy, receivedDate: new Date().toISOString(), simulatedBuyerBankResponse: true }
+          : message
+      ));
+      setSelectedSwiftMessage((prev: any) =>
+        prev && (prev.messageId || prev.messageID || prev.MessageID) === messageId
+          ? { ...prev, status: 'RECEIVED', receivedBy: result.data?.receivedBy, receivedDate: new Date().toISOString(), simulatedBuyerBankResponse: true }
+          : prev
+      );
+      showWarning(
+        'Simulated Buyer-Bank Acknowledgement',
+        `MT103 ${messageId} is now RECEIVED on Fabric with a simulated acknowledgement from ${result.data?.simulatedBuyerBankBIC || 'the buyer bank'}. This is not a real SWIFT receipt or proof of funds. Continue with Processing only when appropriate; settlement remains a separate action.`
+      );
+      await loadBankingData();
+      setSwiftMessages((prev: any[]) => prev.map((message: any) =>
+        (message.messageId || message.messageID || message.MessageID) === messageId
+          ? { ...message, status: 'RECEIVED', receivedBy: result.data?.receivedBy, simulatedBuyerBankResponse: true }
+          : message
+      ));
+      await refreshSwiftMessagesUntil(messageId, 'RECEIVED');
+    } catch (error: any) {
+      showError('Network Error', error.message || 'Could not record the simulated buyer-bank acknowledgement.');
+    } finally {
+      setSwiftBuyerResponseLoadingId(null);
+    }
+  };
+
+  const handleFetchAllianceCloudBuyerResponse = async (msg: any) => {
+    const token = localStorage.getItem('authToken');
+    if (!token) {
+      showError('Authentication Required', 'You are not authenticated');
+      return;
+    }
+    const messageId = msg.messageId || msg.messageID || msg.MessageID;
+    const swiftReference = String(msg.swiftReference || msg.SWIFTReference || '').trim();
+    const receiverBic = String(msg.receiverBic || msg.receiverBIC || msg.ReceiverBIC || '').trim().toUpperCase();
+    if (!messageId || !swiftReference || !receiverBic) {
+      showError('Missing MT103 Fields', 'The approved MT103 needs its message ID, SWIFT reference, and receiving bank BIC before checking real responses.');
+      return;
+    }
+
+    setSwiftNetworkResponseLoadingId(messageId);
+    try {
+      const configResponse = await apiFetch('/swift/transport/configuration', {
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
+      const config = await configResponse.json();
+      if (!configResponse.ok || !config?.success || config.data?.mode !== 'alliance-cloud' || config.data?.configured !== true) {
+        showError('Alliance Cloud Inbox Unavailable', config?.error?.message || 'Configure the real Alliance Cloud transport before checking its inbox. No simulated response was used.');
+        return;
+      }
+      const inboxResponse = await apiFetch('/swift/transport/inbox?limit=10&offset=0', {
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
+      const inbox = await inboxResponse.json();
+      if (!inboxResponse.ok || !inbox?.success) {
+        showError('Alliance Cloud Inbox Unavailable', inbox?.error?.message || 'Could not retrieve real FIN responses from Alliance Cloud.');
+        return;
+      }
+      const amount = Number(msg.amount ?? msg.Amount);
+      const currency = String(msg.currency || msg.Currency || '').trim().toUpperCase();
+      const candidates = (Array.isArray(inbox.data) ? inbox.data : []).filter((item: any) =>
+        String(item.messageType || '').toLowerCase().endsWith('.910') &&
+        String(item.fields?.relatedReference || '').trim() === swiftReference &&
+        String(item.senderBic || '').toUpperCase().startsWith(receiverBic) &&
+        Number.isFinite(Number(item.fields?.amount)) && Math.abs(Number(item.fields.amount) - amount) <= 0.01 &&
+        String(item.fields?.currency || '').toUpperCase() === currency &&
+        !item.error
+      );
+      if (candidates.length === 0) {
+        showWarning('No Correlated Receiving-Bank Credit Advice', `No real MT910 credit advice currently matches MT103 ${swiftReference}, receiver ${receiverBic}, ${currency} ${amount.toLocaleString()}. No receipt was recorded. You can refresh later or use the separately labeled mock ACK if this is a simulation run.`);
+        return;
+      }
+      if (candidates.length > 1) {
+        const choices = candidates.map((item: any) => `${item.distribution.id}: ${item.messageType} from ${item.senderBic}, related ref ${item.fields.relatedReference}, ${item.fields.currency} ${Number(item.fields.amount).toLocaleString()}`).join('\n');
+        showWarning('Multiple Correlated Responses', `More than one real MT910 matches this MT103. Do not auto-select. Review these distributions in Alliance Cloud and reconcile manually:\n${choices}`);
+        return;
+      }
+      const candidate = candidates[0];
+      if (!window.confirm(
+        `REAL RECEIVING-BANK MT910 CREDIT ADVICE\n\nAlliance Cloud inbox distribution: ${candidate.distribution.id}\nResponse: ${candidate.messageType}\nSender BIC: ${candidate.senderBic}\nRelated MT103 reference: ${candidate.fields.relatedReference}\nCredited amount: ${candidate.fields.currency} ${Number(candidate.fields.amount).toLocaleString()}\n\nRecord this matched MT910 as RECEIVED on Fabric, then ACK the inbox item to Alliance Cloud? Processing and payment settlement remain separate.`
+      )) return;
+
+      const receiveResponse = await apiFetch(`/swift/messages/${encodeURIComponent(messageId)}/receive-from-alliance-cloud`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ distributionId: candidate.distribution.id }),
+      });
+      const receiveResult = await receiveResponse.json();
+      if (!receiveResponse.ok || !receiveResult?.success) {
+        showError('Real Bank Response Not Recorded', receiveResult?.error?.message || 'Fabric did not record the real receiving-bank credit advice. The Alliance Cloud distribution was not acknowledged.');
+        return;
+      }
+      setSwiftMessages((prev: any[]) => prev.map((message: any) =>
+        (message.messageId || message.messageID || message.MessageID) === messageId
+          ? { ...message, status: 'RECEIVED', receivedBy: receiveResult.data?.receivedBy, actualAllianceCloudResponse: true, allianceDistributionId: candidate.distribution.id }
+          : message
+      ));
+      setSelectedSwiftMessage((prev: any) =>
+        prev && (prev.messageId || prev.messageID || prev.MessageID) === messageId
+          ? { ...prev, status: 'RECEIVED', receivedBy: receiveResult.data?.receivedBy, actualAllianceCloudResponse: true, allianceDistributionId: candidate.distribution.id }
+          : prev
+      );
+      showSuccess('Real Receiving-Bank Credit Advice Recorded', `Alliance Cloud MT910 ${candidate.distribution.id} matched the MT103 reference, receiving bank, amount, and currency. Fabric now shows RECEIVED and Alliance Cloud confirmed the inbox ACK. This does not record settlement.`);
+      await loadBankingData();
+      await refreshSwiftMessagesUntil(messageId, 'RECEIVED');
+    } catch (error: any) {
+      showError('Alliance Cloud Inbox Error', error.message || 'Could not process the real receiving-bank credit advice.');
+    } finally {
+      setSwiftNetworkResponseLoadingId(null);
+    }
+  };
+
   // SWIFT lifecycle on an EXISTING message — chaincode swift.go:
   // DRAFT → APPROVED → SENT → RECEIVED → PROCESSING → SETTLED, and any
   // non-terminal state → REJECTED. NBE_APPROVED → APPROVED is the same
@@ -2964,10 +3305,78 @@ const BanksPortal: React.FC = () => {
       return;
     }
     let reason = '';
+    let selectedSendTransport: any = null;
     if (action === 'reject') {
       reason = window.prompt(`Reject SWIFT message ${messageId}? Enter a rejection reason (required):`, '') || '';
       if (!reason.trim()) return;
     }
+    if (action === 'send') {
+      // Display the message read directly from Fabric, rather than a possibly
+      // stale table row, so the officer can compare the exact ledger fields
+      // against the bank's external SWIFT copy before recording SENT.
+      try {
+        const response = await apiFetch(`/swift/messages/${encodeURIComponent(messageId)}`, {
+          headers: { 'Authorization': `Bearer ${token}` },
+        });
+        const result = await response.json();
+        const ledgerMessage = result?.success ? result.data : null;
+        const ledgerMessageId = String(ledgerMessage?.messageId || ledgerMessage?.messageID || ledgerMessage?.MessageID || '').trim();
+        if (!ledgerMessage || ledgerMessageId !== messageId) {
+          showError('SWIFT Message Unavailable', 'Could not load this message from Fabric. Refresh the SWIFT Messages tab before recording it as SENT.');
+          return;
+        }
+        const status = String(ledgerMessage.status || ledgerMessage.Status || '').toUpperCase();
+        if (status !== 'APPROVED') {
+          showError('SWIFT Message Not Approved', `Fabric reports ${messageId} as ${status || 'UNKNOWN'}. Only an APPROVED message can be recorded as SENT.`);
+          return;
+        }
+        const field = (...values: any[]) => String(values.find((value) => value !== undefined && value !== null && String(value).trim() !== '') ?? 'N/A').trim();
+        const amount = Number(ledgerMessage.amount ?? ledgerMessage.Amount ?? 0);
+        const currency = field(ledgerMessage.currency, ledgerMessage.Currency);
+        const messageDetails = [
+          `Message: ${ledgerMessageId}`,
+          `SWIFT reference: ${field(ledgerMessage.swiftReference, ledgerMessage.SWIFTReference)}`,
+          `Payment: ${field(ledgerMessage.linkedPaymentId, ledgerMessage.LinkedPaymentID, ledgerMessage.linkedPaymentID)}`,
+          `LC: ${field(ledgerMessage.linkedLcId, ledgerMessage.LinkedLCID, ledgerMessage.linkedLCID)}`,
+          `Ordering customer: ${field(ledgerMessage.orderingCustomer, ledgerMessage.OrderingCustomer)}`,
+          `Beneficiary: ${field(ledgerMessage.beneficiary, ledgerMessage.Beneficiary)}`,
+          `Beneficiary account: ${field(ledgerMessage.beneficiaryAccount, ledgerMessage.BeneficiaryAccount)}`,
+          `Receiving bank BIC: ${field(ledgerMessage.receiverBic, ledgerMessage.receiverBIC, ledgerMessage.ReceiverBIC)}`,
+          `Amount: ${Number.isFinite(amount) ? amount.toLocaleString() : 'N/A'} ${currency}`,
+        ].join('\n');
+        const configResponse = await apiFetch('/swift/transport/configuration', {
+          headers: { 'Authorization': `Bearer ${token}` },
+        });
+        const configResult = await configResponse.json();
+        if (!configResponse.ok || !configResult?.success || !configResult.data) {
+          showError('SWIFT Transport Unavailable', configResult?.error?.message || 'Could not determine the configured SWIFT send mode. No message was sent.');
+          return;
+        }
+        selectedSendTransport = configResult.data;
+        if (selectedSendTransport.configured !== true) {
+          showError(
+            selectedSendTransport.mode === 'alliance-cloud' ? 'Alliance Cloud Not Configured' : 'Mock Send Disabled',
+            `The selected ${selectedSendTransport.mode} path is not ready. Configure: ${(selectedSendTransport.missingSettings || []).join(', ') || 'the required SWIFT transport settings'}. No message was sent.`
+          );
+          return;
+        }
+        const confirmation = selectedSendTransport.mode === 'alliance-cloud'
+          ? `REAL SWIFT SUBMISSION — ${String(selectedSendTransport.environment || '').toUpperCase()}\n\nThis will submit the MT103 to SWIFT Alliance Cloud. That is a real network transmission request; the recipient response and payment settlement remain separate. Check the exact approved Fabric details before continuing:\n\n${messageDetails}\n\nContinue with network submission?`
+          : selectedSendTransport.mode === 'mock'
+            ? `SIMULATED SEND — NO SWIFT NETWORK\n\nThis records a clearly marked mock sending-bank action for the following approved message. It will not contact SWIFT:\n\n${messageDetails}\n\nContinue with the mock step?`
+            : `MANUAL EXTERNAL SEND CONFIRMATION\n\nVerify these Fabric details against the message already transmitted through the bank's SWIFT channel:\n\n${messageDetails}\n\nThis records the bank officer's confirmation on Fabric; the portal does not send through SWIFT in manual mode. Continue?`;
+        if (!window.confirm(confirmation)) return;
+      } catch (error: any) {
+        showError('SWIFT Message Unavailable', error.message || 'Could not load the current message from Fabric. Refresh the SWIFT Messages tab before recording it as SENT.');
+        return;
+      }
+    }
+    if (action === 'receive' && !window.confirm(
+      `Confirm that the receiving bank's SWIFT acknowledgment for ${messageId} has been received before recording it as RECEIVED.`
+    )) return;
+    if (action === 'settle' && !window.confirm(
+      `Confirm that settlement for ${messageId} has been completed through the bank's payment channel. This records the MT103 as SETTLED; the linked exporter payment and LC must still be settled separately from Payment Release.`
+    )) return;
     const pastTense: Record<string, string> = {
       approve: 'approved', send: 'sent', receive: 'received',
       process: 'moved to processing', settle: 'settled', reject: 'rejected',
@@ -2991,15 +3400,47 @@ const BanksPortal: React.FC = () => {
         // status immediately instead of the pre-action one.
         setSwiftMessages((prev: any[]) => prev.map((m: any) =>
           (m.messageId || m.messageID || m.MessageID) === messageId
-            ? { ...m, status: nextStatus }
+            ? {
+                ...m,
+                status: nextStatus,
+                ...(action === 'send' ? {
+                  transportMode: result.data?.transportMode,
+                  simulated: result.data?.simulated === true,
+                  transmission: result.data?.transmission || null,
+                } : {}),
+              }
             : m
         ));
         setSelectedSwiftMessage((prev: any) =>
           prev && (prev.messageId || prev.messageID || prev.MessageID) === messageId
-            ? { ...prev, status: nextStatus }
+            ? {
+                ...prev,
+                status: nextStatus,
+                ...(action === 'send' ? {
+                  transportMode: result.data?.transportMode,
+                  simulated: result.data?.simulated === true,
+                  transmission: result.data?.transmission || null,
+                } : {}),
+              }
             : prev
         );
-        showSuccess('SWIFT Message Updated', `Message ${messageId} ${pastTense[action]}.`);
+        const actionMessage = action === 'send'
+          ? result.data?.transportMode === 'alliance-cloud'
+            ? `The MT103 was accepted by SWIFT Alliance Cloud (${String(result.data?.transmission?.environment || selectedSendTransport?.environment || 'configured environment').toUpperCase()}) and SENT was recorded on Fabric. This does not mean the buyer bank acknowledged or settled it.`
+            : result.data?.simulated
+              ? 'A mock sending-bank action was recorded on Fabric. No SWIFT network was contacted.'
+              : 'The bank officer confirmed that the external SWIFT transmission had already occurred; this portal recorded SENT on Fabric.'
+          : action === 'receive'
+            ? `Receipt of message ${messageId} recorded on Fabric.`
+            : action === 'settle'
+              ? `Message ${messageId} recorded as SETTLED. Continue to Payment Release to record settlement against the linked payment and LC.`
+              : `Message ${messageId} ${pastTense[action]}.`;
+        const sendTitle = result.data?.transportMode === 'alliance-cloud'
+          ? 'Submitted to SWIFT Alliance Cloud'
+          : result.data?.simulated
+            ? 'Mock Send Recorded'
+            : 'External Send Recorded';
+        showSuccess(action === 'send' ? sendTitle : 'SWIFT Message Updated', actionMessage);
         // Full refresh like every other action in this file, then
         // re-assert the confirmed status (the list read can lag the
         // commit), then keep polling the list until it agrees with the
@@ -3008,7 +3449,15 @@ const BanksPortal: React.FC = () => {
         await loadBankingData();
         setSwiftMessages((prev: any[]) => prev.map((m: any) =>
           (m.messageId || m.messageID || m.MessageID) === messageId
-            ? { ...m, status: nextStatus }
+            ? {
+                ...m,
+                status: nextStatus,
+                ...(action === 'send' ? {
+                  transportMode: result.data?.transportMode,
+                  simulated: result.data?.simulated === true,
+                  transmission: result.data?.transmission || null,
+                } : {}),
+              }
             : m
         ));
         await refreshSwiftMessagesUntil(messageId, nextStatus);
@@ -3094,34 +3543,74 @@ const BanksPortal: React.FC = () => {
     return filtered;
   };
 
-  const getFilteredDocumentExaminationLCs = () => {
-    // S6 (2026-11-18, banks-tabs-status fix): the PENDING view is
-    // truly-pending only (FOREX_ALLOCATED) — the badge and the
-    // "Pending Examination" KPI count exactly this list. Examined rows
-    // (UTILIZED, PAYMENT_RELEASED) stay on the tab for audit trail
-    // under the VERIFIED view, which is what "verified" means: they
-    // passed examination and were verified.
-    const baseList = documentExaminationFilter === 'VERIFIED'
-      ? letterOfCredits.filter(lc => lc.status === 'UTILIZED' || lc.status === 'PAYMENT_RELEASED')
-      : lcsForExamination.filter((lc: any) => lc.status === 'FOREX_ALLOCATED');
-
-    if (!searchTerm) {
-      return baseList;
-    }
-
+  const getFilteredPaymentDocumentReviews = (includeHistory = documentExaminationFilter === 'VERIFIED') => {
+    const baseList = includeHistory ? paymentsWithReviewedDocuments : paymentsAwaitingDocumentReview;
+    if (!searchTerm) return baseList;
     const lowerSearch = searchTerm.toLowerCase();
-    return baseList.filter(lc =>
-      lc.lcId?.toLowerCase().includes(lowerSearch) ||
-      lc.exporterId?.toLowerCase().includes(lowerSearch) ||
-      lc.currency?.toLowerCase().includes(lowerSearch) ||
-      lc.status?.toLowerCase().includes(lowerSearch)
+    return baseList.filter((payment: any) =>
+      String(payment.paymentId || payment.paymentID || payment.PaymentID || payment.payment_id || payment.id || '').toLowerCase().includes(lowerSearch) ||
+      String(payment.contractId || payment.contractID || payment.ContractID || payment.contract_id || '').toLowerCase().includes(lowerSearch) ||
+      String(payment.exporterId || payment.exporterID || payment.ExporterID || payment.exporter_id || '').toLowerCase().includes(lowerSearch)
     );
   };
 
+  const renderPaymentDocumentReviewTable = (reviewRows: any[], readOnly: boolean) => (
+    <TableContainer>
+      <Table size="small">
+        <TableHead>
+          <TableRow>
+            <TableCell><strong>Payment ID</strong></TableCell>
+            <TableCell><strong>Contract</strong></TableCell>
+            <TableCell><strong>Exporter</strong></TableCell>
+            <TableCell><strong>Amount</strong></TableCell>
+            <TableCell><strong>Submitted Files</strong></TableCell>
+            <TableCell><strong>Status</strong></TableCell>
+            <TableCell align="right"><strong>Action</strong></TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {reviewRows.map((payment: any) => {
+            const paymentId = payment.paymentId || payment.paymentID || payment.PaymentID || payment.payment_id || payment.id;
+            const documentCandidates = [payment.documents, payment.Documents, payment.documentIds, payment.documentIDs, payment.ledgerDocuments];
+            let documents: any = documentCandidates.find((value) => Array.isArray(value) && value.length > 0)
+              ?? documentCandidates.find((value) => typeof value === 'string' && value.trim() !== '')
+              ?? [];
+            if (typeof documents === 'string') {
+              try { documents = JSON.parse(documents); } catch { documents = [documents]; }
+            }
+            if (!Array.isArray(documents)) documents = [];
+            const status = String(payment.status || payment.Status || 'DOCUMENTS_SUBMITTED').toUpperCase();
+            return (
+              <TableRow key={paymentId} hover>
+                <TableCell sx={{ fontFamily: 'monospace' }}>{paymentId}</TableCell>
+                <TableCell>{payment.contractId || payment.contractID || payment.ContractID || payment.contract_id || '—'}</TableCell>
+                <TableCell>{payment.exporterId || payment.exporterID || payment.ExporterID || payment.exporter_id || '—'}</TableCell>
+                <TableCell>{payment.currency || payment.Currency || 'USD'} {Number(payment.amount || payment.Amount || 0).toLocaleString()}</TableCell>
+                <TableCell>{documents.length} submitted record(s)</TableCell>
+                <TableCell><StatusChip label={status} status={chipStatus(status)} /></TableCell>
+                <TableCell align="right">
+                  <PrimaryButton
+                    brand="BANKS"
+                    size="small"
+                    startIcon={<Assignment />}
+                    onClick={() => {
+                      setSelectedPayment({ ...payment, paymentID: paymentId, documents });
+                      setVerificationDialogOpen(true);
+                    }}
+                  >
+                    {readOnly ? 'View Documents' : 'Review Documents'}
+                  </PrimaryButton>
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </TableContainer>
+  );
+
   const getFilteredPaymentReleaseLCs = () => {
-    // F9: RELEASED_TODAY and TOTAL_RELEASED used to render the identical
-    // unfiltered PAYMENT_RELEASED list. Now each filter is the date
-    // bucket its KPI counts (bridge payment date: today / this month).
+    // The release filters use the same canonical payment dates as their KPIs.
     const baseList = paymentReleaseFilter === 'RELEASED_TODAY'
       ? releasedTodayLCs
       : paymentReleaseFilter === 'TOTAL_RELEASED'
@@ -3133,12 +3622,24 @@ const BanksPortal: React.FC = () => {
     }
 
     const lowerSearch = searchTerm.toLowerCase();
-    return baseList.filter(lc =>
-      lc.lcId?.toLowerCase().includes(lowerSearch) ||
-      lc.exporterId?.toLowerCase().includes(lowerSearch) ||
-      lc.currency?.toLowerCase().includes(lowerSearch) ||
-      lc.status?.toLowerCase().includes(lowerSearch)
-    );
+    return baseList.filter((lc) => paymentReleaseSearchText(lc).includes(lowerSearch));
+  };
+
+  const paymentReleaseSearchText = (lc: LetterOfCredit): string => {
+    const payment = releasePaymentForLc(lc);
+    const paymentId = String(payment?.paymentId || payment?.PaymentID || payment?.paymentID || '');
+    const swiftId = String(payment?.linkedSwiftMessageId || payment?.LinkedSWIFTMessageID || payment?.linkedSWIFTMessageID || '');
+    return [lc.lcId, lc.exporterId, lc.currency, lc.status, paymentId, swiftId, payment?.shipmentId, payment?.contractId]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+  };
+
+  const getFilteredPaymentReleaseHistory = () => {
+    const lowerSearch = searchTerm.trim().toLowerCase();
+    return lowerSearch
+      ? releaseHistoryLCs.filter((lc) => paymentReleaseSearchText(lc).includes(lowerSearch))
+      : releaseHistoryLCs;
   };
 
   const getPaginatedData = (data: any[]) => {
@@ -3238,6 +3739,10 @@ const BanksPortal: React.FC = () => {
       document.body.removeChild(link);
     }
   };
+
+  const paymentDetailsBankFields = selectedPaymentForDetails
+    ? getPaymentBankDetails(selectedPaymentForDetails)
+    : null;
 
   return (
     <ThemeProvider theme={banksTheme}>
@@ -3534,10 +4039,10 @@ const BanksPortal: React.FC = () => {
               { 
                 icon: <Description />, 
                 label: 'Pending Examination', 
-                value: pendingExaminationCount,  // S6: FOREX_ALLOCATED only — the truly-pending list, not the audit rows
+                value: pendingPaymentDocumentReviewCount,
                 color: '#ff9800',
                 subtitle: 'Awaiting Examination',
-                description: 'LCs in FOREX_ALLOCATED awaiting document examination. Already-examined LCs stay visible under Verified for audit.',
+                description: 'Exporter payment-document submissions awaiting bank review. Completed outcomes stay visible in Review History.',
                 clickable: true,
                 selected: documentExaminationFilter === 'PENDING_EXAMINATION',
                 onClick: () => {
@@ -3550,22 +4055,13 @@ const BanksPortal: React.FC = () => {
               },
               {
                 icon: <CheckCircle />,
-                // F6: was "Examined Today" counting UTILIZED in
-                // lcsForExamination — a list that by construction holds
-                // only ISSUED/FOREX_ALLOCATED LCs, so the count was
-                // structurally always 0. No examination date exists on
-                // the LC row (UtilizationDate is empty for UTILIZED LCs;
-                // the list carries no updatedAt), so "today" cannot be
-                // computed honestly. Relabelled to what is counted:
-                // all LCs whose documents were examined and verified.
-                // S6: PAYMENT_RELEASED LCs passed examination too (they
-                // reached UTILIZED first), so they count here as well —
-                // the VERIFIED view shows UTILIZED + PAYMENT_RELEASED.
-                label: 'Verified',
-                value: letterOfCredits.filter((lc: any) => lc.status === 'UTILIZED' || lc.status === 'PAYMENT_RELEASED').length,
+                // This count reflects payment submissions with a completed
+                // or rejected bank review; LC status is not counted twice.
+                label: 'Reviewed',
+                value: paymentsWithReviewedDocuments.length,
                 color: '#4caf50',
-                subtitle: 'Documents Verified',
-                description: 'Show LCs with documents examined and verified.',
+                subtitle: 'Review History',
+                description: 'Show payment submissions with a completed or rejected bank review.',
                 clickable: true,
                 selected: documentExaminationFilter === 'VERIFIED',
                 onClick: () => {
@@ -3580,34 +4076,29 @@ const BanksPortal: React.FC = () => {
                 icon: <AccessTime />, 
                 label: 'Avg Processing Time', 
                 value: (() => {
-                  // Calculate average time from document upload to verification
-                  const completedLCs = letterOfCredits.filter(lc => 
-                    lc.documents && lc.documents.length > 0 && 
-                    lc.documents.some((d: any) => d.verifiedAt || d.verified_at)
-                  );
-                  
-                  if (completedLCs.length === 0) return '—';
-                  
+                  // Use the canonical exporter payment review timestamps,
+                  // rather than unrelated document upload rows on the LC.
+                  const completedReviews = payments.filter((payment: any) => {
+                    const status = String(payment.status || payment.Status || '').toUpperCase();
+                    const submitted = payment.documentsSubmittedAt || payment.DocumentsSubmittedAt || payment.documents_submitted_at;
+                    const reviewed = payment.documentsReviewedAt || payment.DocumentsReviewedAt || payment.documents_reviewed_at;
+                    return status !== 'DOCUMENTS_SUBMITTED' && !!submitted && !!reviewed;
+                  });
+                  if (completedReviews.length === 0) return '—';
+
                   let totalHours = 0;
                   let count = 0;
-                  
-                  completedLCs.forEach(lc => {
-                    if (!lc.documents) return;
-                    lc.documents.forEach((d: any) => {
-                      const uploaded = d.uploadedAt || d.uploaded_at;
-                      const verified = d.verifiedAt || d.verified_at;
-                      if (uploaded && verified) {
-                        const uploadTime = new Date(uploaded).getTime();
-                        const verifyTime = new Date(verified).getTime();
-                        const hours = (verifyTime - uploadTime) / (1000 * 60 * 60);
-                        if (hours >= 0) {
-                          totalHours += hours;
-                          count++;
-                        }
-                      }
-                    });
+
+                  completedReviews.forEach((payment: any) => {
+                    const submitted = payment.documentsSubmittedAt || payment.DocumentsSubmittedAt || payment.documents_submitted_at;
+                    const reviewed = payment.documentsReviewedAt || payment.DocumentsReviewedAt || payment.documents_reviewed_at;
+                    const hours = (new Date(reviewed).getTime() - new Date(submitted).getTime()) / (1000 * 60 * 60);
+                    if (Number.isFinite(hours) && hours >= 0) {
+                      totalHours += hours;
+                      count++;
+                    }
                   });
-                  
+
                   if (count === 0) return '—';
                   const avgHours = totalHours / count;
                   const avgDays = avgHours / 24;
@@ -3624,20 +4115,25 @@ const BanksPortal: React.FC = () => {
                 icon: <Assignment />, 
                 label: 'Compliance Rate', 
                 value: (() => {
-                  // Calculate percentage of verified vs rejected documents
-                  const allDocs = letterOfCredits.flatMap(lc => lc.documents || []);
-                  const processedDocs = allDocs.filter((d: any) => 
-                    d.verificationStatus === 'verified' || d.verificationStatus === 'rejected' ||
-                    d.status === 'verified' || d.status === 'rejected'
-                  );
-                  
-                  if (processedDocs.length === 0) return '—';
-                  
-                  const verifiedCount = processedDocs.filter((d: any) => 
-                    d.verificationStatus === 'verified' || d.status === 'verified'
+                  // Count each reviewed payment submission once. A payment
+                  // can advance to SWIFT/settlement while retaining its
+                  // verified document decision.
+                  const successfulReviewStatuses = new Set([
+                    'VERIFIED', 'SWIFT_INITIATED', 'SWIFT_RECEIVED', 'SWIFT_FAILED',
+                    'SETTLED', 'CONFIRMED', 'DOCUMENTS_RELEASED', 'COMPLETED',
+                  ]);
+                  const reviewedPayments = payments.filter((payment: any) => {
+                    const status = String(payment.status || payment.Status || '').toUpperCase();
+                    const reviewed = payment.documentsReviewedAt || payment.DocumentsReviewedAt || payment.documents_reviewed_at;
+                    return !!reviewed && (status === 'REJECTED' || successfulReviewStatuses.has(status));
+                  });
+                  if (reviewedPayments.length === 0) return '—';
+
+                  const verifiedCount = reviewedPayments.filter((payment: any) =>
+                    successfulReviewStatuses.has(String(payment.status || payment.Status || '').toUpperCase())
                   ).length;
-                  
-                  const rate = (verifiedCount / processedDocs.length) * 100;
+
+                  const rate = (verifiedCount / reviewedPayments.length) * 100;
                   return `${Math.round(rate)}%`;
                 })(),
                 color: '#9b30b7',
@@ -3749,10 +4245,10 @@ const BanksPortal: React.FC = () => {
               { 
                 icon: <AttachMoney />, 
                 label: 'Ready for Payment', 
-                value: lcsForPaymentRelease.length, 
+                value: readyForPaymentReleaseCount,
                 color: '#ff9800',
-                subtitle: 'Documents Verified',
-                description: 'Show LCs ready for payment release.',
+                subtitle: 'All Release Checks Passed',
+                description: 'Count verified payments that pass the ledger release checks.',
                 clickable: true,
                 selected: paymentReleaseFilter === 'READY_FOR_PAYMENT',
                 onClick: () => {
@@ -3762,7 +4258,7 @@ const BanksPortal: React.FC = () => {
                   setPaymentReleaseFilter('READY_FOR_PAYMENT');
                   setCurrentPage(0);
                 },
-                debug: `Payment Release Array Length: ${lcsForPaymentRelease.length}, Has Data: ${lcsForPaymentRelease.length > 0 ? 'YES' : 'NO'}`
+                debug: `Release-ready payments: ${readyForPaymentReleaseCount}; active queue rows: ${lcsForPaymentRelease.length}`
               },
               {
                 icon: <CheckCircle />,
@@ -3772,8 +4268,8 @@ const BanksPortal: React.FC = () => {
                 label: 'Released Today',
                 value: releasedTodayLCs.length,
                 color: '#4caf50',
-                subtitle: 'Payments Sent',
-                description: 'Show LCs with payments released today.',
+                subtitle: 'Bank Release Recorded',
+                description: 'Show payments whose release was recorded today.',
                 clickable: true,
                 selected: paymentReleaseFilter === 'RELEASED_TODAY',
                 onClick: () => {
@@ -3792,10 +4288,10 @@ const BanksPortal: React.FC = () => {
                 // "$NaNM" live. Now only this month's releases, with
                 // Number() coercion.
                 label: 'Total Released',
-                value: `$${(releasedThisMonthLCs.reduce((s, lc) => s + Number(lc.amount || 0), 0) / 1000000).toFixed(1)}M`,
+                value: `$${releasedThisMonthTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}`,
                 color: '#2196F3',
-                subtitle: 'This Month',
-                description: 'Show payments released this month.',
+                subtitle: `${releasedThisMonthLCs.length} payments this month`,
+                description: 'Exact total amount and payment count recorded this month.',
                 clickable: true,
                 selected: paymentReleaseFilter === 'TOTAL_RELEASED',
                 onClick: () => {
@@ -3888,9 +4384,6 @@ const BanksPortal: React.FC = () => {
               contracts={contracts}
               letterOfCredits={letterOfCredits}
               forexAllocations={forexAllocations}
-              examinableLCIds={lcsForExamination
-                .filter((lc: any) => lc.status === 'FOREX_ALLOCATED')
-                .map((lc: any) => lc.lcId)}
               documentaryCollections={documentaryCollections}
               advancePayments={advancePayments}
               consignments={consignments}
@@ -4052,37 +4545,19 @@ const BanksPortal: React.FC = () => {
                 return;
               }
               
-              if (step === 'Verify Documents') {
-                // LC document examination: open the examination dialog for
-                // this LC (POST /banking/lc/:lcId/examine-documents).
-                const lc = letterOfCredits.find((l: any) => l.lcId === paymentId || l.id === paymentId);
-                if (!lc) {
-                  showError('LC Not Found', `Could not find LC ${paymentId}`, 'Please refresh and try again');
-                  return;
-                }
-                setSelectedLC({ ...lc, documents: (lc as any).documents || [] });
-                setDocumentExaminationOpen(true);
+              if (step === 'Review Submitted Payment Documents') {
+                setActiveTab(2);
+                setDocumentExaminationFilter('PENDING_EXAMINATION');
                 return;
               }
 
-              if (step === 'Release Payment') {
-                // UTILIZED LC with verified documents → PAYMENT_RELEASED.
-                const lc = letterOfCredits.find((l: any) => l.lcId === paymentId || l.id === paymentId);
-                if (!lc) {
-                  showError('LC Not Found', `Could not find LC ${paymentId}`, 'Please refresh and try again');
-                  return;
-                }
-                // Open Material-UI confirmation dialog
-                setPaymentConfirmData({
-                  lcId: lc.lcId,
-                  exporterId: lc.exporterId,
-                  amount: lc.amount,
-                  currency: lc.currency,
-                });
-                setPaymentConfirmOpen(true);
+              if (step === 'Go to Payment Release' || step === 'Release Payment') {
+                // This is a navigation handoff only. The canonical Payment Release
+                // queue owns the release action and requires the linked shipment payment.
+                setActiveTab(3);
+                setPaymentReleaseFilter('READY_FOR_PAYMENT');
                 return;
               }
-
               // For other steps, show info
               showInfo('Process Step', `Processing ${step} for payment ${paymentId}`);
             }}
@@ -4318,13 +4793,13 @@ const BanksPortal: React.FC = () => {
               button opens the payment details dialog, which is the only
               place the Settle Payment button renders (VERIFIED /
               SWIFT_RECEIVED). Without this table the dialog was unreachable. */}
-          <Paper sx={{ mt: 3, p: 2 }}>
-            <Typography variant="h6" fontWeight={700} gutterBottom>
-              Payments ({payments.length})
-            </Typography>
+          <PortalCard brand="BANKS" title={`Payment Records (${payments.length})`} sx={{ mt: 2 }}>
+            <Alert severity="info" sx={{ mb: 2 }}>
+              For LC shipments, the exporter creates the payment. After document review, release, and MT103 settlement, open its details here and choose <strong>Settle Payment</strong>; the linked LC settles in the same ledger action.
+            </Alert>
             {payments.length === 0 ? (
               <Typography variant="body2" color="textSecondary">
-                No payment records found. Payments appear here once recorded on the ledger or in the PostgreSQL mirror.
+                No payment records found. LC shipment payments appear here after the exporter submits the payment documents.
               </Typography>
             ) : (
               <TableContainer>
@@ -4365,24 +4840,17 @@ const BanksPortal: React.FC = () => {
                             >
                               View Details
                             </Button>
-                            {/* 0.4: opens the verification dialog for this
-                                payment. VerifyPaymentDocuments requires
-                                DOCUMENTS_SUBMITTED (chaincode payment.go), so
-                                the button only appears in that state — a
-                                PENDING payment has no submitted documents to
-                                verify yet. */}
+                            {/* Shortcut to the single bank review queue. */}
                             {String(payment.status || '').toUpperCase() === 'DOCUMENTS_SUBMITTED' && (
                               <PrimaryButton brand="BANKS"
                                 size="small"
                                 onClick={() => {
-                                  setSelectedPayment({
-                                    ...payment,
-                                    paymentID: payment.paymentId || payment.paymentID || payment.id,
-                                  });
-                                  setVerificationDialogOpen(true);
+                                  setSearchTerm(String(payment.paymentId || payment.paymentID || payment.id || ''));
+                                  setDocumentExaminationFilter('PENDING_EXAMINATION');
+                                  setActiveTab(2);
                                 }}
                               >
-                                Verify Documents
+                                Open Payment Review Queue
                               </PrimaryButton>
                             )}
                           </Box>
@@ -4393,13 +4861,22 @@ const BanksPortal: React.FC = () => {
                 </Table>
               </TableContainer>
             )}
-          </Paper>
+          </PortalCard>
         </Box>
       )}
 
       {/* Tab 1: Forex Allocations ONLY */}
       {activeTab === 1 && (
         <PortalCard brand="BANKS" title="Forex Allocation Management">
+          {forexLoadError && (
+            <Alert
+              severity="error"
+              sx={{ mb: 2 }}
+              action={<Button color="inherit" size="small" onClick={() => { void loadBankingData(); }}>Retry</Button>}
+            >
+              Forex allocations could not be refreshed ({forexLoadError}). Any displayed rows are from the last successful load; no new draft requests were generated.
+            </Alert>
+          )}
           {supersededForexAllocationCount > 0 && (
             <Alert severity="info" sx={{ mb: 2 }}>
               {supersededForexAllocationCount} pending forex request(s) are excluded from active counts because the linked LC is already fully allocated. The original ledger records remain available in the audit trail.
@@ -4589,9 +5066,6 @@ const BanksPortal: React.FC = () => {
                                   setSelectedForex(forex);
                                   setAllocationPolicyReady(true);
                                 
-                                // Auto-generate approval reference with timestamp
-                                const approvalRef = `FOREX-ALLOC-${Date.now()}`;
-                                
                                 setAllocationForm({
                                   forexId: forex.forexId,
                                   lcId: forex.lcId || '',
@@ -4599,7 +5073,11 @@ const BanksPortal: React.FC = () => {
                                   exchangeRate: activeRate,
                                   retentionRate,
                                   officer: user?.fullName || user?.username || 'Bank Officer',
-                                  approvalRef: approvalRef,
+                                  // The allocation reference must come from the
+                                  // actual NBE approval or bank authorization;
+                                  // never manufacture a timestamp and label it
+                                  // as an approval reference.
+                                  approvalRef: '',
                                   expiryDate: forex.expiryDate || new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString(),
                                 });
                                 setAllocationDialogOpen(true);
@@ -4611,9 +5089,8 @@ const BanksPortal: React.FC = () => {
                               {forex.isDraft ? 'Request Forex' : 'Allocate Forex'}
                             </PrimaryButton>
 
-                            {/* Reject: REQUESTED/CONFIRMED → REJECTED
-                                (chaincode RejectForex; impossible once
-                                ALLOCATED). Utilise: ALLOCATED → UTILIZED. */}
+                            {/* Reject: REQUESTED/CONFIRMED → REJECTED. LC-backed
+                                utilization is written atomically at settlement. */}
                             {(forex.status === 'REQUESTED' || forex.status === 'CONFIRMED') && !forex.isDraft && (
                               <DangerButton brand="BANKS"
                                 size="small"
@@ -4626,7 +5103,7 @@ const BanksPortal: React.FC = () => {
                                 Reject
                               </DangerButton>
                             )}
-                            {forex.status === 'ALLOCATED' && (
+                            {forex.status === 'ALLOCATED' && !isLCBackedForex(forex) && (
                               <SecondaryButton brand="BANKS"
                                 size="small"
                                 onClick={async (event) => {
@@ -4636,6 +5113,9 @@ const BanksPortal: React.FC = () => {
                               >
                                 Utilise
                               </SecondaryButton>
+                            )}
+                            {forex.status === 'ALLOCATED' && isLCBackedForex(forex) && (
+                              <Chip size="small" color="info" label="On payment settlement" />
                             )}
                           </Box>
                         </TableCell>
@@ -5153,9 +5633,6 @@ const BanksPortal: React.FC = () => {
                       return;
                     }
                     
-                    // Auto-generate approval reference with timestamp
-                    const approvalRef = `FOREX-ALLOC-${Date.now()}`;
-                    
                     setAllocationForm({
                       forexId: selectedForex.forexId,
                       lcId: selectedForex.lcId || '',
@@ -5163,7 +5640,9 @@ const BanksPortal: React.FC = () => {
                       exchangeRate: activeRate,
                       retentionRate: retentionRate,
                       officer: user?.fullName || user?.username || 'Bank Officer',
-                      approvalRef: approvalRef,
+                      // Require the real approval/allocation reference from
+                      // the officer; a generated timestamp is not evidence.
+                      approvalRef: '',
                       expiryDate: selectedForex.expiryDate || new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString(),
                     });
                     setAllocationPolicyReady(true);
@@ -5197,7 +5676,7 @@ const BanksPortal: React.FC = () => {
               Reject
             </DangerButton>
           )}
-          {selectedForex && selectedForex.status === 'ALLOCATED' && (
+          {selectedForex && selectedForex.status === 'ALLOCATED' && !isLCBackedForex(selectedForex) && (
             <PrimaryButton brand="BANKS" onClick={() => handleUtilizeForex(selectedForex)}
             loadingLabel="Utilising…"
             ledgerWrite
@@ -5205,6 +5684,9 @@ const BanksPortal: React.FC = () => {
             >
               Utilise
             </PrimaryButton>
+          )}
+          {selectedForex && selectedForex.status === 'ALLOCATED' && isLCBackedForex(selectedForex) && (
+            <Chip color="info" label="LC forex is utilized when payment settlement is recorded" />
           )}
         </>}>
 
@@ -5404,20 +5886,10 @@ const BanksPortal: React.FC = () => {
             View Audit Trail
           </Button>
           <GhostButton brand="BANKS" onClick={() => setPaymentDetailsOpen(false)}>Close</GhostButton>
-          {selectedPaymentForDetails && ['VERIFIED', 'SWIFT_RECEIVED'].includes(String(selectedPaymentForDetails.status || '').toUpperCase()) && (
+          {selectedPaymentForDetails && canSettlePayment(selectedPaymentForDetails) && (
             <PrimaryButton brand="BANKS"
               variant="contained"
-              onClick={() => {
-                setSettleForm({
-                  exchangeRate: selectedPaymentForDetails.exchangeRate ? String(selectedPaymentForDetails.exchangeRate) : '',
-                  retentionRate: '40',
-                  payingBank: selectedPaymentForDetails.payingBank || 'Commercial Bank of Ethiopia',
-                  payingBankBIC: selectedPaymentForDetails.payingBankBIC || 'CBETETAA',
-                  swiftReference: selectedPaymentForDetails.swiftReference || '',
-                  nbeApprovalRef: '',
-                });
-                setSettleDialogOpen(true);
-              }}
+              onClick={openSettlePaymentDialog}
               sx={{ textTransform: 'none' }}
             >
               Settle Payment
@@ -5450,6 +5922,41 @@ const BanksPortal: React.FC = () => {
                     status={selectedPaymentForDetails.status} 
                   />
                 </Grid>
+
+                {(selectedPaymentForDetails.lcId || selectedPaymentForDetails.LCID || selectedPaymentForDetails.lcID) && !isLinkedLCReleased(selectedPaymentForDetails) && (
+                  <Grid item xs={12}>
+                    <Alert severity="info">
+                      This LC payment cannot be settled until the bank releases it from the Payment Release tab. The release will update the same payment record.
+                    </Alert>
+                  </Grid>
+                )}
+
+                {(selectedPaymentForDetails.lcId || selectedPaymentForDetails.LCID || selectedPaymentForDetails.lcID) &&
+                  isLinkedLCReleased(selectedPaymentForDetails) &&
+                  ['VERIFIED', 'SWIFT_RECEIVED'].includes(String(selectedPaymentForDetails.status || selectedPaymentForDetails.Status || '').toUpperCase()) &&
+                  !hasSettledLinkedMT103(selectedPaymentForDetails) && (
+                    <Grid item xs={12}>
+                      <Alert
+                        severity="info"
+                        action={(
+                          <Button
+                            color="inherit"
+                            size="small"
+                            onClick={() => {
+                              setPaymentDetailsOpen(false);
+                              setActiveParentTab(2);
+                              setActiveChildTab(0);
+                              setActiveTab(4);
+                            }}
+                          >
+                            Open SWIFT Messages
+                          </Button>
+                        )}
+                      >
+                        The linked MT103 must be settled before the bank can record this LC payment settlement.
+                      </Alert>
+                    </Grid>
+                  )}
 
                 {/* Divider */}
                 <Grid item xs={12}>
@@ -5495,27 +6002,36 @@ const BanksPortal: React.FC = () => {
                   </Typography>
                 </Grid>
 
+                {paymentDetailsBankFields?.payingBank && paymentDetailsBankFields.receivingBank &&
+                  paymentDetailsBankFields.payingBank.toLowerCase() === paymentDetailsBankFields.receivingBank.toLowerCase() && (
+                    <Grid item xs={12}>
+                      <Alert severity="error">
+                        The linked payment has the same bank recorded as payer and receiver. Check the buyer's issuing bank and exporter's beneficiary bank against the contract before release or settlement.
+                      </Alert>
+                    </Grid>
+                  )}
+
                 {/* Receiving Bank */}
-                {selectedPaymentForDetails.receivingBank && (
+                {selectedPaymentForDetails && (
                   <Grid item xs={12} md={6}>
                     <Typography variant="body2" color="text.secondary">Receiving Bank</Typography>
-                    <Typography variant="body1" fontWeight={600}>{selectedPaymentForDetails.receivingBank}</Typography>
-                    {selectedPaymentForDetails.receivingBankBIC && (
+                    <Typography variant="body1" fontWeight={600}>{paymentDetailsBankFields?.receivingBank || 'N/A'}</Typography>
+                    {paymentDetailsBankFields?.receivingBankBIC && (
                       <Typography variant="caption" color="text.secondary">
-                        BIC: {selectedPaymentForDetails.receivingBankBIC}
+                        BIC: {paymentDetailsBankFields.receivingBankBIC}
                       </Typography>
                     )}
                   </Grid>
                 )}
 
                 {/* Paying Bank */}
-                {selectedPaymentForDetails.payingBank && (
+                {selectedPaymentForDetails && (
                   <Grid item xs={12} md={6}>
                     <Typography variant="body2" color="text.secondary">Paying Bank</Typography>
-                    <Typography variant="body1" fontWeight={600}>{selectedPaymentForDetails.payingBank}</Typography>
-                    {selectedPaymentForDetails.payingBankBIC && (
+                    <Typography variant="body1" fontWeight={600}>{paymentDetailsBankFields?.payingBank || 'N/A'}</Typography>
+                    {paymentDetailsBankFields?.payingBankBIC && (
                       <Typography variant="caption" color="text.secondary">
-                        BIC: {selectedPaymentForDetails.payingBankBIC}
+                        BIC: {paymentDetailsBankFields.payingBankBIC}
                       </Typography>
                     )}
                   </Grid>
@@ -5614,8 +6130,9 @@ const BanksPortal: React.FC = () => {
                   onChange={(e) => setSettleForm({ ...settleForm, exchangeRate: e.target.value })}
                   fullWidth
                   required
+                  disabled={Boolean(selectedPaymentForDetails?.lcId || selectedPaymentForDetails?.LCID || selectedPaymentForDetails?.lcID)}
                   error={settleForm.exchangeRate !== '' && !(Number(settleForm.exchangeRate) > 0)}
-                  helperText={settleForm.exchangeRate !== '' && !(Number(settleForm.exchangeRate) > 0) ? 'Rate must be greater than 0 — a 0 rate is rejected, never settled at a default rate.' : 'Use the live NBE rate; 0 is not accepted.'}
+                  helperText={selectedPaymentForDetails?.lcId || selectedPaymentForDetails?.LCID || selectedPaymentForDetails?.lcID ? 'Loaded from this LC’s NBE forex allocation.' : 'Use the recorded payment terms; 0 is not accepted.'}
                 />
               </Grid>
               <Grid item xs={12} md={6}>
@@ -5626,8 +6143,9 @@ const BanksPortal: React.FC = () => {
                   onChange={(e) => setSettleForm({ ...settleForm, retentionRate: e.target.value })}
                   fullWidth
                   required
+                  disabled={Boolean(selectedPaymentForDetails?.lcId || selectedPaymentForDetails?.LCID || selectedPaymentForDetails?.lcID)}
                   error={settleForm.retentionRate !== '' && !(Number(settleForm.retentionRate) > 0 && Number(settleForm.retentionRate) <= 100)}
-                  helperText={settleForm.retentionRate !== '' && !(Number(settleForm.retentionRate) > 0 && Number(settleForm.retentionRate) <= 100) ? 'Retention must be greater than 0 and at most 100.' : undefined}
+                  helperText={selectedPaymentForDetails?.lcId || selectedPaymentForDetails?.LCID || selectedPaymentForDetails?.lcID ? 'Loaded from this LC’s NBE forex allocation.' : 'The linked payment policy; must be greater than 0 and at most 100.'}
                 />
               </Grid>
               <Grid item xs={12} md={6}>
@@ -5661,11 +6179,13 @@ const BanksPortal: React.FC = () => {
               </Grid>
               <Grid item xs={12} md={6}>
                 <PortalField
-                  label="NBE Approval Reference *"
+                  label="Forex Allocation / Approval Reference *"
                   value={settleForm.nbeApprovalRef}
                   onChange={(e) => setSettleForm({ ...settleForm, nbeApprovalRef: e.target.value })}
                   fullWidth
                   required
+                  disabled={Boolean(selectedPaymentForDetails?.lcId || selectedPaymentForDetails?.LCID || selectedPaymentForDetails?.lcID)}
+                  helperText="Loaded from the linked forex allocation and checked against its ledger reference."
                 />
               </Grid>
             </Grid>
@@ -6565,7 +7085,7 @@ const BanksPortal: React.FC = () => {
                         2. <strong>Quality Inspection:</strong> ECTA conducts quality inspection and issues export permit<br />
                         3. <strong>Shipment Preparation:</strong> Exporter prepares shipment with required documents<br />
                         4. <strong>Document Submission:</strong> Exporter submits shipping documents to bank<br />
-                        5. <strong>Payment Release:</strong> Bank verifies documents and releases payment via SWIFT
+                        5. <strong>Payment Release:</strong> Bank verifies documents, records payment release, then sends the linked MT103 through its SWIFT channel
                       </Typography>
                     </Paper>
                   </Grid>
@@ -7080,53 +7600,11 @@ const BanksPortal: React.FC = () => {
       {/* Tab 4: SWIFT Messages */}
       {activeTab === 4 && (
         <PortalCard brand="BANKS" title="SWIFT Message Management">
-          <Box sx={{ mb: 3, display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<SendOutlined />}
-              onClick={() => {
-                setSearchTerm('');
-                setFilterStatus('ALL');
-                setCurrentPage(0);
-              }}
-            >
-              Reset Filters
-            </Button>
-            <PrimaryButton brand="BANKS"
-              size="small"
-              startIcon={<Description />}
-              onClick={() => {
-                // 0.15: a new message can only be created from here — it
-                // starts as DRAFT; approve/send happen per-row below.
-                setSwiftForm({
-                  messageID: `MSG${Date.now()}`,
-                  messageType: 'MT103',
-                  swiftReference: `REF${Date.now()}`,
-                  senderBIC: 'CBETETAA',
-                  receiverBIC: '',
-                  amount: '',
-                  currency: 'USD',
-                  valueDate: '',
-                  beneficiary: '',
-                  remittanceInfo: '',
-                  linkedLcId: '',
-                  linkedPaymentId: '',
-                  applicant: '',
-                  lcExpiryDate: '',
-                });
-                setSwiftComposeOpen(true);
-              }}
-            >
-              Compose / New SWIFT Message
-            </PrimaryButton>
-          </Box>
-
-          <Alert severity="info" sx={{ mb: 3 }}>
-            Manage and review all SWIFT messages linked to LCs and payments. Search, filter, and paginate directly in the SWIFT tab.
+          <Alert severity="info" sx={{ mb: 2 }}>
+            The server selects Manual, Mock, or SWIFT Alliance Cloud transport. The confirmation step names the active mode before acting. A real Alliance Cloud submission, a mock sending-bank action, a buyer-bank response, a transmission report, and payment settlement are separate records.
           </Alert>
 
-          <Box sx={{ mb: 3, display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
+          <Box sx={{ mb: 2, display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
             <TextField
               size="small"
               placeholder="Search SWIFT messages..."
@@ -7135,10 +7613,8 @@ const BanksPortal: React.FC = () => {
                 setSearchTerm(e.target.value);
                 setCurrentPage(0);
               }}
-              sx={{ minWidth: 300 }}
-              InputProps={{
-                startAdornment: <MessageOutlined sx={{ mr: 1, color: 'black' }} />,
-              }}
+              sx={{ flex: '1 1 240px', minWidth: 220, maxWidth: 360 }}
+              InputProps={{ startAdornment: <MessageOutlined sx={{ mr: 1, color: 'text.secondary' }} /> }}
             />
             <TextField
               select
@@ -7149,7 +7625,7 @@ const BanksPortal: React.FC = () => {
                 setFilterStatus(e.target.value);
                 setCurrentPage(0);
               }}
-              sx={{ minWidth: 180 }}
+              sx={{ flex: '0 1 180px', minWidth: 160 }}
             >
               <MenuItem value="ALL">All Status</MenuItem>
               <MenuItem value="DRAFT">Draft</MenuItem>
@@ -7169,7 +7645,7 @@ const BanksPortal: React.FC = () => {
                 setAmountMin(e.target.value);
                 setCurrentPage(0);
               }}
-              sx={{ width: 140 }}
+              sx={{ width: 120 }}
             />
             <TextField
               size="small"
@@ -7179,9 +7655,49 @@ const BanksPortal: React.FC = () => {
                 setAmountMax(e.target.value);
                 setCurrentPage(0);
               }}
-              sx={{ width: 140 }}
+              sx={{ width: 120 }}
             />
-            <SecondaryButton brand="BANKS"
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => {
+                setSearchTerm('');
+                setFilterStatus('ALL');
+                setAmountMin('');
+                setAmountMax('');
+                setCurrentPage(0);
+              }}
+            >
+              Clear Filters
+            </Button>
+            <PrimaryButton
+              brand="BANKS"
+              size="small"
+              startIcon={<Description />}
+              onClick={() => {
+                setSwiftForm({
+                  messageID: `MSG${Date.now()}`,
+                  messageType: 'MT103',
+                  swiftReference: `REF${Date.now()}`,
+                  senderBIC: 'CBETETAA',
+                  receiverBIC: '',
+                  amount: '',
+                  currency: 'USD',
+                  valueDate: '',
+                  beneficiary: '',
+                  remittanceInfo: '',
+                  linkedLcId: '',
+                  linkedPaymentId: '',
+                  applicant: '',
+                  lcExpiryDate: '',
+                });
+                setSwiftComposeOpen(true);
+              }}
+            >
+              Compose Message
+            </PrimaryButton>
+            <SecondaryButton
+              brand="BANKS"
               size="small"
               startIcon={<Description />}
               onClick={() => {
@@ -7191,8 +7707,11 @@ const BanksPortal: React.FC = () => {
             >
               Export CSV
             </SecondaryButton>
+            <Box sx={{ flexGrow: 1 }} />
+            <Typography variant="body2" color="text.secondary">
+              Showing {getFilteredSwiftMessages().length} messages
+            </Typography>
           </Box>
-
           {getFilteredSwiftMessages().length === 0 ? (
             <Alert severity="warning">No SWIFT messages available for the selected filters.</Alert>
           ) : (
@@ -7200,15 +7719,15 @@ const BanksPortal: React.FC = () => {
               <Table>
                 <TableHead>
                   <TableRow>
-                    <TableCell sx={{ width: '15%' }}><strong>Message ID</strong></TableCell>
-                    <TableCell sx={{ width: '8%' }}><strong>Type</strong></TableCell>
+                    <TableCell sx={{ width: '13%' }}><strong>Message ID</strong></TableCell>
+                    <TableCell sx={{ width: '6%' }}><strong>Type</strong></TableCell>
                     <TableCell sx={{ width: '15%' }}><strong>SWIFT Reference</strong></TableCell>
-                    <TableCell sx={{ width: '10%' }}><strong>Sender BIC</strong></TableCell>
-                    <TableCell sx={{ width: '10%' }}><strong>Receiver BIC</strong></TableCell>
-                    <TableCell sx={{ width: '12%' }}><strong>Amount</strong></TableCell>
-                    <TableCell sx={{ width: '10%' }}><strong>Status</strong></TableCell>
-                    <TableCell sx={{ width: '8%' }}><strong>Date</strong></TableCell>
-                    <TableCell align="right" sx={{ width: '12%' }}><strong>Actions</strong></TableCell>
+                    <TableCell sx={{ width: '9%' }}><strong>Sender BIC</strong></TableCell>
+                    <TableCell sx={{ width: '12%' }}><strong>Receiver BIC</strong></TableCell>
+                    <TableCell sx={{ width: '9%' }}><strong>Amount</strong></TableCell>
+                    <TableCell sx={{ width: '9%' }}><strong>Status</strong></TableCell>
+                    <TableCell sx={{ width: '7%' }}><strong>Date</strong></TableCell>
+                    <TableCell align="right" sx={{ width: '20%' }}><strong>Actions</strong></TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -7220,10 +7739,31 @@ const BanksPortal: React.FC = () => {
                       <TableCell>{msg.senderBic || 'N/A'}</TableCell>
                       <TableCell>{msg.receiverBic || 'N/A'}</TableCell>
                       <TableCell><strong>${(msg.amount || 0).toLocaleString()} {msg.currency || 'USD'}</strong></TableCell>
-                      <TableCell><StatusChip label={msg.status || 'N/A'} status={chipStatus(msg.status)} /></TableCell>
-                      <TableCell>{msg.sentDate ? new Date(msg.sentDate).toLocaleDateString() : msg.createdAt ? new Date(msg.createdAt).toLocaleDateString() : 'N/A'}</TableCell>
                       <TableCell>
-                        <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                          <StatusChip label={msg.status || 'N/A'} status={chipStatus(msg.status)} />
+                          {msg.networkTransmission?.state && (
+                            <Tooltip title={`Real Alliance Cloud submission state: ${msg.networkTransmission.state}${msg.networkTransmission.distributionId ? ` · distribution ${msg.networkTransmission.distributionId}` : ''}`}>
+                              <Chip size="small" color={msg.networkTransmission.state === 'SUBMITTED' ? 'success' : 'warning'} label={`Alliance Cloud ${msg.networkTransmission.state}`} />
+                            </Tooltip>
+                          )}
+                          {msg.transportMode === 'mock' && (
+                            <Tooltip title="The sender action was explicitly simulated; no SWIFT network transmission occurred.">
+                              <Chip size="small" color="warning" label="Mock send" />
+                            </Tooltip>
+                          )}
+                          {String(msg.receivedBy || msg.ReceivedBy || '').startsWith('SIMULATED_BUYER_BANK:') && (
+                            <Tooltip title={String(msg.processedBy || msg.ProcessedBy || '').startsWith('SIMULATED_BANK_PROCESSOR:')
+                              ? 'This is a legacy full-exchange simulation. Its SENT/RECEIVED/PROCESSING/SETTLED ledger states do not prove SWIFT transmission or funds settlement.'
+                              : 'Only the buyer-bank acknowledgement was simulated. This is not a SWIFT network receipt or proof that funds were credited or settled.'}>
+                              <Chip size="small" color="warning" label={String(msg.processedBy || msg.ProcessedBy || '').startsWith('SIMULATED_BANK_PROCESSOR:') ? 'Legacy simulated exchange' : 'Simulated buyer-bank ACK'} />
+                            </Tooltip>
+                          )}
+                        </Box>
+                      </TableCell>
+                      <TableCell>{msg.sentDate ? new Date(msg.sentDate).toLocaleDateString() : msg.createdAt ? new Date(msg.createdAt).toLocaleDateString() : 'N/A'}</TableCell>
+                      <TableCell align="right">
+                        <Box sx={{ display: 'flex', gap: 0.75, justifyContent: 'flex-end', flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
                           <SecondaryButton brand="BANKS"
                             size="small"
                             startIcon={<Visibility />}
@@ -7231,7 +7771,7 @@ const BanksPortal: React.FC = () => {
                               void openSwiftMessageDetails(msg);
                             }}
                           >
-                            View Details
+                            Details
                           </SecondaryButton>
                           {/* 0.15: lifecycle actions on the EXISTING message,
                               gated on the chaincode states (swift.go):
@@ -7256,18 +7796,31 @@ const BanksPortal: React.FC = () => {
                               ledgerWrite
                               onClick={() => handleSwiftLifecycleAction(msg, 'send')}
                             >
-                              Send
+                              Send Using Configured Mode
                             </PrimaryButton>
                           )}
                           {msg.status === 'SENT' && (
-                            <PrimaryButton brand="BANKS"
-                              size="small"
-                              loadingLabel="Receiving…"
-                              ledgerWrite
-                              onClick={() => handleSwiftLifecycleAction(msg, 'receive')}
-                            >
-                              Receive
-                            </PrimaryButton>
+                            <>
+                              <PrimaryButton brand="BANKS"
+                                size="small"
+                                loadingLabel="Receiving…"
+                                ledgerWrite
+                                onClick={() => handleSwiftLifecycleAction(msg, 'receive')}
+                              >
+                                Record Manual Receipt
+                              </PrimaryButton>
+                              {msg.networkTransmission?.state === 'SUBMITTED' && String(msg.messageType || msg.MessageType || '').toUpperCase() === 'MT103' && (
+                                <SecondaryButton
+                                  brand="BANKS"
+                                  size="small"
+                                  startIcon={swiftNetworkResponseLoadingId === (msg.messageId || msg.messageID || msg.MessageID) ? <CircularProgress size={14} /> : <Sync />}
+                                  disabled={swiftNetworkResponseLoadingId === (msg.messageId || msg.messageID || msg.MessageID)}
+                                  onClick={() => void handleFetchAllianceCloudBuyerResponse(msg)}
+                                >
+                                  Check Real SWIFT Inbox
+                                </SecondaryButton>
+                              )}
+                            </>
                           )}
                           {msg.status === 'RECEIVED' && (
                             <PrimaryButton brand="BANKS"
@@ -7286,8 +7839,20 @@ const BanksPortal: React.FC = () => {
                               ledgerWrite
                               onClick={() => handleSwiftLifecycleAction(msg, 'settle')}
                             >
-                              Settle
+                              Record Settlement
                             </PrimaryButton>
+                          )}
+                          {String(msg.messageType || msg.MessageType || '').toUpperCase() === 'MT103' &&
+                            msg.status === 'SENT' && (
+                            <SecondaryButton
+                              brand="BANKS"
+                              size="small"
+                              startIcon={swiftBuyerResponseLoadingId === (msg.messageId || msg.messageID || msg.MessageID) ? <CircularProgress size={14} /> : <Sync />}
+                              disabled={swiftBuyerResponseLoadingId === (msg.messageId || msg.messageID || msg.MessageID)}
+                              onClick={() => void handleSimulateBuyerBankResponse(msg)}
+                            >
+                              Simulate Buyer-Bank ACK
+                            </SecondaryButton>
                           )}
                           {!['SETTLED', 'REJECTED', 'CANCELLED', 'FAILED'].includes(msg.status) && (
                             <DangerButton brand="BANKS"
@@ -7360,407 +7925,126 @@ const BanksPortal: React.FC = () => {
         <PortalCard brand="BANKS" title="Document Examination">
           <Alert severity="info" sx={{ mb: 3 }}>
             <Typography variant="body2">
-              Review and examine export documents submitted by exporters for compliance with LC terms and UCP 600 standards.
+              Review the exporter’s submitted payment documents here. A successful review advances the linked LC and payment together; release is available only after that review.
             </Typography>
           </Alert>
-
-          <Box sx={{ mb: 3, display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
-            <TextField
-              size="small"
-              placeholder="Search documents..."
-              value={searchTerm}
-              onChange={(e) => {
-                setSearchTerm(e.target.value);
-                setCurrentPage(0);
-              }}
-              sx={{ minWidth: 280 }}
-            />
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={() => {
-                setSearchTerm('');
-                setAmountMin('');
-                setAmountMax('');
-                setDocumentExaminationFilter('PENDING_EXAMINATION');
-                setCurrentPage(0);
-              }}
+          {paymentsLoadError && (
+            <Alert
+              severity="error"
+              sx={{ mb: 2 }}
+              action={<Button color="inherit" size="small" onClick={() => { void loadBankingData(); }}>Retry</Button>}
             >
-              Clear Filters
-            </Button>
-            <Box sx={{ flexGrow: 1 }} />
-            <Typography variant="body2" color="black">
-              Showing {getPaginatedData(getFilteredDocumentExaminationLCs()).length} of {getFilteredDocumentExaminationLCs().length}
-            </Typography>
-          </Box>
-
-          {getFilteredDocumentExaminationLCs().length === 0 ? (
-            <Alert severity="warning">
-              No documents pending examination for the selected filter.
+              The payment review queue could not be refreshed ({paymentsLoadError}).
+              {payments.length > 0 ? ' Showing the last successfully loaded records.' : ' The empty list below does not confirm that there are no submissions.'}
             </Alert>
-          ) : (
-            <Box>
-              <Typography variant="h6" sx={{ mb: 2 }}>
-                {documentExaminationFilter === 'VERIFIED' ? 'Verified Documents' : 'LCs Pending Document Examination'} ({getFilteredDocumentExaminationLCs().length})
-              </Typography>
+          )}
+
+          <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
+            <Box display="flex" alignItems="center" justifyContent="space-between" gap={2} mb={1.5}>
+              <Box>
+                <Typography variant="h6">
+                  {documentExaminationFilter === 'VERIFIED' ? 'Reviewed Payment Documents' : 'Payment Documents Awaiting Examination'} ({getFilteredPaymentDocumentReviews().length})
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {documentExaminationFilter === 'VERIFIED'
+                    ? 'Reviewed submissions remain available here for document and decision history as payment progresses.'
+                    : 'Exporter submissions appear here after their payment status becomes DOCUMENTS_SUBMITTED.'}
+                </Typography>
+              </Box>
+            </Box>
+            {getFilteredPaymentDocumentReviews().length === 0 ? (
+              <Alert severity={paymentsLoadError ? 'warning' : 'info'}>
+                {paymentsLoadError
+                  ? 'Payment records are unavailable. Retry the queue before concluding there are no submissions.'
+                  : documentExaminationFilter === 'VERIFIED'
+                  ? paymentsWithReviewedDocuments.length === 0
+                    ? 'No reviewed payment document submissions are available yet.'
+                    : 'No reviewed payment documents match the current search.'
+                  : paymentsAwaitingDocumentReview.length === 0
+                    ? paymentsWithReviewedDocuments.length > 0
+                      ? `${paymentsWithReviewedDocuments.length} payment submission(s) have already been reviewed. Their review history is listed below.`
+                      : 'No payment document submissions are awaiting examination.'
+                    : 'No submitted payment documents match the current search.'}
+              </Alert>
+            ) : (
               <TableContainer>
-                <Table>
+                <Table size="small">
                   <TableHead>
                     <TableRow>
-                      <TableCell sx={{ width: '15%' }}><strong>LC ID</strong></TableCell>
-                      <TableCell sx={{ width: '20%' }}><strong>Exporter</strong></TableCell>
-                      <TableCell sx={{ width: '15%' }}><strong>Amount</strong></TableCell>
-                      <TableCell sx={{ width: '12%' }}><strong>Status</strong></TableCell>
-                      <TableCell sx={{ width: '13%' }}><strong>Submitted Date</strong></TableCell>
-                      <TableCell align="right" sx={{ width: '25%' }}><strong>Actions</strong></TableCell>
+                      <TableCell><strong>Payment ID</strong></TableCell>
+                      <TableCell><strong>Contract</strong></TableCell>
+                      <TableCell><strong>Exporter</strong></TableCell>
+                      <TableCell><strong>Amount</strong></TableCell>
+                      <TableCell><strong>Submitted Files</strong></TableCell>
+                      <TableCell><strong>Status</strong></TableCell>
+                      <TableCell align="right"><strong>Action</strong></TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {getPaginatedData(getFilteredDocumentExaminationLCs()).map((lc) => (
-                      <TableRow key={lc.lcId}>
-                        <TableCell>{lc.lcId}</TableCell>
-                        <TableCell>{lc.exporterId}</TableCell>
-                        <TableCell>
-                          <strong>${lc.amount?.toLocaleString()} {lc.currency}</strong>
-                        </TableCell>
-                        <TableCell>
-                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                            <StatusChip label={lc.status} status={chipStatus(lc.status)} />
-                            {(lc.approvedByMsp || lc.issuedByMsp) && (
-                              <Chip 
-                                label="Blockchain"
-                                size="small"
-                                icon={<Verified />}
-                                color="primary"
-                                variant="outlined"
-                                sx={{ fontWeight: 600 }}
-                              />
-                            )}
-                          </Box>
-                        </TableCell>
-                        <TableCell>
-                          {lc.requestDate ? new Date(lc.requestDate).toLocaleDateString() : 'N/A'}
-                        </TableCell>
-                        <TableCell>
-                          <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end' }}>
-                            <SecondaryButton brand="BANKS"
+                    {getFilteredPaymentDocumentReviews().map((payment: any) => {
+                      const paymentId = payment.paymentId || payment.paymentID || payment.PaymentID || payment.payment_id || payment.id;
+                      const documentCandidates = [payment.documents, payment.Documents, payment.documentIds, payment.documentIDs, payment.ledgerDocuments];
+                      let documents: any = documentCandidates.find((value) => Array.isArray(value) && value.length > 0)
+                        ?? documentCandidates.find((value) => typeof value === 'string' && value.trim() !== '')
+                        ?? [];
+                      if (typeof documents === 'string') {
+                        try { documents = JSON.parse(documents); } catch { documents = [documents]; }
+                      }
+                      if (!Array.isArray(documents)) documents = [];
+                      const documentCount = documents.length;
+                      return (
+                        <TableRow key={paymentId} hover>
+                          <TableCell sx={{ fontFamily: 'monospace' }}>{paymentId}</TableCell>
+                          <TableCell>{payment.contractId || payment.contractID || payment.ContractID || payment.contract_id || '—'}</TableCell>
+                          <TableCell>{payment.exporterId || payment.exporterID || payment.ExporterID || payment.exporter_id || '—'}</TableCell>
+                          <TableCell>{payment.currency || payment.Currency || 'USD'} {Number(payment.amount || payment.Amount || 0).toLocaleString()}</TableCell>
+                          <TableCell>{documentCount} submitted record(s)</TableCell>
+                          <TableCell>
+                            <StatusChip
+                              label={String(payment.status || payment.Status || 'DOCUMENTS_SUBMITTED').toUpperCase()}
+                              status={chipStatus(String(payment.status || payment.Status || 'DOCUMENTS_SUBMITTED').toUpperCase())}
+                            />
+                          </TableCell>
+                          <TableCell align="right">
+                            <PrimaryButton
+                              brand="BANKS"
                               size="small"
                               startIcon={<Assignment />}
                               onClick={() => {
-                                setAuditEntityType('LC');
-                                setAuditEntityId(lc.lcId);
-                                setShowAuditTrail(true);
+                                setSelectedPayment({ ...payment, paymentID: paymentId, documents });
+                                setVerificationDialogOpen(true);
                               }}
                             >
-                              Audit Trail
-                            </SecondaryButton>
-                            <SecondaryButton brand="BANKS"
-                              size="small"
-                              startIcon={<Visibility />}
-                              onClick={() => handleViewLCDetails(lc)}
-                            >
-                              View Details
-                            </SecondaryButton>
-                            {/* Show different button text based on LC status */}
-                            {lc.status === 'UTILIZED' || lc.status === 'PAYMENT_RELEASED' || lc.status === 'SETTLED' ? (
-                              <SecondaryButton brand="BANKS"
-                                size="small"
-                                startIcon={<Visibility />}
-                                onClick={() => {
-                                  console.log('[TAB3] 🔘 View Examination (Completed) button clicked for LC:', lc.lcId);
-                                  // ✅ OPEN DIALOG IMMEDIATELY with loading state
-                                  setSelectedLC({ ...lc, documents: lc.documents || [] });
-                                  setDocumentExaminationOpen(true);
-                                  setLcDetailsLoading(true);
-                                  // ✅ Fetch LC details AND shipment documents in background (read-only mode)
-                                  (async () => {
-                                    try {
-                                      // Step 1: Fetch LC details
-                                      const apiUrl = `${API_BASE_URL}/banking/lc/${lc.lcId}`;
-                                      console.log('[TAB3] Fetching LC details from:', apiUrl);
-                                      const response = await apiFetch(`/banking/lc/${encodeURIComponent(lc.lcId)}`, {
-                                        headers: getAuthHeaders(),
-                                      });
-                                      console.log('[TAB3] LC Response status:', response.status, response.statusText);
-                                      
-                                      let lcData = lc;
-                                      if (response.ok) {
-                                        const result = await response.json();
-                                        console.log('[TAB3] LC Response data received');
-                                        if (result.success && result.data) {
-                                          console.log('[TAB3] ✅ Fetched LC with', result.data.documents?.length || 0, 'documents');
-                                          lcData = result.data;
-                                        } else {
-                                          console.warn('[TAB3] API returned no data, keeping cached LC');
-                                        }
-                                      } else {
-                                        const errorText = await response.text();
-                                        console.error('[TAB3] LC API failed:', response.status, errorText);
-                                      }
-                                      
-                                      // Step 2: Find related shipment
-                                      console.log('[TAB3] 🚢 Looking for shipment related to LC:', lc.lcId, 'Contract:', lcData.contractId);
-                                      const shipmentsResponse = await apiFetch(`/shipping/shipments`, {
-                                        headers: getAuthHeaders(),
-                                      });
-                                      
-                                      let shipmentDocuments: any[] = [];
-                                      if (shipmentsResponse.ok) {
-                                        const shipmentsResult = await shipmentsResponse.json();
-                                        console.log('[TAB3] Shipments fetched:', shipmentsResult.data?.length || 0);
-                                        
-                                        // Find shipment for this LC by contract_id (shipments table doesn't have lc_id column)
-                                        const relatedShipment = shipmentsResult.data?.find((s: any) => 
-                                          s.contractId === lcData.contractId
-                                        );
-                                        
-                                        if (relatedShipment) {
-                                          console.log('[TAB3] ✅ Found related shipment:', relatedShipment.shipmentId, 'Status:', relatedShipment.status);
-                                          
-                                          // Step 3: Fetch documents from SHIPMENT entity
-                                          console.log('[TAB3] 📄 Fetching SHIPMENT documents for:', relatedShipment.shipmentId);
-                                          const shipmentDocsResponse = await apiFetch(
-                                            `/documents/entity/SHIPMENT/${encodeURIComponent(relatedShipment.shipmentId)}`,
-                                            { headers: getAuthHeaders() }
-                                          );
-                                          
-                                          if (shipmentDocsResponse.ok) {
-                                            const shipmentDocsResult = await shipmentDocsResponse.json();
-                                            if (shipmentDocsResult.success && shipmentDocsResult.data) {
-                                              console.log('[TAB3] ✅ Fetched', shipmentDocsResult.data.length, 'SHIPMENT documents');
-                                              shipmentDocuments = [...shipmentDocuments, ...shipmentDocsResult.data];
-                                            }
-                                          }
-                                          
-                                          // Step 4: Fetch documents from CUSTOMS_DECLARATION entity (fallback for incorrectly stored docs)
-                                          console.log('[TAB3] 📄 Fetching CUSTOMS_DECLARATION documents for:', relatedShipment.shipmentId);
-                                          const customsDocsResponse = await apiFetch(
-                                            `/documents/entity/CUSTOMS_DECLARATION/${encodeURIComponent(relatedShipment.shipmentId)}`,
-                                            { headers: getAuthHeaders() }
-                                          );
-                                          
-                                          if (customsDocsResponse.ok) {
-                                            const customsDocsResult = await customsDocsResponse.json();
-                                            if (customsDocsResult.success && customsDocsResult.data) {
-                                              console.log('[TAB3] ✅ Fetched', customsDocsResult.data.length, 'CUSTOMS_DECLARATION documents');
-                                              shipmentDocuments = [...shipmentDocuments, ...customsDocsResult.data];
-                                            }
-                                          }
-                                          
-                                          // B8/D3: normalise the raw /documents/entity/* rows
-                                          // to camelCase and drop duplicates of the detail
-                                          // rows — see normalizeEntityDocument. A blind
-                                          // append of snake_case rows (status 'active')
-                                          // made the Compliant gate false forever.
-                                          const allDocuments = mergeEntityDocuments(lcData.documents || [], shipmentDocuments);
-                                          console.log('[TAB3] 📚 Total documents (LC + Shipment):', allDocuments.length);
-                                          
-                                          lcData = { 
-                                            ...lcData, 
-                                            documents: allDocuments,
-                                            relatedShipment: relatedShipment 
-                                          };
-                                        } else {
-                                          console.log('[TAB3] ⚠️ No shipment found for LC:', lc.lcId);
-                                        }
-                                      } else {
-                                        console.error('[TAB3] Failed to fetch shipments:', shipmentsResponse.status);
-                                      }
-                                      
-                                      // Step 5: Update selected LC with all documents
-                                      setSelectedLC(lcData);
-                                      
-                                    } catch (error) {
-                                      console.error('[TAB3] Error fetching documents:', error);
-                                    } finally {
-                                      setLcDetailsLoading(false);
-                                    }
-                                  })();
-                                }}
-                              >
-                                View Examination
-                              </SecondaryButton>
-                            ) : (
-                            <PrimaryButton brand="BANKS"
-                              size="small"
-                              startIcon={<CheckCircle />}
-                              onClick={() => {
-                                console.log('[TAB3] 🔘 Examine Documents button clicked for LC:', lc.lcId);
-                                // ✅ OPEN DIALOG IMMEDIATELY with loading state
-                                setSelectedLC({ ...lc, documents: lc.documents || [] });
-                                setDocumentExaminationOpen(true);
-                                setLcDetailsLoading(true);
-                                // ✅ Fetch LC details AND shipment documents in background
-                                (async () => {
-                                  try {
-                                    // Step 1: Fetch LC details
-                                    const apiUrl = `${API_BASE_URL}/banking/lc/${lc.lcId}`;
-                                    console.log('[TAB3] Fetching LC details from:', apiUrl);
-                                    const response = await apiFetch(`/banking/lc/${encodeURIComponent(lc.lcId)}`, {
-                                      headers: getAuthHeaders(),
-                                    });
-                                    console.log('[TAB3] LC Response status:', response.status, response.statusText);
-                                    
-                                    let lcData = lc;
-                                    if (response.ok) {
-                                      const result = await response.json();
-                                      console.log('[TAB3] LC Response data received');
-                                      if (result.success && result.data) {
-                                        console.log('[TAB3] ✅ Fetched LC with', result.data.documents?.length || 0, 'documents');
-                                        lcData = result.data;
-                                      } else {
-                                        console.warn('[TAB3] API returned no data, keeping cached LC');
-                                      }
-                                    } else {
-                                      const errorText = await response.text();
-                                      console.error('[TAB3] LC API failed:', response.status, errorText);
-                                    }
-                                    
-                                    // Step 2: Fetch shipments to find related shipment
-                                    console.log('[TAB3] 🚢 Looking for shipment related to LC:', lc.lcId, 'Contract:', lcData.contractId);
-                                    // D2 (2026-11-18, merge fix): GET /shipments/all does
-                                    // not exist — it matched /:shipmentID with id 'all'
-                                    // and 404'd, so this whole shipment-doc merge was
-                                    // skipped. Use /shipping/shipments, the working
-                                    // endpoint the "View Examination" path already
-                                    // uses (200, {success, data: camelCase rows}).
-                                    const shipmentsResponse = await apiFetch('/shipping/shipments', {
-                                      headers: getAuthHeaders(),
-                                    });
-                                    
-                                    if (shipmentsResponse.ok) {
-                                      const shipmentsResult = await shipmentsResponse.json();
-                                      const shipments = shipmentsResult.success ? shipmentsResult.data : shipmentsResult;
-                                      console.log('[TAB3] Shipments fetched:', shipments?.length || 0);
-                                      
-                                      // Find shipment(s) for this contract
-                                      const relatedShipments = (shipments || []).filter((s: any) => 
-                                        s.contract_id === lcData.contractId || s.contractId === lcData.contractId
-                                      );
-                                      
-                                      if (relatedShipments.length > 0) {
-                                        const relatedShipment = relatedShipments[0];
-                                        console.log('[TAB3] ✅ Found related shipment:', relatedShipment.shipmentId || relatedShipment.shipment_id, 'Status:', relatedShipment.status);
-                                        
-                                        // Step 3: Fetch documents for the shipment
-                                        const shipmentId = relatedShipment.shipment_id || relatedShipment.shipmentId;
-                                        console.log('[TAB3] 📄 Fetching SHIPMENT documents for:', shipmentId);
-                                        
-                                        let shipmentDocuments: any[] = [];
-                                        
-                                        // Fetch SHIPMENT documents
-                                        const shipmentDocsResponse = await apiFetch(
-                                          `/documents/entity/SHIPMENT/${encodeURIComponent(shipmentId)}`,
-                                          { headers: getAuthHeaders() }
-                                        );
-                                        if (shipmentDocsResponse.ok) {
-                                          const shipmentDocsResult = await shipmentDocsResponse.json();
-                                          if (shipmentDocsResult.success && shipmentDocsResult.data) {
-                                            shipmentDocuments = [...shipmentDocuments, ...shipmentDocsResult.data];
-                                          }
-                                        }
-                                        console.log('[TAB3] ✅ Fetched', shipmentDocuments.length, 'SHIPMENT documents');
-                                        
-                                        // Fetch CUSTOMS_DECLARATION documents
-                                        console.log('[TAB3] 📄 Fetching CUSTOMS_DECLARATION documents for:', shipmentId);
-                                        const customsDocsResponse = await apiFetch(
-                                          `/documents/entity/CUSTOMS_DECLARATION/${encodeURIComponent(shipmentId)}`,
-                                          { headers: getAuthHeaders() }
-                                        );
-                                        if (customsDocsResponse.ok) {
-                                          const customsDocsResult = await customsDocsResponse.json();
-                                          if (customsDocsResult.success && customsDocsResult.data) {
-                                            shipmentDocuments = [...shipmentDocuments, ...customsDocsResult.data];
-                                          }
-                                        }
-                                        console.log('[TAB3] ✅ Fetched', shipmentDocuments.filter((d: any) => normalizeEntityDocument(d).entityType === 'CUSTOMS_DECLARATION').length, 'CUSTOMS_DECLARATION documents');
-
-                                        // B8/D3: normalise the raw /documents/entity/* rows
-                                        // to camelCase and drop duplicates of the detail
-                                        // rows — see normalizeEntityDocument.
-                                        const allDocuments = mergeEntityDocuments(lcData.documents || [], shipmentDocuments);
-                                        console.log('[TAB3] 📚 Total documents (LC + Shipment):', allDocuments.length);
-                                        
-                                        lcData = { 
-                                          ...lcData, 
-                                          documents: allDocuments,
-                                          relatedShipments: [{ shipmentId, status: relatedShipment.status }]
-                                        };
-                                      } else {
-                                        console.log('[TAB3] ⚠️ No shipment found for LC:', lc.lcId);
-                                      }
-                                    } else {
-                                      console.error('[TAB3] Failed to fetch shipments:', shipmentsResponse.status);
-                                    }
-                                    
-                                    // Step 5: Update selected LC with all documents
-                                    setSelectedLC(lcData);
-                                    
-                                  } catch (error) {
-                                    console.error('[TAB3] Error fetching documents:', error);
-                                  } finally {
-                                    setLcDetailsLoading(false);
-                                  }
-                                })();
-                              }}
-                            >
-                              Examine Documents
+                              {documentExaminationFilter === 'VERIFIED' ? 'View Documents' : 'Review Payment Documents'}
                             </PrimaryButton>
-                            )}
-                          </Box>
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </TableContainer>
+            )}
+          </Paper>
 
-              {/* Pagination Controls */}
-              {getFilteredDocumentExaminationLCs().length > 0 && (
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 2, pt: 2, borderTop: '1px solid', borderColor: 'divider' }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                    <Typography variant="body2" color="black">Rows per page:</Typography>
-                    <TextField
-                      select
-                      size="small"
-                      value={rowsPerPage}
-                      onChange={(e) => handleChangeRowsPerPage(parseInt(e.target.value))}
-                      sx={{ width: 80 }}
-                    >
-                      <MenuItem value={5}>5</MenuItem>
-                      <MenuItem value={10}>10</MenuItem>
-                      <MenuItem value={25}>25</MenuItem>
-                      <MenuItem value={50}>50</MenuItem>
-                      <MenuItem value={100}>100</MenuItem>
-                    </TextField>
-                  </Box>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                    <Typography variant="body2" color="black">
-                      Page {currentPage + 1} shows items {currentPage * rowsPerPage + 1}-{Math.min((currentPage + 1) * rowsPerPage, getFilteredDocumentExaminationLCs().length)} of {getFilteredDocumentExaminationLCs().length}
-                    </Typography>
-                    <Box sx={{ display: 'flex', gap: 1 }}>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        disabled={currentPage === 0}
-                        onClick={() => handleChangePage(currentPage - 1)}
-                      >
-                        Previous
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        disabled={currentPage >= Math.ceil(getFilteredDocumentExaminationLCs().length / rowsPerPage) - 1}
-                        onClick={() => handleChangePage(currentPage + 1)}
-                      >
-                        Next
-                      </Button>
-                    </Box>
-                  </Box>
-                </Box>
-              )}
-            </Box>
+          {documentExaminationFilter !== 'VERIFIED' && (
+            <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
+              <Typography variant="h6" gutterBottom>
+                Payment Document Review History ({getFilteredPaymentDocumentReviews(true).length})
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                Completed and rejected submissions remain available here as the payment progresses.
+              </Typography>
+              {getFilteredPaymentDocumentReviews(true).length > 0
+                ? renderPaymentDocumentReviewTable(getFilteredPaymentDocumentReviews(true), true)
+                : <Alert severity="info">No completed or rejected payment document reviews are available yet.</Alert>}
+            </Paper>
           )}
+
+          <Alert severity="info" sx={{ mb: 3 }}>
+            LC document approval is recorded by reviewing the exporter’s submitted payment above. Forex allocation alone does not create a bank review task.
+          </Alert>
+
         </PortalCard>
       )}
 
@@ -7769,7 +8053,7 @@ const BanksPortal: React.FC = () => {
         <PortalCard brand="BANKS" title="Payment Release">
           <Alert severity="info" sx={{ mb: 3 }}>
             <Typography variant="body2">
-              Release payments for LCs where documents have been verified and accepted.
+              Verified shipment payments stay in the release queue until released. After the linked MT103 is SETTLED, open the same payment from Payment Operations → Payment Methods → Payment Records (or View Payment in release history) and choose Settle Payment. The linked LC settles with it.
             </Typography>
           </Alert>
 
@@ -7805,41 +8089,62 @@ const BanksPortal: React.FC = () => {
 
           {getFilteredPaymentReleaseLCs().length === 0 ? (
             <Alert severity="warning">
-              No LCs ready for payment release for the selected filter.
+              {paymentReleaseFilter === 'READY_FOR_PAYMENT'
+                ? 'No payments are currently ready for release. Completed actions remain visible in Payment Release History below.'
+                : 'No release records match this time filter. Full Payment Release History remains visible below.'}
             </Alert>
           ) : (
             <Box>
               <Typography variant="h6" sx={{ mb: 2 }}>
-                {paymentReleaseFilter === 'RELEASED_TODAY' ? 'Payments Released Today' : paymentReleaseFilter === 'TOTAL_RELEASED' ? 'Total Released Payments' : 'LCs Ready for Payment Release'} ({getFilteredPaymentReleaseLCs().length})
+                {paymentReleaseFilter === 'RELEASED_TODAY' ? 'Payments Released Today' : paymentReleaseFilter === 'TOTAL_RELEASED' ? 'Total Released Payments This Month' : 'Payment Release Work Queue'} ({getFilteredPaymentReleaseLCs().length})
               </Typography>
               <TableContainer>
                 <Table>
                   <TableHead>
                     <TableRow>
                       <TableCell sx={{ width: '15%' }}><strong>LC ID</strong></TableCell>
-                      <TableCell sx={{ width: '20%' }}><strong>Exporter</strong></TableCell>
-                      <TableCell sx={{ width: '15%' }}><strong>Amount</strong></TableCell>
-                      <TableCell sx={{ width: '12%' }}><strong>Status</strong></TableCell>
-                      <TableCell sx={{ width: '13%' }}><strong>Verified Date</strong></TableCell>
-                      <TableCell align="right" sx={{ width: '25%' }}><strong>Actions</strong></TableCell>
+                      <TableCell sx={{ width: '15%' }}><strong>Exporter</strong></TableCell>
+                      <TableCell sx={{ width: '14%' }}><strong>Payment / Amount</strong></TableCell>
+                      <TableCell sx={{ width: '15%' }}><strong>LC / Payment Status</strong></TableCell>
+                      <TableCell sx={{ width: '11%' }}><strong>Released / Reviewed</strong></TableCell>
+                      <TableCell align="right" sx={{ width: '30%' }}><strong>Actions</strong></TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {getPaginatedData(getFilteredPaymentReleaseLCs()).map((lc) => (
+                    {getPaginatedData(getFilteredPaymentReleaseLCs()).map((lc) => {
+                      const lcPayments = paymentsForLc(lc.lcId);
+                      const linkedPayment = lcPayments.length === 1 ? lcPayments[0] : null;
+                      const linkedPaymentId = linkedPayment?.paymentId || linkedPayment?.PaymentID || linkedPayment?.paymentID || '';
+                      const linkedPaymentStatus = String(linkedPayment?.status || linkedPayment?.Status || '').toUpperCase();
+                      const displayAmount = Number(linkedPayment?.amount ?? linkedPayment?.Amount ?? lc.amount ?? 0);
+                      const displayCurrency = linkedPayment?.currency || linkedPayment?.Currency || lc.currency || 'USD';
+                      const releaseBlockers = getPaymentReleaseBlockers(lc);
+                      const canRelease = releaseBlockers.length === 0;
+                      const canReconcileReview = lcPayments.length === 1 && canReconcileVerifiedPayment(lc, linkedPayment);
+                      const isReleaseHistory = ['PAYMENT_RELEASED', 'SETTLED'].includes(String(lc.status || '').toUpperCase());
+                      return (
                       <TableRow key={lc.lcId}>
                         <TableCell>{lc.lcId}</TableCell>
                         <TableCell>{lc.exporterId}</TableCell>
                         <TableCell>
-                          <strong>${lc.amount?.toLocaleString()} {lc.currency}</strong>
+                          <Typography variant="body2" sx={{ fontFamily: linkedPaymentId ? 'monospace' : 'inherit' }}>
+                            {linkedPaymentId || 'Awaiting exporter shipment payment'}
+                          </Typography>
+                          <strong>{displayCurrency} {displayAmount.toLocaleString()}</strong>
                         </TableCell>
                         <TableCell>
-                          <StatusChip label={lc.status} status={chipStatus(lc.status)} />
+                          <StatusChip label={`LC ${lc.status}`} status={chipStatus(lc.status)} />
+                          {linkedPayment && (
+                            <Box sx={{ mt: 0.5 }}>
+                              <StatusChip label={`PAYMENT ${linkedPaymentStatus}`} status={chipStatus(linkedPaymentStatus)} />
+                            </Box>
+                          )}
                         </TableCell>
                         <TableCell>
-                          {lc.requestDate ? new Date(lc.requestDate).toLocaleDateString() : 'N/A'}
+                          {releaseDateForLc(lc) ? new Date(releaseDateForLc(lc) as string).toLocaleDateString() : (lc.requestDate ? new Date(lc.requestDate).toLocaleDateString() : 'N/A')}
                         </TableCell>
                         <TableCell>
-                          <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end' }}>
+                          <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                             <SecondaryButton brand="BANKS"
                               size="small"
                               startIcon={<Assignment />}
@@ -7859,7 +8164,7 @@ const BanksPortal: React.FC = () => {
                               View Details
                             </SecondaryButton>
                             {/* ✅ Only show "Release Payment" button if status is UTILIZED (ready but not yet released) */}
-                            {lc.status === 'UTILIZED' ? (
+                            {canRelease ? (
                               <PrimaryButton brand="BANKS"
                                 size="small"
                                 startIcon={<Payment />}
@@ -7869,27 +8174,52 @@ const BanksPortal: React.FC = () => {
                                   // Open Material-UI confirmation dialog
                                   setPaymentConfirmData({
                                     lcId: lc.lcId,
+                                    paymentId: linkedPaymentId || undefined,
                                     exporterId: lc.exporterId,
-                                    amount: lc.amount,
-                                    currency: lc.currency,
+                                    amount: displayAmount,
+                                    currency: displayCurrency,
                                   });
                                   setPaymentConfirmOpen(true);
                                 }}
                               >
                                 Release Payment
                               </PrimaryButton>
-                            ) : lc.status === 'PAYMENT_RELEASED' ? (
-                              <Chip 
-                                icon={<CheckCircle />} 
-                                label="Payment Released" 
-                                color="success" 
-                                size="small" 
+                            ) : isReleaseHistory && String(lc.status).toUpperCase() === 'PAYMENT_RELEASED' ? (
+                              <Chip
+                                icon={<CheckCircle />}
+                                label="Payment Released"
+                                color="success"
+                                size="small"
                               />
-                            ) : null}
+                            ) : isReleaseHistory && String(lc.status).toUpperCase() === 'SETTLED' ? (
+                              <Chip icon={<CheckCircle />} label="Settled" color="success" size="small" />
+                            ) : (
+                              <>
+                              {canReconcileReview && (
+                                <PrimaryButton brand="BANKS"
+                                  size="small"
+                                  startIcon={<Sync />}
+                                  disabled={paymentReconciling}
+                                  onClick={() => {
+                                    setPaymentReconcileConfirmData({ lcId: lc.lcId, paymentId: linkedPaymentId });
+                                    setPaymentReconcileConfirmOpen(true);
+                                  }}
+                                >
+                                  Reconcile Verified Review
+                                </PrimaryButton>
+                              )}
+                              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, alignItems: 'flex-end', maxWidth: 360 }}>
+                                {releaseBlockers.map((reason) => (
+                                  <Chip key={reason} icon={<Error />} label={reason} color="warning" size="small" />
+                                ))}
+                              </Box>
+                              </>
+                            )}
                           </Box>
                         </TableCell>
                       </TableRow>
-                    ))}
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </TableContainer>
@@ -7940,6 +8270,111 @@ const BanksPortal: React.FC = () => {
               )}
             </Box>
           )}
+
+          <Paper variant="outlined" sx={{ p: 2, mt: 3 }}>
+            <Typography variant="h6" gutterBottom>
+              All-Time Payment Release History ({getFilteredPaymentReleaseHistory().length})
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+              Released and settled records stay here after leaving the active queue. LC release, payment, and linked MT103 statuses are shown separately; the payment remains VERIFIED until final settlement is recorded.
+            </Typography>
+            {getFilteredPaymentReleaseHistory().length === 0 ? (
+              <Alert severity="info">{releaseHistoryLCs.length === 0 ? 'No payment release actions have been recorded yet.' : 'No release history records match this search.'}</Alert>
+            ) : (
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell><strong>LC ID</strong></TableCell>
+                      <TableCell><strong>Exporter</strong></TableCell>
+                      <TableCell><strong>Payment / Amount</strong></TableCell>
+                      <TableCell><strong>Recorded Status</strong></TableCell>
+                      <TableCell><strong>Released At</strong></TableCell>
+                      <TableCell align="right"><strong>Actions</strong></TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {getFilteredPaymentReleaseHistory().map((lc) => {
+                      const payment = releasePaymentForLc(lc);
+                      const paymentId = String(payment?.paymentId || payment?.PaymentID || payment?.paymentID || '');
+                      const paymentStatus = String(payment?.status || payment?.Status || '').toUpperCase();
+                      const messageId = String(
+                        payment?.linkedSwiftMessageId || payment?.LinkedSWIFTMessageID || payment?.linkedSWIFTMessageID || '',
+                      );
+                      const swiftMessage = swiftMessages.find((message: any) => {
+                        const currentId = String(message.messageId || message.MessageID || message.messageID || '');
+                        const linkedPaymentId = String(message.linkedPaymentId || message.LinkedPaymentID || '');
+                        return (messageId && currentId === messageId) || (!messageId && paymentId && linkedPaymentId === paymentId);
+                      });
+                      const swiftStatus = String(swiftMessage?.status || swiftMessage?.Status || '').toUpperCase();
+                      const releasedAt = releaseDateForLc(lc);
+                      const lcStatus = String(lc.status || '').toUpperCase();
+                      const paymentShipmentId = String(payment?.shipmentId || payment?.ShipmentID || payment?.shipmentID || '').trim();
+                      const isCanonicalShipmentPayment = Boolean(paymentId && paymentShipmentId && paymentId === `PAY-${paymentShipmentId}`);
+
+                      return (
+                        <TableRow key={`release-history-${lc.lcId}`} hover>
+                          <TableCell sx={{ fontFamily: 'monospace' }}>{lc.lcId}</TableCell>
+                          <TableCell>{lc.exporterId || '—'}</TableCell>
+                          <TableCell>
+                            <Typography variant="body2" sx={{ fontFamily: paymentId ? 'monospace' : 'inherit' }}>
+                              {paymentId || 'Payment link missing'}
+                            </Typography>
+                            {payment && !isCanonicalShipmentPayment && (
+                              <Chip size="small" color="warning" variant="outlined" label="Historical non-canonical record · read only" sx={{ mt: 0.5 }} />
+                            )}
+                            <strong>{payment?.currency || payment?.Currency || lc.currency || 'USD'} {releaseAmountForLc(lc).toLocaleString()}</strong>
+                          </TableCell>
+                          <TableCell>
+                            <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+                              <StatusChip label={`LC ${lcStatus || 'UNKNOWN'}`} status={chipStatus(lcStatus)} />
+                              {paymentStatus && <StatusChip label={`PAYMENT ${paymentStatus}`} status={chipStatus(paymentStatus)} />}
+                              {swiftMessage ? (
+                                <StatusChip label={`MT103 ${swiftStatus || 'UNKNOWN'}`} status={chipStatus(swiftStatus)} />
+                              ) : paymentId ? (
+                                <Chip size="small" label="MT103 not linked" variant="outlined" />
+                              ) : null}
+                              {String(payment?.releasedAt || payment?.ReleasedAt || '').trim() && !['PAYMENT_RELEASED', 'SETTLED'].includes(lcStatus) && (
+                                <Chip size="small" color="warning" label="LC status needs reconciliation" />
+                              )}
+                            </Box>
+                          </TableCell>
+                          <TableCell>{releasedAt ? new Date(releasedAt).toLocaleString() : 'Timestamp unavailable'}</TableCell>
+                          <TableCell align="right">
+                            <Box sx={{ display: 'flex', gap: 0.75, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                              {payment && isCanonicalShipmentPayment && (
+                                <SecondaryButton brand="BANKS" size="small" startIcon={<Visibility />} onClick={() => {
+                                  setSelectedPaymentForDetails(payment);
+                                  setPaymentDetailsOpen(true);
+                                }}>
+                                  View Payment
+                                </SecondaryButton>
+                              )}
+                              <SecondaryButton brand="BANKS" size="small" startIcon={<Assignment />} onClick={() => {
+                                setAuditEntityType('LC');
+                                setAuditEntityId(lc.lcId);
+                                setShowAuditTrail(true);
+                              }}>
+                                Audit Trail
+                              </SecondaryButton>
+                              <SecondaryButton brand="BANKS" size="small" startIcon={<Visibility />} onClick={() => handleViewLCDetails(lc)}>
+                                View Details
+                              </SecondaryButton>
+                              {swiftMessage && (
+                                <SecondaryButton brand="BANKS" size="small" startIcon={<VerifiedUser />} onClick={() => openSwiftMessageDetails(swiftMessage)}>
+                                  View MT103
+                                </SecondaryButton>
+                              )}
+                            </Box>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
+          </Paper>
         </PortalCard>
       )}
 
@@ -7950,17 +8385,11 @@ const BanksPortal: React.FC = () => {
 
       {/* Tab 5: LC Settlements */}
       {activeTab === 5 && (
-        <Box>
-          <Typography variant="h5" gutterBottom sx={{ color: '#9b30b7', fontWeight: 700 }}>
-            💰 LC Settlement Tracking
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-            Track LC settlement and payment processing for delivered shipments.
-          </Typography>
-          
+        <PortalCard brand="BANKS" title="LC Settlement Tracking" subtitle="Read-only ledger status for delivered shipments. After the linked MT103 is SETTLED, open Payment Operations → Payment Methods → Payment Records → View Details → Settle Payment; the linked LC settles atomically.">
+
           {deliveredShipments.length === 0 ? (
             <Alert severity="info">
-              No delivered shipments requiring LC settlement at this time.
+              No delivered shipments to show.
             </Alert>
           ) : (
             <Grid container spacing={3}>
@@ -7968,11 +8397,8 @@ const BanksPortal: React.FC = () => {
                 const shipmentId = shipment.shipmentId || shipment.shipmentID;
                 const contractId = shipment.contractId || shipment.contractID;
                 const lc = letterOfCredits.find(l => l.contractId === contractId);
-                // F16: the export permit precedes shipment in the
-                // workflow and is ECTA-owned there — do not offer a
-                // re-issue for a shipment whose contract already has
-                // one. The permits list carries contractId (no
-                // shipmentId), so the gate matches on contractId.
+                // Permit issuance is ECTA-owned after quality inspection;
+                // Banks only displays the ledger-backed permit status.
                 const existingPermit = permitForContract(contractId);
 
                 return (
@@ -7996,16 +8422,11 @@ const BanksPortal: React.FC = () => {
                                 icon={<CheckCircle />}
                               />
                             ) : (
-                              <SecondaryButton brand="BANKS"
-                                size="small"
-                                startIcon={<Description />}
-                                loadingLabel="Issuing permit…"
-                                ledgerWrite
-                                onClick={() => handleIssueExportPermit(shipment)}
-                                sx={{ textTransform: 'none' }}
-                              >
-                                Issue Export Permit
-                              </SecondaryButton>
+                              <Chip
+                                label="Awaiting ECTA Export Permit"
+                                color="warning"
+                                variant="outlined"
+                              />
                             )}
                             <Chip
                               label="Delivered"
@@ -8014,9 +8435,9 @@ const BanksPortal: React.FC = () => {
                             />
                           </Box>
                         </Box>
-                        
+
                         <Divider sx={{ my: 2 }} />
-                        
+
                         <PostDeliveryWorkflowPanel
                           shipmentId={shipmentId}
                           userRole="BANK"
@@ -8031,7 +8452,7 @@ const BanksPortal: React.FC = () => {
               })}
             </Grid>
           )}
-        </Box>
+        </PortalCard>
       )}
 
       {/* Audit Trail Viewer */}
@@ -8044,697 +8465,7 @@ const BanksPortal: React.FC = () => {
         />
       )}
 
-      {/* ==================== DOCUMENT EXAMINATION DIALOG ==================== */}
-      {/* Shows ALL documents attached to LC with comprehensive review interface */}
-            <PortalDialog brand="BANKS" open={documentExaminationOpen} onClose={() => setDocumentExaminationOpen(false)} maxWidth="lg" title={<>Document Examination - LC {selectedLC?.lcId}</>} icon={<Description />} contentSx={{ mt: 2 }} actions={<>
-          <GhostButton brand="BANKS"
-            onClick={() => setDocumentExaminationOpen(false)}
-          >
-            Close
-          </GhostButton>
-          {selectedLC?.documents?.every((d: any) => ['verified', 'approved', 'compliant'].includes(d.verificationStatus || d.status)) && (
-            <PrimaryButton
-              brand="BANKS"
-              startIcon={<CheckCircle />}
-              loadingLabel="Examining…"
-              ledgerWrite
-              onClick={async () => {
-                await handleExamineLCDocuments(selectedLC.lcId, true, '');
-                setDocumentExaminationOpen(false);
-              }}
-              sx={{ ml: 1 }}
-            >
-              Mark LC as Compliant & Ready for Payment
-            </PrimaryButton>
-          )}
-        </>}>
 
-          {/* Loading Indicator */}
-          {lcDetailsLoading && (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2, p: 2, bgcolor: '#f5f5f5', borderRadius: 1 }}>
-              <CircularProgress size={24} />
-              <Typography variant="body2" color="text.secondary">
-                Loading complete document package...
-              </Typography>
-            </Box>
-          )}
-          
-          {selectedLC && (
-            <>
-              {/* LC Summary */}
-              <Alert severity="info" sx={{ mb: 3 }}>
-                <Grid container spacing={2}>
-                  <Grid item xs={12} sm={6} md={3}>
-                    <Typography variant="caption" color="text.secondary">LC Amount:</Typography>
-                    <Typography variant="body1" fontWeight="bold">
-                      ${selectedLC.amount?.toLocaleString()} {selectedLC.currency}
-                    </Typography>
-                  </Grid>
-                  <Grid item xs={12} sm={6} md={3}>
-                    <Typography variant="caption" color="text.secondary">Exporter:</Typography>
-                    <Typography variant="body1" sx={{ wordBreak: 'break-word' }}>{selectedLC.exporterId}</Typography>
-                  </Grid>
-                  <Grid item xs={12} sm={6} md={3}>
-                    <Typography variant="caption" color="text.secondary">Buyer:</Typography>
-                    <Typography variant="body1" sx={{ wordBreak: 'break-word' }}>{selectedLC.buyerName || 'N/A'}</Typography>
-                  </Grid>
-                  <Grid item xs={12} sm={6} md={3}>
-                    <Typography variant="caption" color="text.secondary">Status:</Typography>
-                    <Typography variant="body1" fontWeight="bold" sx={{ wordBreak: 'break-word' }}>{selectedLC.status}</Typography>
-                  </Grid>
-                </Grid>
-              </Alert>
-
-              {/* Document Checklist */}
-              <Typography variant="h6" sx={{ mb: 2, display: 'flex', alignItems: 'center', gap: 1 }}>
-                <Assignment />
-                Document Examination - UCP 600 Compliance
-              </Typography>
-              
-              <Alert severity="warning" sx={{ mb: 2 }}>
-                <Typography variant="body2" fontWeight={600} gutterBottom>
-                  ⚠️ Document Examination Workflow (UCP 600):
-                </Typography>
-                <Typography variant="body2" component="div">
-                  <strong>Pre-Shipment Documents</strong> (CONTRACT, PROFORMA_INVOICE): Examined during LC approval/issuance<br/>
-                  <strong>Shipping Documents</strong> (BILL_OF_LADING, COMMERCIAL_INVOICE, PACKING_LIST, etc.): Examined AFTER shipment creation for payment release<br/>
-                  <br/>
-                  Banks should only examine shipping documents when shipment exists. Pre-shipment documents are verified earlier in the workflow.
-                </Typography>
-              </Alert>
-
-              {selectedLC.documents && selectedLC.documents.length > 0 ? (
-                <Box>
-                  {/* Group documents by workflow stage */}
-                  {(() => {
-                    // Pre-shipment documents (examined during LC approval)
-                    const preShipmentTypes = ['CONTRACT', 'LC'];
-                    const preShipmentDocs = (selectedLC.documents || []).filter((d: any) => 
-                      preShipmentTypes.includes(d.entityType) || 
-                      d.documentType === 'PROFORMA_INVOICE'
-                    );
-                    
-                    // Shipping documents (examined for payment release)
-                    const shippingTypes = ['SHIPMENT', 'CUSTOMS_DECLARATION'];
-                    const shippingDocs = (selectedLC.documents || []).filter((d: any) => 
-                      shippingTypes.includes(d.entityType) &&
-                      d.documentType !== 'PROFORMA_INVOICE'
-                    );
-                    
-                    return (
-                      <>
-                        {/* Pre-Shipment Documents Section */}
-                        {preShipmentDocs.length > 0 && (
-                          <Box sx={{ mb: 4 }}>
-                            <Paper sx={{ p: 2, mb: 2, bgcolor: '#f5f5f5', border: '2px dashed #9e9e9e' }}>
-                              <Typography variant="subtitle1" fontWeight="bold" sx={{ mb: 1, color: '#616161', display: 'flex', alignItems: 'center', gap: 1 }}>
-                                📋 Pre-Shipment Documents ({preShipmentDocs.length})
-                              </Typography>
-                              <Typography variant="caption" color="text.secondary">
-                                These documents were examined during LC approval/issuance. They verify contract terms, exporter credentials, and LC requirements before shipment.
-                              </Typography>
-                            </Paper>
-                            {preShipmentDocs.map((doc: any, index: number) => {
-                              const entityLabel = doc.entityType === 'LC' ? '📋 LC Document' 
-                                                : doc.entityType === 'CONTRACT' ? '📄 Contract Document'
-                                                : '📋 Pre-Shipment Document';
-                              
-                              return (
-                    <Card 
-                      key={doc.documentId || index} 
-                      sx={{ 
-                        mb: 2, 
-                        border: '2px solid', 
-                        borderColor: doc.verificationStatus === 'verified' || doc.status === 'verified' 
-                          ? 'success.main' 
-                          : doc.verificationStatus === 'rejected' || doc.status === 'rejected' 
-                          ? 'error.main' 
-                          : 'grey.300',
-                        bgcolor: doc.verificationStatus === 'verified' || doc.status === 'verified' 
-                          ? 'rgba(76, 175, 80, 0.05)' 
-                          : doc.verificationStatus === 'rejected' || doc.status === 'rejected' 
-                          ? 'rgba(244, 67, 54, 0.05)' 
-                          : 'white'
-                      }}
-                    >
-                      <CardContent>
-                        <Grid container spacing={2} alignItems="center">
-                          {/* Document Icon & Info */}
-                          <Grid item xs={1}>
-                            <Box sx={{ 
-                              width: 60, 
-                              height: 60, 
-                              borderRadius: 1, 
-                              bgcolor: doc.verificationStatus === 'verified' || doc.status === 'verified' 
-                                ? '#4caf50' 
-                                : doc.verificationStatus === 'rejected' || doc.status === 'rejected' 
-                                ? '#f44336' 
-                                : '#ff9800',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              color: 'white'
-                            }}>
-                              <Description sx={{ fontSize: 36 }} />
-                            </Box>
-                          </Grid>
-
-                          {/* Document Details */}
-                          <Grid item xs={5}>
-                            <Typography variant="subtitle1" fontWeight="bold" sx={{ mb: 0.5 }}>
-                              {doc.documentType?.replace(/_/g, ' ') || doc.type?.replace(/_/g, ' ') || 'Document'}
-                            </Typography>
-                            <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-                              📄 File: {doc.fileName || doc.filename || 'N/A'}
-                            </Typography>
-                            <Typography variant="caption" display="block" color="text.secondary">
-                              📅 Uploaded: {doc.uploadedAt || doc.uploaded_at ? new Date(doc.uploadedAt || doc.uploaded_at).toLocaleString() : 'N/A'}
-                            </Typography>
-                            <Typography variant="caption" display="block" color="text.secondary">
-                              👤 By: {doc.uploadedBy || doc.uploaded_by || 'Exporter'}
-                            </Typography>
-                            {doc.documentId && (
-                              <Typography variant="caption" display="block" color="text.secondary" sx={{ mt: 0.5, fontFamily: 'monospace', fontSize: '0.7rem' }}>
-                                🆔 Doc ID: {doc.documentId}
-                              </Typography>
-                            )}
-                          </Grid>
-
-                          {/* Verification Status */}
-                          <Grid item xs={2}>
-                            <Chip 
-                              label={
-                                doc.verificationStatus === 'verified' || doc.status === 'verified' 
-                                  ? 'VERIFIED' 
-                                  : doc.verificationStatus === 'rejected' || doc.status === 'rejected' 
-                                  ? 'REJECTED' 
-                                  : 'PENDING'
-                              }
-                              color={
-                                doc.verificationStatus === 'verified' || doc.status === 'verified' 
-                                  ? 'success' 
-                                  : doc.verificationStatus === 'rejected' || doc.status === 'rejected' 
-                                  ? 'error' 
-                                  : 'warning'
-                              }
-                              icon={
-                                doc.verificationStatus === 'verified' || doc.status === 'verified' 
-                                  ? <CheckCircle /> 
-                                  : doc.verificationStatus === 'rejected' || doc.status === 'rejected' 
-                                  ? <Cancel /> 
-                                  : <AccessTime />
-                              }
-                              sx={{ fontSize: '0.9rem', px: 1 }}
-                            />
-                            {doc.verifiedAt && (
-                              <Typography variant="caption" display="block" color="text.secondary" sx={{ mt: 1 }}>
-                                {new Date(doc.verifiedAt).toLocaleDateString()}
-                              </Typography>
-                            )}
-                          </Grid>
-
-                          {/* Actions */}
-                          <Grid item xs={4}>
-                            <Box sx={{ display: 'flex', gap: 1, flexDirection: 'column' }}>
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                startIcon={<Visibility />}
-                                onClick={async () => {
-                                  try {
-                                    const apiUrl = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
-                                    const token = localStorage.getItem('authToken');
-                                    
-                                    // Get document ID (handle both camelCase and snake_case)
-                                    const docId = doc.documentId || doc.document_id;
-                                    
-                                    console.log('Viewing document:', docId, 'Full doc object:', doc);
-                                    console.log('Token exists:', !!token);
-                                    
-                                    if (!docId) {
-                                      alert('Document ID not found. Cannot view document.');
-                                      return;
-                                    }
-                                    
-                                    if (!token) {
-                                      alert('Authentication required. Please login again.');
-                                      window.location.href = '/login';
-                                      return;
-                                    }
-                                    
-                                    // Fetch document with authentication
-                                    const response = await fetch(`${apiUrl}/api/v1/documents/${docId}/download`, {
-                                      headers: {
-                                        'Authorization': `Bearer ${token}`
-                                      }
-                                    });
-                                    
-                                    console.log('Response status:', response.status);
-                                    
-                                    if (!response.ok) {
-                                      const errorData: any = await response.json().catch(() => null);
-                                      console.log('Error data:', errorData);
-                                      
-                                      // Handle authentication errors
-                                      if (response.status === 401) {
-                                        alert('Session expired. Please login again.');
-                                        window.location.href = '/login';
-                                        return;
-                                      }
-                                      
-                                      // If file not found, show document info instead
-                                      if (errorData?.error?.code === 'FILE_NOT_FOUND' || response.status === 404) {
-                                        alert(`Document Information:\n\nType: ${doc.documentType || doc.type || 'N/A'}\nFile: ${doc.fileName || doc.filename || 'N/A'}\nUploaded: ${doc.uploadedAt || doc.uploaded_at ? new Date(doc.uploadedAt || doc.uploaded_at).toLocaleString() : 'N/A'}\nStatus: ${doc.verificationStatus || doc.status || 'N/A'}\n\n⚠️ Note: This is a test document. The actual file is not available on the server.`);
-                                        return;
-                                      }
-                                      
-                                      throw new (Error as any)(errorData?.error?.message || 'Failed to download document');
-                                    }
-                                    
-                                    // Create blob and open in new tab
-                                    const blob = await response.blob();
-                                    const blobUrl = URL.createObjectURL(blob);
-                                    window.open(blobUrl, '_blank');
-                                    
-                                    // Clean up blob URL after a delay
-                                    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-                                  } catch (error: any) {
-                                    console.error('Error viewing document:', error);
-                                    alert(`Failed to view document: ${(error as Error)?.message || 'Unknown error'}`);
-                                  }
-                                }}
-                                fullWidth
-                                sx={{ 
-                                  borderColor: '#1976d2',
-                                  color: '#1976d2',
-                                  '&:hover': { borderColor: '#115293', bgcolor: 'rgba(25, 118, 210, 0.05)' }
-                                }}
-                              >
-                                View Document
-                              </Button>
-                              <Box sx={{ display: 'flex', gap: 1 }}>
-                                <PrimaryButton brand="BANKS"
-                                  size="small"
-                                  startIcon={<CheckCircle />}
-                                  loading={verifyingDocumentId === doc.documentId}
-                                  loadingLabel="Approving…"
-                                  ledgerWrite
-                                  onClick={() => handleVerifyDocument(doc.documentId, true)}
-                                  disabled={doc.verificationStatus === 'verified' || doc.status === 'verified' || verifyingDocumentId === doc.documentId}
-                                  sx={{ flex: 1 }}
-                                >
-                                  Approve
-                                </PrimaryButton>
-                                <DangerButton brand="BANKS"
-                                  size="small"
-                                  color="error"
-                                  startIcon={<Cancel />}
-                                  loading={verifyingDocumentId === doc.documentId}
-                                  loadingLabel="Rejecting…"
-                                  ledgerWrite
-                                  onClick={() => handleVerifyDocument(doc.documentId, false)}
-                                  disabled={doc.verificationStatus === 'rejected' || doc.status === 'rejected' || verifyingDocumentId === doc.documentId}
-                                  sx={{ flex: 1 }}
-                                >
-                                  Reject
-                                </DangerButton>
-                              </Box>
-                            </Box>
-                          </Grid>
-
-                          {/* Document Notes/Comments */}
-                          {doc.verificationNotes && (
-                            <Grid item xs={12}>
-                              <Alert 
-                                severity={
-                                  doc.verificationStatus === 'verified' || doc.status === 'verified' 
-                                    ? 'success' 
-                                    : 'error'
-                                } 
-                                sx={{ mt: 1 }}
-                              >
-                                <Typography variant="body2">
-                                  <strong>Bank Comments:</strong> {doc.verificationNotes}
-                                </Typography>
-                              </Alert>
-                            </Grid>
-                          )}
-                        </Grid>
-                      </CardContent>
-                    </Card>
-                              );
-                            })}
-                          </Box>
-                        )}
-                        
-                        {/* Shipping Documents Section */}
-                        {shippingDocs.length > 0 && (
-                          <Box sx={{ mb: 4 }}>
-                            <Paper sx={{ p: 2, mb: 2, bgcolor: '#e3f2fd', border: '2px solid #1976d2' }}>
-                              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
-                                <Typography variant="subtitle1" fontWeight="bold" sx={{ color: '#1565c0', display: 'flex', alignItems: 'center', gap: 1 }}>
-                                  🚢 Shipping Documents ({shippingDocs.length})
-                                </Typography>
-                                <PrimaryButton
-                                  brand="BANKS"
-                                  startIcon={<CloudUpload />}
-                                  size="small"
-                                  onClick={() => setUploadShippingDocDialogOpen(true)}
-                                >
-                                  Upload Documents
-                                </PrimaryButton>
-                              </Box>
-                              <Typography variant="caption" color="text.secondary">
-                                These documents are examined for payment release after shipment creation. They verify actual export performance and compliance with UCP 600 requirements.
-                              </Typography>
-                            </Paper>
-                            {shippingDocs.map((doc: any, index: number) => {
-                              const entityLabel = doc.entityType === 'SHIPMENT' ? '🚢 Shipment Document' 
-                                                : doc.entityType === 'CUSTOMS_DECLARATION' ? '🛃 Customs Document'
-                                                : '🚢 Shipping Document';
-                              
-                              return (
-                    <Card 
-                      key={doc.documentId || index} 
-                      sx={{ 
-                        mb: 2, 
-                        border: '2px solid', 
-                        borderColor: doc.verificationStatus === 'verified' || doc.status === 'verified' 
-                          ? 'success.main' 
-                          : doc.verificationStatus === 'rejected' || doc.status === 'rejected' 
-                          ? 'error.main' 
-                          : '#1976d2',
-                        bgcolor: doc.verificationStatus === 'verified' || doc.status === 'verified' 
-                          ? 'rgba(76, 175, 80, 0.05)' 
-                          : doc.verificationStatus === 'rejected' || doc.status === 'rejected' 
-                          ? 'rgba(244, 67, 54, 0.05)' 
-                          : 'white'
-                      }}
-                    >
-                      <CardContent>
-                        <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>
-                          {entityLabel}
-                        </Typography>
-                        <Grid container spacing={2} alignItems="center">
-                          {/* Document Icon & Info */}
-                          <Grid item xs={1}>
-                            <Box sx={{ 
-                              width: 60, 
-                              height: 60, 
-                              borderRadius: 1, 
-                              bgcolor: doc.verificationStatus === 'verified' || doc.status === 'verified' 
-                                ? '#4caf50' 
-                                : doc.verificationStatus === 'rejected' || doc.status === 'rejected' 
-                                ? '#f44336' 
-                                : '#ff9800',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              color: 'white'
-                            }}>
-                              <Description sx={{ fontSize: 36 }} />
-                            </Box>
-                          </Grid>
-
-                          {/* Document Details */}
-                          <Grid item xs={5}>
-                            <Typography variant="subtitle1" fontWeight="bold" sx={{ mb: 0.5 }}>
-                              {doc.documentType?.replace(/_/g, ' ') || doc.type?.replace(/_/g, ' ') || 'Document'}
-                            </Typography>
-                            <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-                              📄 File: {doc.fileName || doc.filename || 'N/A'}
-                            </Typography>
-                            <Typography variant="caption" display="block" color="text.secondary">
-                              📅 Uploaded: {doc.uploadedAt || doc.uploaded_at ? new Date(doc.uploadedAt || doc.uploaded_at).toLocaleString() : 'N/A'}
-                            </Typography>
-                            <Typography variant="caption" display="block" color="text.secondary">
-                              👤 By: {doc.uploadedBy || doc.uploaded_by || 'Exporter'}
-                            </Typography>
-                            {doc.documentId && (
-                              <Typography variant="caption" display="block" color="text.secondary" sx={{ mt: 0.5, fontFamily: 'monospace', fontSize: '0.7rem' }}>
-                                🆔 Doc ID: {doc.documentId}
-                              </Typography>
-                            )}
-                          </Grid>
-
-                          {/* Verification Status */}
-                          <Grid item xs={2}>
-                            <Chip 
-                              label={
-                                doc.verificationStatus === 'verified' || doc.status === 'verified' 
-                                  ? 'VERIFIED' 
-                                  : doc.verificationStatus === 'rejected' || doc.status === 'rejected' 
-                                  ? 'REJECTED' 
-                                  : 'PENDING'
-                              }
-                              color={
-                                doc.verificationStatus === 'verified' || doc.status === 'verified' 
-                                  ? 'success' 
-                                  : doc.verificationStatus === 'rejected' || doc.status === 'rejected' 
-                                  ? 'error' 
-                                  : 'warning'
-                              }
-                              icon={
-                                doc.verificationStatus === 'verified' || doc.status === 'verified' 
-                                  ? <CheckCircle /> 
-                                  : doc.verificationStatus === 'rejected' || doc.status === 'rejected' 
-                                  ? <Cancel /> 
-                                  : <AccessTime />
-                              }
-                              sx={{ fontSize: '0.9rem', px: 1 }}
-                            />
-                            {doc.verifiedAt && (
-                              <Typography variant="caption" display="block" color="text.secondary" sx={{ mt: 1 }}>
-                                {new Date(doc.verifiedAt).toLocaleDateString()}
-                              </Typography>
-                            )}
-                          </Grid>
-
-                          {/* Actions */}
-                          <Grid item xs={4}>
-                            <Box sx={{ display: 'flex', gap: 1, flexDirection: 'column' }}>
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                startIcon={<Visibility />}
-                                onClick={async () => {
-                                  try {
-                                    const apiUrl = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
-                                    const token = localStorage.getItem('authToken');
-                                    
-                                    // Get document ID (handle both camelCase and snake_case)
-                                    const docId = doc.documentId || doc.document_id;
-                                    
-                                    console.log('Viewing document:', docId, 'Full doc object:', doc);
-                                    console.log('Token exists:', !!token);
-                                    
-                                    if (!docId) {
-                                      alert('Document ID not found. Cannot view document.');
-                                      return;
-                                    }
-                                    
-                                    if (!token) {
-                                      alert('Authentication required. Please login again.');
-                                      window.location.href = '/login';
-                                      return;
-                                    }
-                                    
-                                    // Fetch document with authentication
-                                    const response = await fetch(`${apiUrl}/api/v1/documents/${docId}/download`, {
-                                      headers: {
-                                        'Authorization': `Bearer ${token}`
-                                      }
-                                    });
-                                    
-                                    console.log('Response status:', response.status);
-                                    
-                                    if (!response.ok) {
-                                      const errorData: any = await response.json().catch(() => null);
-                                      console.log('Error data:', errorData);
-                                      
-                                      // Handle authentication errors
-                                      if (response.status === 401) {
-                                        alert('Session expired. Please login again.');
-                                        window.location.href = '/login';
-                                        return;
-                                      }
-                                      
-                                      // If file not found, show document info instead
-                                      if (errorData?.error?.code === 'FILE_NOT_FOUND' || response.status === 404) {
-                                        alert(`Document Information:\n\nType: ${doc.documentType || doc.type || 'N/A'}\nFile: ${doc.fileName || doc.filename || 'N/A'}\nUploaded: ${doc.uploadedAt || doc.uploaded_at ? new Date(doc.uploadedAt || doc.uploaded_at).toLocaleString() : 'N/A'}\nStatus: ${doc.verificationStatus || doc.status || 'N/A'}\n\n⚠️ Note: This is a test document. The actual file is not available on the server.`);
-                                        return;
-                                      }
-                                      
-                                      throw new (Error as any)(errorData?.error?.message || 'Failed to download document');
-                                    }
-                                    
-                                    // Create blob and open in new tab
-                                    const blob = await response.blob();
-                                    const blobUrl = URL.createObjectURL(blob);
-                                    window.open(blobUrl, '_blank');
-                                    
-                                    // Clean up blob URL after a delay
-                                    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-                                  } catch (error: any) {
-                                    console.error('Error viewing document:', error);
-                                    alert(`Failed to view document: ${(error as Error)?.message || 'Unknown error'}`);
-                                  }
-                                }}
-                                fullWidth
-                                sx={{ 
-                                  borderColor: '#1976d2',
-                                  color: '#1976d2',
-                                  '&:hover': { borderColor: '#115293', bgcolor: 'rgba(25, 118, 210, 0.05)' }
-                                }}
-                              >
-                                View Document
-                              </Button>
-                              <Box sx={{ display: 'flex', gap: 1 }}>
-                                <PrimaryButton brand="BANKS"
-                                  size="small"
-                                  startIcon={<CheckCircle />}
-                                  loading={verifyingDocumentId === doc.documentId}
-                                  loadingLabel="Approving…"
-                                  ledgerWrite
-                                  onClick={() => handleVerifyDocument(doc.documentId, true)}
-                                  disabled={doc.verificationStatus === 'verified' || doc.status === 'verified' || verifyingDocumentId === doc.documentId}
-                                  sx={{ flex: 1 }}
-                                >
-                                  Approve
-                                </PrimaryButton>
-                                <DangerButton brand="BANKS"
-                                  size="small"
-                                  startIcon={<Cancel />}
-                                  loading={verifyingDocumentId === doc.documentId}
-                                  loadingLabel="Rejecting…"
-                                  ledgerWrite
-                                  onClick={() => handleVerifyDocument(doc.documentId, false)}
-                                  disabled={doc.verificationStatus === 'rejected' || doc.status === 'rejected' || verifyingDocumentId === doc.documentId}
-                                  sx={{ flex: 1 }}
-                                >
-                                  Reject
-                                </DangerButton>
-                              </Box>
-                            </Box>
-                          </Grid>
-
-                          {/* Document Notes/Comments */}
-                          {doc.verificationNotes && (
-                            <Grid item xs={12}>
-                              <Alert 
-                                severity={
-                                  doc.verificationStatus === 'verified' || doc.status === 'verified' 
-                                    ? 'success' 
-                                    : 'error'
-                                } 
-                                sx={{ mt: 1 }}
-                              >
-                                <Typography variant="body2">
-                                  <strong>Bank Comments:</strong> {doc.verificationNotes}
-                                </Typography>
-                              </Alert>
-                            </Grid>
-                          )}
-                        </Grid>
-                      </CardContent>
-                    </Card>
-                              );
-                            })}
-                          </Box>
-                        )}
-
-                        {/* No shipping documents yet message */}
-                        {shippingDocs.length === 0 && preShipmentDocs.length > 0 && (
-                          <Alert severity="info" sx={{ mb: 3 }}>
-                            <Typography variant="body2" fontWeight={600} gutterBottom>
-                              ℹ️ No Shipping Documents Yet
-                            </Typography>
-                            <Typography variant="body2" gutterBottom>
-                              Shipping documents (Bill of Lading, Commercial Invoice, Packing List, etc.) will be submitted after the exporter creates a shipment. 
-                              Payment release requires verification of shipping documents against LC terms.
-                            </Typography>
-                            <Box sx={{ mt: 2 }}>
-                              <PrimaryButton
-                                brand="BANKS"
-                                startIcon={<CloudUpload />}
-                                size="small"
-                                onClick={() => setUploadShippingDocDialogOpen(true)}
-                              >
-                                Upload Shipping Document
-                              </PrimaryButton>
-                            </Box>
-                          </Alert>
-                        )}
-                      </>
-                    );
-                  })()}
-
-                  {/* Overall Examination Summary */}
-                  <Card sx={{ mt: 3, bgcolor: '#f5f5f5', border: '2px solid #9b30b7' }}>
-                    <CardContent>
-                      <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                        <Assignment sx={{ color: '#9b30b7' }} />
-                        📊 Examination Summary
-                      </Typography>
-                      <Grid container spacing={3} sx={{ mt: 1 }}>
-                        <Grid item xs={4}>
-                          <Box sx={{ textAlign: 'center', p: 2, bgcolor: 'white', borderRadius: 1 }}>
-                            <Typography variant="caption" color="text.secondary">Total Documents:</Typography>
-                            <Typography variant="h3" color="primary" fontWeight="bold">
-                              {selectedLC.documents.length}
-                            </Typography>
-                          </Box>
-                        </Grid>
-                        <Grid item xs={4}>
-                          <Box sx={{ textAlign: 'center', p: 2, bgcolor: 'white', borderRadius: 1 }}>
-                            <Typography variant="caption" color="text.secondary">Verified:</Typography>
-                            <Typography variant="h3" color="success.main" fontWeight="bold">
-                              {selectedLC.documents.filter((d: any) => d.verificationStatus === 'verified' || d.status === 'verified').length}
-                            </Typography>
-                          </Box>
-                        </Grid>
-                        <Grid item xs={4}>
-                          <Box sx={{ textAlign: 'center', p: 2, bgcolor: 'white', borderRadius: 1 }}>
-                            <Typography variant="caption" color="text.secondary">Pending:</Typography>
-                            <Typography variant="h3" color="warning.main" fontWeight="bold">
-                              {selectedLC.documents.filter((d: any) => 
-                                !d.verificationStatus || d.verificationStatus === 'pending' || 
-                                !d.status || d.status === 'pending'
-                              ).length}
-                            </Typography>
-                          </Box>
-                        </Grid>
-                      </Grid>
-                      
-                      {selectedLC.documents.every((d: any) => d.verificationStatus === 'verified' || d.status === 'verified') && (
-                        <Alert severity="success" sx={{ mt: 2 }}>
-                          <Typography variant="body2" fontWeight="bold">
-                            ✅ All documents have been verified and comply with LC terms. This LC is ready for payment release.
-                          </Typography>
-                        </Alert>
-                      )}
-
-                      {selectedLC.documents.some((d: any) => d.verificationStatus === 'rejected' || d.status === 'rejected') && (
-                        <Alert severity="error" sx={{ mt: 2 }}>
-                          <Typography variant="body2" fontWeight="bold">
-                            ❌ Some documents have been rejected. Payment cannot be released until all documents are compliant.
-                          </Typography>
-                        </Alert>
-                      )}
-                    </CardContent>
-                  </Card>
-                </Box>
-              ) : (
-                <Alert severity="warning" sx={{ mt: 2 }}>
-                  <Typography variant="body2">
-                    No documents have been uploaded for this LC yet. Documents must be submitted before examination can begin.
-                  </Typography>
-                </Alert>
-              )}
-            </>
-          )}
-        
-      </PortalDialog>
 
             <PortalDialog brand="BANKS" open={swiftDetailsDialogOpen} onClose={() => setSwiftDetailsDialogOpen(false)} maxWidth="lg" title="SWIFT Message Details" icon={<VerifiedUser />} contentSx={{ mt: 2 }} actions={<>
           <PrimaryButton brand="BANKS" onClick={() => setSwiftDetailsDialogOpen(false)}>
@@ -8819,6 +8550,69 @@ const BanksPortal: React.FC = () => {
                 )}
               </Box>
 
+              {swiftTransportEvidenceLoading ? (
+                <Alert severity="info" sx={{ mb: 2 }} icon={<CircularProgress size={18} />}>
+                  Checking for a real Alliance Cloud transmission record.
+                </Alert>
+              ) : swiftTransportEvidence?.record ? (
+                <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+                  <Typography variant="subtitle1" fontWeight="bold" sx={{ mb: 1 }}>Network Transmission Evidence</Typography>
+                  <Alert severity={swiftTransportEvidence.record.state === 'SUBMITTED' ? 'success' : 'warning'} sx={{ mb: 1.5 }}>
+                    {swiftTransportEvidence.record.state === 'SUBMITTED'
+                      ? `Accepted by SWIFT Alliance Cloud (${swiftTransportEvidence.record.environment}). This confirms network submission only; it does not confirm buyer-bank receipt, beneficiary credit, or settlement.`
+                      : `Alliance Cloud transmission state: ${swiftTransportEvidence.record.state}. Follow the response summary and reconcile with the bank's Alliance Cloud channel before retrying.`}
+                  </Alert>
+                  <Grid container spacing={1}>
+                    <Grid item xs={12} sm={6}>
+                      <Typography variant="caption" color="text.secondary">Sender reference (UUMID)</Typography>
+                      <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{swiftTransportEvidence.record.sender_reference}</Typography>
+                    </Grid>
+                    {swiftTransportEvidence.record.uetr && (
+                      <Grid item xs={12} sm={6}>
+                        <Typography variant="caption" color="text.secondary">UETR</Typography>
+                        <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{swiftTransportEvidence.record.uetr}</Typography>
+                      </Grid>
+                    )}
+                    <Grid item xs={12} sm={6}>
+                      <Typography variant="caption" color="text.secondary">Alliance Cloud distribution ID</Typography>
+                      <Typography variant="body2">{swiftTransportEvidence.record.distribution_id || 'Not returned'}</Typography>
+                    </Grid>
+                    <Grid item xs={12}>
+                      <Typography variant="caption" color="text.secondary">Submission response</Typography>
+                      <Typography variant="body2">HTTP {swiftTransportEvidence.record.response_status || 'N/A'} · {swiftTransportEvidence.record.response_summary || 'No response summary saved'}</Typography>
+                    </Grid>
+                    {swiftTransportEvidence.report && (
+                      <Grid item xs={12}>
+                        <Typography variant="caption" color="text.secondary">Transmission report (not a buyer-bank response)</Typography>
+                        <Box component="pre" sx={{ mt: 0.5, mb: 0, p: 1, maxHeight: 180, overflow: 'auto', bgcolor: 'action.hover', borderRadius: 1, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 12 }}>
+                          {JSON.stringify(swiftTransportEvidence.report, null, 2)}
+                        </Box>
+                      </Grid>
+                    )}
+                  </Grid>
+                  {swiftTransportEvidence.record.state === 'SUBMITTED' && swiftTransportEvidence.record.distribution_id && (
+                    <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 1.5 }}>
+                      <SecondaryButton
+                        brand="BANKS"
+                        size="small"
+                        disabled={swiftTransportEvidenceLoading}
+                        onClick={() => refreshSwiftTransmissionReport(String(selectedSwiftMessage.messageId || selectedSwiftMessage.MessageID || selectedSwiftMessage.messageID))}
+                      >
+                        Refresh Alliance Cloud Report
+                      </SecondaryButton>
+                    </Box>
+                  )}
+                </Paper>
+              ) : selectedSwiftMessage.status === 'SENT' ? (
+                <Alert severity="info" sx={{ mb: 2 }}>
+                  {selectedSwiftMessage.transportMode === 'mock'
+                    ? 'This message used the explicitly simulated sender path. No SWIFT network transmission exists.'
+                    : selectedSwiftMessage.transportMode === 'alliance-cloud'
+                      ? 'The Alliance Cloud submission record is unavailable in the database mirror. Check the bank SWIFT channel and audit trail before continuing.'
+                      : 'This is a manual external-send record. The portal did not transmit the message to SWIFT.'}
+                </Alert>
+              ) : null}
+
               <Grid container spacing={3}>
                 {/* Basic Information */}
                 <Grid item xs={12}>
@@ -8889,8 +8683,12 @@ const BanksPortal: React.FC = () => {
                   <Typography variant="body1">{selectedSwiftMessage.beneficiary || 'N/A'}</Typography>
                 </Grid>
                 <Grid item xs={6}>
-                  <Typography variant="body2" color="text.secondary">Applicant</Typography>
-                  <Typography variant="body1">{selectedSwiftMessage.lcApplicant || 'N/A'}</Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    {String(selectedSwiftMessage.messageType || '').toUpperCase() === 'MT103' ? 'Applicant / Ordering Customer' : 'Applicant'}
+                  </Typography>
+                  <Typography variant="body1">
+                    {selectedSwiftMessage.lcApplicant || selectedSwiftMessage.LCApplicant || selectedSwiftMessage.orderingCustomer || selectedSwiftMessage.OrderingCustomer || 'N/A'}
+                  </Typography>
                 </Grid>
 
                 {/* Shipment Details */}
@@ -8942,7 +8740,7 @@ const BanksPortal: React.FC = () => {
                           {selectedSwiftMessage.createdAt ? new Date(selectedSwiftMessage.createdAt).toLocaleString() : 'N/A'}
                         </Typography>
                         <Typography variant="caption" color="text.secondary">
-                          By: {selectedSwiftMessage.createdBy || 'Unavailable'}
+                          By: {getSwiftMessageCreatorLabel(selectedSwiftMessage, swiftLedgerProof, swiftLedgerProofLoading)}
                         </Typography>
                       </Box>
                     </Box>
@@ -8951,9 +8749,12 @@ const BanksPortal: React.FC = () => {
                       <Box sx={{ display: 'flex', alignItems: 'flex-start', mb: 2, gap: 2 }}>
                         <Box sx={{ width: 40, height: 40, borderRadius: '50%', bgcolor: '#2196f3', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 'bold' }}>2</Box>
                         <Box sx={{ flex: 1 }}>
-                          <Typography variant="body1" fontWeight="bold">Sent to SWIFT Network</Typography>
+                          <Typography variant="body1" fontWeight="bold">External Send Recorded</Typography>
                           <Typography variant="body2" color="text.secondary">
                             {new Date(selectedSwiftMessage.sentDate).toLocaleString()}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            The portal records the bank’s confirmation; it does not transmit or verify a SWIFT network message.
                           </Typography>
                           <Typography variant="caption" color="text.secondary">
                             Sender: {selectedSwiftMessage.senderBic} → {selectedSwiftMessage.receiverBic}
@@ -8962,9 +8763,30 @@ const BanksPortal: React.FC = () => {
                       </Box>
                     )}
 
+                    {selectedSwiftMessage.receivedDate && (
+                      <Box sx={{ display: 'flex', alignItems: 'flex-start', mb: 2, gap: 2 }}>
+                        <Box sx={{ width: 40, height: 40, borderRadius: '50%', bgcolor: '#009688', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 'bold' }}>3</Box>
+                        <Box sx={{ flex: 1 }}>
+                          <Typography variant="body1" fontWeight="bold">Receiving Bank Acknowledgment Recorded</Typography>
+                          <Typography variant="body2" color="text.secondary">
+                            {new Date(selectedSwiftMessage.receivedDate).toLocaleString()}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            {selectedSwiftMessage.receivedBy ? `Recorded by: ${selectedSwiftMessage.receivedBy}. ` : ''}
+                            {String(selectedSwiftMessage.receivedBy || '').startsWith('SIMULATED_BUYER_BANK:')
+                              ? 'This buyer-bank acknowledgment was simulated. It is not an external SWIFT receipt or proof that funds were credited.'
+                              : 'Confirm the acknowledgment in the bank’s external SWIFT channel before recording receipt here.'}
+                            {String(selectedSwiftMessage.processedBy || '').startsWith('SIMULATED_BANK_PROCESSOR:')
+                              ? ' This is a legacy full-exchange simulation; its PROCESSING/SETTLED states are not evidence of real interbank processing or settlement.'
+                              : ''}
+                          </Typography>
+                        </Box>
+                      </Box>
+                    )}
+
                     {selectedSwiftMessage.processedDate && (
                       <Box sx={{ display: 'flex', alignItems: 'flex-start', mb: 2, gap: 2 }}>
-                        <Box sx={{ width: 40, height: 40, borderRadius: '50%', bgcolor: '#ff9800', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 'bold' }}>3</Box>
+                        <Box sx={{ width: 40, height: 40, borderRadius: '50%', bgcolor: '#ff9800', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 'bold' }}>4</Box>
                         <Box sx={{ flex: 1 }}>
                           <Typography variant="body1" fontWeight="bold">Processed</Typography>
                           <Typography variant="body2" color="text.secondary">
@@ -9254,6 +9076,61 @@ const BanksPortal: React.FC = () => {
         </Box>
       </PortalDialog>
 
+      {/* ==================== VERIFIED PAYMENT RECONCILIATION CONFIRMATION ==================== */}
+      <PortalDialog
+        brand="BANKS"
+        open={paymentReconcileConfirmOpen}
+        onClose={() => {
+          if (paymentReconciling) return;
+          setPaymentReconcileConfirmOpen(false);
+          setPaymentReconcileConfirmData(null);
+        }}
+        maxWidth="sm"
+        title="Reconcile Verified Payment Review"
+        icon={<Sync />}
+        actions={
+          <Box sx={{ display: 'flex', gap: 2, width: '100%', justifyContent: 'flex-end' }}>
+            <GhostButton brand="BANKS" disabled={paymentReconciling} onClick={() => {
+              setPaymentReconcileConfirmOpen(false);
+              setPaymentReconcileConfirmData(null);
+            }}>
+              Cancel
+            </GhostButton>
+            <PrimaryButton brand="BANKS" startIcon={<Sync />} disabled={paymentReconciling || !paymentReconcileConfirmData}
+              onClick={async () => {
+                if (!paymentReconcileConfirmData || paymentReconciling) return;
+                setPaymentReconciling(true);
+                const reconciled = await handleReconcileVerifiedPayment(
+                  paymentReconcileConfirmData.lcId,
+                  paymentReconcileConfirmData.paymentId,
+                );
+                setPaymentReconciling(false);
+                if (reconciled) {
+                  setPaymentReconcileConfirmOpen(false);
+                  setPaymentReconcileConfirmData(null);
+                }
+              }}>
+              {paymentReconciling ? 'Reconciling Ledger Records…' : 'Confirm Reconciliation'}
+            </PrimaryButton>
+          </Box>
+        }
+      >
+        <Alert severity="warning" sx={{ my: 2 }}>
+          <Typography variant="body2" fontWeight="bold" gutterBottom>
+            This repairs workflow links for an existing verified review.
+          </Typography>
+          <Typography variant="body2">
+            The ledger will recheck the bank verification, submitted documents, delivered shipment, payment amount, exporter, contract, LC terms, and original NBE allocation snapshots. It will restore only the historical rate and retention-policy references recorded for that allocation, link the existing payment to the shipment, and mark the LC UTILIZED. It will not substitute today's NBE rate, re-review documents, or release funds; the standard Payment Release step remains separate.
+          </Typography>
+        </Alert>
+        {paymentReconcileConfirmData && (
+          <Box sx={{ display: 'grid', gap: 1, mb: 2 }}>
+            <Typography variant="body2"><strong>LC:</strong> {paymentReconcileConfirmData.lcId}</Typography>
+            <Typography variant="body2"><strong>Existing payment:</strong> {paymentReconcileConfirmData.paymentId}</Typography>
+          </Box>
+        )}
+      </PortalDialog>
+
       {/* ==================== PAYMENT RELEASE CONFIRMATION DIALOG ==================== */}
       <PortalDialog
         brand="BANKS"
@@ -9279,19 +9156,22 @@ const BanksPortal: React.FC = () => {
             <PrimaryButton
               brand="BANKS"
               startIcon={<Payment />}
-              disabled={paymentReleasing}
+              disabled={paymentReleasing || !paymentConfirmData?.paymentId}
               onClick={async () => {
                 if (paymentConfirmData && !paymentReleasing) {
                   setPaymentReleasing(true);
                   try {
-                    await handleReleasePayment(
+                    const released = await handleReleasePayment(
                       paymentConfirmData.lcId,
                       paymentConfirmData.amount,
-                      paymentConfirmData.currency
+                      paymentConfirmData.currency,
+                      paymentConfirmData.paymentId
                     );
                     // Only close dialog after successful payment
-                    setPaymentConfirmOpen(false);
-                    setPaymentConfirmData(null);
+                    if (released) {
+                      setPaymentConfirmOpen(false);
+                      setPaymentConfirmData(null);
+                    }
                   } catch (error) {
                     // Keep dialog open on error so user sees the error message
                     console.error('[PAYMENT] Release failed:', error);
@@ -9314,7 +9194,9 @@ const BanksPortal: React.FC = () => {
                   You are about to release payment for this Letter of Credit
                 </Typography>
                 <Typography variant="body2">
-                  This action will initiate a SWIFT payment to the beneficiary bank and create an immutable blockchain signature.
+                  {paymentConfirmData.paymentId
+                    ? `This releases the verified exporter shipment payment ${paymentConfirmData.paymentId}. The same payment continues through SWIFT settlement and NBE reconciliation.`
+                    : 'A shipment-linked exporter payment is required. No LC-only payment will be created from this screen.'}
                 </Typography>
               </Alert>
 
@@ -9347,10 +9229,10 @@ const BanksPortal: React.FC = () => {
                     <strong>What happens next:</strong>
                   </Typography>
                   <Typography variant="caption" color="text.secondary" display="block" sx={{ ml: 2 }}>
-                    • SWIFT MT103 payment message will be generated
+                    • A SWIFT MT103 will be linked to this payment
                   </Typography>
                   <Typography variant="caption" color="text.secondary" display="block" sx={{ ml: 2 }}>
-                    • Payment will be sent to beneficiary's bank
+                    • Bank sends the MT103 through its SWIFT channel and records each response here
                   </Typography>
                   <Typography variant="caption" color="text.secondary" display="block" sx={{ ml: 2 }}>
                     • Blockchain record will be created (immutable)

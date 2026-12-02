@@ -522,3 +522,5 @@ Tab 3 (Examine Documents)
 **Status:** ✅ **COMPLETE - ALL FIXES IMPLEMENTED**  
 **Testing:** Ready for end-to-end workflow testing  
 **Deployment:** Ready for production
+> **Historical workflow report:** its tab numbers and settlement instructions predate the canonical shipment-payment workflow. Use [Canonical LC Payment Workflow](CANONICAL-LC-PAYMENT-WORKFLOW.md); LC Settlements is read-only, and payment settlement is on the canonical payment from Payment Operations → Payment Methods → Payment Records → View Details.
+

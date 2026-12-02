@@ -1,12 +1,24 @@
 import express from 'express';
 import { FabricService } from '../services/fabricService';
 import { logger } from '../utils/logger';
+import { authMiddleware } from '../middleware/auth';
+import { requireRole } from '../middleware/rbac';
 
 const router = express.Router();
 const fabricService = FabricService.getInstance();
 
+const submitBankTransaction = async (functionName: string, ...args: string[]) => {
+  const result = await fabricService.invokeChaincode(functionName, args, 'BanksMSP');
+  if (!result.success) {
+    const error: any = new Error(result.error || `${functionName} failed`);
+    error.statusCode = 400;
+    throw error;
+  }
+  return result;
+};
+
 // Send documentary collection
-router.post('/send', async (req, res) => {
+router.post('/send', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), async (req, res) => {
   try {
     const {
       collectionId,
@@ -29,7 +41,7 @@ router.post('/send', async (req, res) => {
       documents
     } = req.body;
 
-    await fabricService.submitTransaction(
+    await submitBankTransaction(
       'SendDocumentaryCollection',
       collectionId,
       contractId,
@@ -54,16 +66,16 @@ router.post('/send', async (req, res) => {
     res.json({ success: true, message: 'Documentary collection sent successfully' });
   } catch (error: any) {
     logger.error('Send collection error:', error);
-    res.status(500).json({ error: error.message });
+    res.status(error.statusCode || 500).json({ error: error.message });
   }
 });
 
 // Present documentary collection
-router.post('/present', async (req, res) => {
+router.post('/present', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), async (req, res) => {
   try {
     const { collectionId } = req.body;
 
-    await fabricService.submitTransaction('PresentDocumentaryCollection', collectionId);
+    await submitBankTransaction('PresentDocumentaryCollection', collectionId);
 
     res.json({ success: true, message: 'Documentary collection presented successfully' });
   } catch (error: any) {
@@ -73,11 +85,11 @@ router.post('/present', async (req, res) => {
 });
 
 // Accept documentary collection
-router.post('/accept', async (req, res) => {
+router.post('/accept', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), async (req, res) => {
   try {
     const { collectionId } = req.body;
 
-    await fabricService.submitTransaction('AcceptDocumentaryCollection', collectionId);
+    await submitBankTransaction('AcceptDocumentaryCollection', collectionId);
 
     res.json({ success: true, message: 'Documentary collection accepted successfully' });
   } catch (error: any) {
@@ -87,29 +99,29 @@ router.post('/accept', async (req, res) => {
 });
 
 // Settle documentary collection
-router.post('/settle', async (req, res) => {
+router.post('/settle', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), async (req, res) => {
   try {
     const { collectionId, charges } = req.body;
 
-    await fabricService.submitTransaction(
-      'SettleDocumentaryCollection',
-      collectionId,
-      charges?.toString() || '0'
-    );
-
-    res.json({ success: true, message: 'Documentary collection settled successfully' });
+    return res.status(410).json({
+      success: false,
+      error: {
+        code: 'CAD_PAYMENT_REFERENCE_REQUIRED',
+        message: 'This settlement endpoint is retired. Record the verified payment reference and full received amount through POST /api/v1/banking/cad/:collectionID/payment.',
+      },
+    });
   } catch (error: any) {
     logger.error('Settle collection error:', error);
-    res.status(500).json({ error: error.message });
+    res.status(error.statusCode || 500).json({ error: error.message });
   }
 });
 
 // Return documentary collection
-router.post('/return', async (req, res) => {
+router.post('/return', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), async (req, res) => {
   try {
     const { collectionId, returnReason } = req.body;
 
-    await fabricService.submitTransaction(
+    await submitBankTransaction(
       'ReturnDocumentaryCollection',
       collectionId,
       returnReason
@@ -123,11 +135,11 @@ router.post('/return', async (req, res) => {
 });
 
 // Send reminder
-router.post('/reminder', async (req, res) => {
+router.post('/reminder', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), async (req, res) => {
   try {
     const { collectionId } = req.body;
 
-    await fabricService.submitTransaction('SendCollectionReminder', collectionId);
+    await submitBankTransaction('SendCollectionReminder', collectionId);
 
     res.json({ success: true, message: 'Reminder sent successfully' });
   } catch (error: any) {
@@ -137,7 +149,7 @@ router.post('/reminder', async (req, res) => {
 });
 
 // Get collection by ID
-router.get('/:collectionId', async (req, res) => {
+router.get('/:collectionId', authMiddleware, async (req, res) => {
   try {
     const { collectionId } = req.params;
     const result = await fabricService.evaluateTransaction('ReadDocumentaryCollection', collectionId);
@@ -149,7 +161,7 @@ router.get('/:collectionId', async (req, res) => {
 });
 
 // Query collections by exporter
-router.get('/exporter/:exporterId', async (req, res) => {
+router.get('/exporter/:exporterId', authMiddleware, async (req, res) => {
   try {
     const { exporterId } = req.params;
     const result = await fabricService.evaluateTransaction('QueryCollectionsByExporter', exporterId);
@@ -161,7 +173,7 @@ router.get('/exporter/:exporterId', async (req, res) => {
 });
 
 // Query outstanding collections
-router.get('/outstanding/all', async (req, res) => {
+router.get('/outstanding/all', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), async (req, res) => {
   try {
     const result = await fabricService.evaluateTransaction('QueryOutstandingCollections');
     res.json(JSON.parse(result.toString()));
@@ -172,7 +184,7 @@ router.get('/outstanding/all', async (req, res) => {
 });
 
 // Query all collections
-router.get('/', async (req, res) => {
+router.get('/', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), async (req, res) => {
   try {
     const result = await fabricService.evaluateTransaction('QueryAllCollections');
     res.json(JSON.parse(result.toString()));

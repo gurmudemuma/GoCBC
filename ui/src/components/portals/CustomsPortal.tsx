@@ -2685,23 +2685,15 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
             <GhostButton brand="CUSTOMS" onClick={() => setSelectedDeclaration(null)}>
               Close
             </GhostButton>
-            {/* REJECTED is the only status that can be re-submitted: open
-                the new-declaration dialog pre-filled for this shipment
-                (skipValidation path, so the old declaration does not
-                block the corrected re-submission). */}
+            {/* Customs officers review rejected declarations; the exporter
+                owns corrections and submits the replacement from their portal. */}
             {selectedDeclaration?.status === 'REJECTED' && (
-              <SecondaryButton
-                brand="CUSTOMS"
+              <Chip
+                label="Exporter resubmits from Exporter Portal"
                 size="small"
-                onClick={() => {
-                  const shipmentId = selectedDeclaration.shipmentId;
-                  setSelectedDeclaration(null);
-                  void handleCreateDeclarationFromPermit(shipmentId, '');
-                }}
-                sx={{ textTransform: 'none' }}
-              >
-                Resubmit Declaration
-              </SecondaryButton>
+                color="info"
+                sx={{ alignSelf: 'center' }}
+              />
             )}
           </>
         }
@@ -2722,7 +2714,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
                 </Typography>
                 <Typography variant="body2" sx={{ mt: 1 }}>
                   {selectedDeclaration.status === 'CLEARED' && 'This declaration has been cleared for export. Shipment authorized.'}
-                  {selectedDeclaration.status === 'REJECTED' && 'This declaration has been rejected. Corrections required before resubmission.'}
+                  {selectedDeclaration.status === 'REJECTED' && 'This declaration was rejected. The exporter must correct it and submit a replacement from the Exporter Portal.'}
                   {selectedDeclaration.status === 'UNDER_REVIEW' && 'This declaration is under review for clearance decision.'}
                   {selectedDeclaration.status === 'UNDER_INSPECTION' && 'Physical inspection in progress.'}
                   {selectedDeclaration.status === 'SUBMITTED' && 'Declaration submitted. Awaiting inspection scheduling.'}

@@ -1,5 +1,7 @@
 # SWIFT Message Management - Complete Implementation
 
+> **Network connectivity status (2026-12-01):** The API now has three explicit send modes: manual confirmation, a clearly labeled mock, and a configurable SWIFT Messaging API Alliance Cloud adapter. In Alliance Cloud mode it can submit MT103s, retrieve transmission reports, and read/match inbound MT910 credit advices. The repository contains the integration code; no bank subscription, credentials, certificate, BIC routing, or live connection is supplied or enabled by default. See [SWIFT Alliance Cloud Integration](SWIFT-ALLIANCE-CLOUD-INTEGRATION.md).
+
 ## Overview
 This document provides a complete guide to the SWIFT (Society for Worldwide Interbank Financial Telecommunication) message management system implemented for the Ethiopian Coffee Export Consortium Blockchain System (CECBS).
 
@@ -514,7 +516,7 @@ Configure alerts for:
 
 1. ✅ Implement UI components for SWIFT message management
 2. ✅ Add real-time notifications for message status changes
-3. ✅ Integrate with actual SWIFT network (SWIFTNet)
+3. ✅ Add configurable Swift Messaging API Alliance Cloud support for MT103 submission, transmission reports, and correlated MT910 receipt; bank onboarding and channel credentials remain deployment prerequisites.
 4. ✅ Implement sanction screening
 5. ✅ Add AML/KYC checks
 6. ✅ Create monitoring dashboard

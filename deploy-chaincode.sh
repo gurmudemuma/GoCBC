@@ -29,7 +29,8 @@ COMPOSE_FILE="$REPO_ROOT/docker-compose-fabric.yml"
 # path so a marker made from another checkout path or OS remains valid.
 # Go test files are excluded because `go build` does not compile them; a
 # test-only edit must not look like a chaincode change. Include the Go
-# module files, Docker build inputs, CCAAS package inputs, and ledger indexes.
+# module files, Docker build inputs, CCAAS package inputs, builder scripts,
+# and ledger indexes.
 chaincode_source_hash() {
     (
         cd "$CHAINCODE_DIR" || return 1
@@ -37,6 +38,10 @@ chaincode_source_hash() {
             find . -type f \( \( -name "*.go" ! -name "*_test.go" \) -o -path "./META-INF/*" \) -print0 \
                 | sort -z | xargs -0 -r md5sum
             md5sum Dockerfile .dockerignore go.mod go.sum connection.json metadata.json 2>/dev/null
+            (
+                cd "$REPO_ROOT" || return 1
+                find builders/ccaas/bin -type f -print0 | sort -z | xargs -0 -r md5sum
+            )
         } | sort | md5sum | awk '{print $1}'
     )
 }
@@ -90,10 +95,72 @@ docker() {
     fi
 }
 
-# Simple versioning: always use version "1" and sequence "1"
-# The label in metadata.json is just "coffee" (no version suffix)
+# Fresh channels start at version/sequence 1. Existing definitions derive the
+# next release and lifecycle sequence from the committed channel definition.
+# The label in metadata.json is just "coffee" (no version suffix).
 VERSION="1"
 SEQUENCE="1"
+
+bump_chaincode_version() {
+    local current="$1"
+    if [[ "$current" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+        echo "${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((10#${BASH_REMATCH[3]} + 1))"
+    elif [[ "$current" =~ ^([0-9]+)\.([0-9]+)$ ]]; then
+        echo "${BASH_REMATCH[1]}.$((10#${BASH_REMATCH[2]} + 1))"
+    elif [[ "$current" =~ ^([0-9]+)$ ]]; then
+        echo "$((10#$current + 1))"
+    else
+        return 1
+    fi
+}
+
+run_chaincode_warmup() {
+    local warmup_output=""
+    local query_status=1
+    local attempt
+
+    echo ""
+    echo -e "${YELLOW}Checking live chaincode query readiness...${NC}"
+    if [ "${SKIP_WARMUP:-0}" = "1" ]; then
+        echo -e "${YELLOW}  Skipping warm-up query (SKIP_WARMUP=1)${NC}"
+        return 0
+    fi
+
+    for attempt in $(seq 1 6); do
+        warmup_output=$(docker exec peer0.ecta.cecbs.et peer chaincode query \
+            -C coffeechannel -n coffee \
+            -c '{"Args":["QueryAllLCs"]}' 2>&1)
+        query_status=$?
+        if [ "$query_status" -eq 0 ]; then
+            echo -e "${GREEN}Chaincode query readiness passed on peer0.ecta (attempt ${attempt}/6).${NC}"
+            return 0
+        fi
+        if [ "$attempt" -lt 6 ]; then
+            echo -e "${YELLOW}  Warm-up query attempt ${attempt}/6 failed; retrying in 10s...${NC}"
+            sleep 10
+        fi
+    done
+
+    echo -e "${RED}Readiness failed: the committed chaincode is not operational because all 6 queries failed.${NC}"
+    echo -e "${RED}Last query output (peer0.ecta, QueryAllLCs):${NC}"
+    echo "$warmup_output"
+    echo -e "${YELLOW}Peer DNS lookup for ${PKG_CONN_HOST}:${PKG_CONN_PORT}:${NC}"
+    docker exec peer0.ecta.cecbs.et getent hosts "$PKG_CONN_HOST" 2>&1 || true
+    echo -e "${YELLOW}Peer TCP probe to ${PKG_CONN_HOST}:${PKG_CONN_PORT}:${NC}"
+    docker exec peer0.ecta.cecbs.et bash -c "echo > /dev/tcp/${PKG_CONN_HOST}/${PKG_CONN_PORT}" 2>&1 || true
+    echo -e "${YELLOW}Peer and chaincode Docker network attachments:${NC}"
+    docker inspect --format '{{.Name}} {{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{end}}' \
+        peer0.ecta.cecbs.et coffee-chaincode 2>&1 || true
+    echo -e "${YELLOW}Committed definition and installed package IDs on ECTA:${NC}"
+    docker exec peer0.ecta.cecbs.et peer lifecycle chaincode querycommitted \
+        --channelID coffeechannel --name coffee 2>&1 || true
+    docker exec peer0.ecta.cecbs.et peer lifecycle chaincode queryinstalled 2>&1 || true
+    echo -e "${YELLOW}Fabric peer chaincode launch logs:${NC}"
+    docker logs --tail 150 peer0.ecta.cecbs.et 2>&1 | grep -iE 'coffee|chaincode|launch|register|timeout|connect' | tail -40 || true
+    echo -e "${YELLOW}Chaincode server log (last 50 lines):${NC}"
+    docker logs --tail 50 coffee-chaincode 2>&1 || true
+    return 1
+}
 
 echo -e "${YELLOW}Checking if chaincode is already deployed...${NC}"
 
@@ -117,18 +184,30 @@ if echo "$DEPLOYED_QUERY" | grep -q "Version:"; then
     DEPLOYED_SOURCE_HASH=$(cat "$CHAINCODE_DIR/.last_deployed" 2>/dev/null || echo "")
     CURRENT_SOURCE_HASH=$(chaincode_source_hash)
 
-    if [ "$CURRENT_VERSION" = "$VERSION" ] && \
-       [ "$CURRENT_SEQUENCE" = "$SEQUENCE" ] && \
-       [ -n "$DEPLOYED_SOURCE_HASH" ] && \
+    if [ -n "$DEPLOYED_SOURCE_HASH" ] && \
        [ "$CURRENT_SOURCE_HASH" = "$DEPLOYED_SOURCE_HASH" ]; then
-        echo -e "${GREEN}✓ Chaincode definition and source are unchanged; leaving existing ledger and database volumes intact.${NC}"
-        exit 0
+        echo -e "${YELLOW}Committed source matches local source; skipping another lifecycle upgrade and checking live readiness.${NC}"
+        if run_chaincode_warmup; then
+            exit 0
+        fi
+        exit 1
     fi
 
-    echo -e "${RED}✗ Existing chaincode does not match the current source/version marker.${NC}"
-    echo -e "${YELLOW}  Automatic redeployment is stopped to protect Fabric ledger and application database volumes.${NC}"
-    echo -e "${YELLOW}  Deploy a Fabric lifecycle upgrade, or explicitly reset only the Fabric volumes before a fresh deployment.${NC}"
-    exit 1
+    if ! [[ "$CURRENT_SEQUENCE" =~ ^[0-9]+$ ]] || [ "$CURRENT_VERSION" = "unknown" ]; then
+        echo -e "${RED}Cannot safely upgrade: the committed version or sequence could not be parsed.${NC}"
+        echo "$CHAINCODE_INFO"
+        exit 1
+    fi
+
+    NEXT_VERSION=$(bump_chaincode_version "$CURRENT_VERSION") || {
+        echo -e "${RED}Cannot safely upgrade unsupported committed version: ${CURRENT_VERSION}.${NC}"
+        exit 1
+    }
+    VERSION="$NEXT_VERSION"
+    SEQUENCE=$((10#$CURRENT_SEQUENCE + 1))
+    echo -e "${YELLOW}Source changed; preparing lifecycle upgrade v${CURRENT_VERSION} seq ${CURRENT_SEQUENCE} to v${VERSION} seq ${SEQUENCE}.${NC}"
+    echo -e "${YELLOW}Existing channel ledger and application database volumes will be preserved.${NC}"
+
 else
     echo -e "${YELLOW}⚠ No chaincode deployed - proceeding with fresh deployment${NC}"
 fi
@@ -313,10 +392,12 @@ QUERY_OUT=$(docker exec \
     -e CORE_PEER_LOCALMSPID=ECTAMSP \
     -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
     peer0.ecta.cecbs.et peer lifecycle chaincode queryinstalled 2>&1)
-# Match either "Package ID: coffee:hash, Label: coffee" or "coffee:hash" format
-PACKAGE_ID=$(echo "$QUERY_OUT" | grep -E "(Package ID: coffee:|Label: coffee)" | grep -oE "coffee:[a-f0-9]+" | head -1)
+# Select the ID for the package just built, not an older package that shares
+# the "coffee" label. Fabric's package ID is label + SHA-256(package bytes).
+PACKAGE_HASH=$(sha256sum "$CHAINCODE_PACKAGE" | awk '{print $1}')
+PACKAGE_ID="coffee:${PACKAGE_HASH}"
 
-if [ -z "$PACKAGE_ID" ]; then
+if [ -z "$PACKAGE_HASH" ] || ! echo "$QUERY_OUT" | grep -Fq "$PACKAGE_ID"; then
     echo -e "${RED}✗ Failed to get package ID${NC}"
     echo -e "${RED}  queryinstalled output:${NC}"
     echo "$QUERY_OUT"
@@ -778,60 +859,12 @@ COMMITTED_INFO=$(docker exec peer0.ecta.cecbs.et peer lifecycle chaincode queryc
     --channelID coffeechannel --name coffee 2>/dev/null || echo "")
 if echo "$COMMITTED_INFO" | grep -q "Version: ${VERSION}" && echo "$COMMITTED_INFO" | grep -q "Sequence: ${SEQUENCE}"; then
     echo -e "${GREEN}✓ Deployment verified successfully (coffee v${VERSION}, sequence ${SEQUENCE})${NC}"
-    # Record the source hash ONLY now that the deploy verified: writing it
-    # before a failed deploy would make the next run think the code was
-    # already deployed and skip the upgrade.
+    # Record the committed source now that the lifecycle definition is verified.
+    # This marker prevents a failed readiness probe from committing another
+    # sequence; unchanged-source runs repeat the query readiness check below.
     chaincode_source_hash > "$CHAINCODE_DIR/.last_deployed"
-    
-    # Warm up chaincode containers to prevent timeout on first real transaction.
-    # This is the first point in the deploy where a real query CAN succeed
-    # (the new definition is committed, so the peer now expects the new
-    # package ID the server registered under). It is therefore also the
-    # real query-readiness gate: retry for ~90s — the server takes ~25s to
-    # start and register — and FAIL the deploy if the query never succeeds,
-    # instead of swallowing the failure and printing ✓. (The old warm-up
-    # queried -C cecbschannel, which does not exist, so it could never
-    # succeed and its failure was silently ignored.)
-    echo ""
-    echo -e "${YELLOW}Warming up chaincode containers (query readiness)...${NC}"
-    # Peer choice matters: this query runs on peer0.ecta, NOT peer0.banks.
-    # The host incident (2026-11-20) ran it on Banks and failed 9/9
-    # after a VALID commit — Banks peer block commits take 188–300 s
-    # (observed natively) vs ~400 ms on ECTA, so the new definition had
-    # simply not landed on Banks yet when the query ran. ECTA is the
-    # fastest peer to see the committed definition.
-    # Budget: 6 attempts x 10 s (~60 s). Reduced from 12x15s to avoid long hangs.
-    # The server takes ~25 s to start and register, the commit block lands on 
-    # ECTA in ~400 ms. 60s is enough for normal startup but fails faster if broken.
-    # Set SKIP_WARMUP=1 to skip this check entirely.
-    WARMUP_OK=0
-    WARMUP_OUT=""
-    if [ "${SKIP_WARMUP}" = "1" ]; then
-        echo -e "${YELLOW}  Skipping warm-up query (SKIP_WARMUP=1)${NC}"
-        WARMUP_OK=1
-    else
-    for i in $(seq 1 6); do
-        WARMUP_OUT=$(docker exec peer0.ecta.cecbs.et peer chaincode query \
-            -C coffeechannel -n coffee \
-            -c '{"Args":["QueryAllLCs"]}' 2>&1)
-        if [ $? -eq 0 ]; then
-            WARMUP_OK=1
-            echo -e "${GREEN}✓ Chaincode containers initialized (warm-up query succeeded on peer0.ecta, attempt $i/12)${NC}"
-            break
-        fi
-        echo -e "${YELLOW}  Warm-up query attempt $i/6 failed; retrying in 10s...${NC}"
-        [ $i -lt 6 ] && sleep 10
-    done
-    fi
-    if [ "$WARMUP_OK" -ne 1 ]; then
-        echo -e "${RED}✗ Warm-up query failed after 6 attempts (~60s) — the committed chaincode is not serving queries${NC}"
-        echo -e "${RED}  Last query output (peer0.ecta, QueryAllLCs):${NC}"
-        echo "$WARMUP_OUT"
-        echo -e "${RED}  Chaincode server log (last 30 lines):${NC}"
-        docker logs --tail 30 coffee-chaincode 2>&1 || true
-        echo ""
-        echo -e "${YELLOW}  Run: ./diagnose-chaincode.sh to debug${NC}"
-        echo -e "${YELLOW}  Or: SKIP_WARMUP=1 ./deploy-chaincode.sh to skip this check${NC}"
+
+    if ! run_chaincode_warmup; then
         exit 1
     fi
     # Post-launch re-check of the release/ copy: release/ only exists
@@ -842,7 +875,11 @@ if echo "$COMMITTED_INFO" | grep -q "Version: ${VERSION}" && echo "$COMMITTED_IN
     # warm-up query alone (it may have been served by a stale server
     # still registered under an older definition).
     RELEASE_CONN=$(docker exec peer0.ecta.cecbs.et cat "$PKG_BUILD_DIR/release/chaincode/server/connection.json" 2>/dev/null || echo "")
-    if [ -n "$RELEASE_CONN" ]; then
+    if [ -z "$RELEASE_CONN" ]; then
+        echo -e "${RED}✗ FAIL: release/chaincode/server/connection.json is missing after a successful query at $PKG_BUILD_DIR${NC}"
+        echo -e "${RED}  The CCAAS release postcondition was not verified; do not report this deployment as healthy.${NC}"
+        exit 1
+    fi
         RELEASE_ADDR=$(echo "$RELEASE_CONN" | grep -oP '"address":\s*"\K[^"]+' || echo "")
         RELEASE_TLS=$(echo "$RELEASE_CONN" | grep -oP '"tls_required":\s*\K(true|false)' || echo "")
         if [ "$RELEASE_ADDR" != "$PKG_CONN_ADDR" ]; then
@@ -854,9 +891,6 @@ if echo "$COMMITTED_INFO" | grep -q "Version: ${VERSION}" && echo "$COMMITTED_IN
             exit 1
         fi
         echo -e "${GREEN}✓ Installed connection.json (release/, post-launch) matches the packaged address${NC}"
-    else
-        echo -e "${YELLOW}  (could not read back $PKG_BUILD_DIR/release/chaincode/server/connection.json after a successful warm-up query — the query itself proves the server is serving; the release/ check is skipped, not failed)${NC}"
-    fi
 else
     echo -e "${RED}✗ Deployment verification failed${NC}"
     exit 1

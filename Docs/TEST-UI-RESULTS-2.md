@@ -152,3 +152,5 @@ certificate; 0 page errors.
   and `blockchain/organizations` keys; the ledger-bypass product decision.
 - The `404 /analytics/banking` and `404 /forex/retention-policy/COFFEE`
   findings from run 1 are unchanged (pre-existing, not re-fixed here).
+> **Historical test output:** this report records an earlier portal build and may show superseded action buttons. Use [Canonical LC Payment Workflow](CANONICAL-LC-PAYMENT-WORKFLOW.md) for current operator steps.
+

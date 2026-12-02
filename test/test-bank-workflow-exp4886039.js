@@ -170,7 +170,7 @@ async function main() {
       pendingExamination.forEach(lc => {
         log(`   📋 ${lc.lcId || lc.lc_id} - Status: ${lc.status}`, 'cyan');
       });
-      log('ℹ️  These LCs would appear in Tab 3 (Document Examination)', 'cyan');
+      log('ℹ️  These LCs would appear in Document Examination', 'cyan');
     } else {
       log('ℹ️  No LCs pending examination', 'yellow');
     }
@@ -191,7 +191,7 @@ async function main() {
       readyForPayment.forEach(lc => {
         log(`   💵 ${lc.lcId || lc.lc_id} - Status: ${lc.status}`, 'cyan');
       });
-      log('ℹ️  These LCs would appear in Tab 4 (Payment Release)', 'cyan');
+      log('ℹ️  These LCs would appear in Payment Release', 'cyan');
     } else {
       log('ℹ️  No LCs ready for payment', 'yellow');
     }
@@ -223,8 +223,8 @@ async function main() {
       log('❌ Failed to fetch shipments', 'red');
     }
 
-    // Step 7: Tab 8 - LC Settlements (Delivered Shipments)
-    section('STEP 7: Tab 8 - LC Settlements (Post-Delivery)');
+    // Step 7: Read-only LC Settlements status view
+    section('STEP 7: LC Settlements status view');
     log('Checking delivered shipments...', 'cyan');
     
     const deliveredRes = await apiRequest('GET', '/shipments?status=DELIVERED', null, authToken);
@@ -244,10 +244,10 @@ async function main() {
           const cId = s.contractId || s.contract_id;
           log(`   ✅ ${sId} - Contract: ${cId}`, 'green');
         });
-        log('ℹ️  These shipments would appear in Tab 8 (LC Settlements)', 'cyan');
+        log('ℹ️  These shipments would appear in LC Settlements', 'cyan');
       } else {
         log('⚠️  No delivered shipments found', 'yellow');
-        log('ℹ️  Tab 8 would show: "No delivered shipments requiring LC settlement"', 'cyan');
+        log('ℹ️  LC Settlements would show: "No delivered shipments to show."', 'cyan');
       }
     } else {
       log('❌ Failed to fetch delivered shipments', 'red');
@@ -279,10 +279,10 @@ async function main() {
           
           // Check what actions Bank can take
           if (!status.paymentReceived) {
-            log('   🔹 ACTION AVAILABLE: Bank can record payment', 'cyan');
+            log('   🔹 NEXT OWNER: Review and release the canonical payment in Bank Payment Operations', 'cyan');
           }
           if (status.paymentReceived && status.forexRepatriated && !status.lcSettled) {
-            log('   🔹 ACTION AVAILABLE: Bank can record LC settlement', 'cyan');
+            log('   🔹 NEXT OWNER: Settle the canonical payment after its linked MT103 is SETTLED; its LC settles atomically', 'cyan');
           }
           
         } else if (statusRes.status === 404) {
@@ -305,22 +305,22 @@ async function main() {
     log(`Delivered Shipments: ${testResults.deliveredShipments.length}`, 'cyan');
     
     log('\n📋 Banks Portal Tab Status:', 'blue');
-    log(`Tab 0 (Payment Methods): ${testResults.lcs.length} LCs`, testResults.lcs.length > 0 ? 'green' : 'yellow');
-    log(`Tab 3 (Document Examination): ${pendingExamination.length} pending`, pendingExamination.length > 0 ? 'green' : 'yellow');
-    log(`Tab 4 (Payment Release): ${readyForPayment.length} ready`, readyForPayment.length > 0 ? 'green' : 'yellow');
-    log(`Tab 8 (LC Settlements): ${testResults.deliveredShipments.length} delivered`, testResults.deliveredShipments.length > 0 ? 'green' : 'yellow');
+    log(`Payment Methods: ${testResults.lcs.length} LCs`, testResults.lcs.length > 0 ? 'green' : 'yellow');
+    log(`Document Examination: ${pendingExamination.length} pending`, pendingExamination.length > 0 ? 'green' : 'yellow');
+    log(`Payment Release: ${readyForPayment.length} ready`, readyForPayment.length > 0 ? 'green' : 'yellow');
+    log(`LC Settlements: ${testResults.deliveredShipments.length} delivered`, testResults.deliveredShipments.length > 0 ? 'green' : 'yellow');
     
-    log('\n🎯 Tab 8 (LC Settlements) Test Results:', 'blue');
+    log('\n🎯 LC Settlements Status Results:', 'blue');
     if (testResults.deliveredShipments.length > 0) {
-      log('✅ Tab 8 WOULD DISPLAY DATA', 'green');
+      log('✅ LC Settlements WOULD DISPLAY STATUS DATA', 'green');
       log(`   ${testResults.deliveredShipments.length} shipment(s) would show with PostDeliveryWorkflowPanel`, 'cyan');
       
       testResults.postDeliveryStatus.forEach((status, i) => {
         log(`   Shipment ${i + 1}: ${status.completionPercentage || 0}% complete`, 'cyan');
       });
     } else {
-      log('⚠️  Tab 8 WOULD SHOW EMPTY STATE', 'yellow');
-      log('   Message: "No delivered shipments requiring LC settlement"', 'cyan');
+      log('⚠️  LC Settlements WOULD SHOW EMPTY STATE', 'yellow');
+      log('   Message: "No delivered shipments to show."', 'cyan');
     }
     
     log('\n🔧 Manual Testing Instructions:', 'blue');
@@ -328,17 +328,17 @@ async function main() {
     log('2. Login as: bank_admin / Bank@2024', 'cyan');
     log('3. Navigate to Banks Portal', 'cyan');
     log('4. Check each tab:', 'cyan');
-    log(`   - Tab 0: Should see ${testResults.lcs.length} LCs`, 'cyan');
-    log(`   - Tab 3: Should see ${pendingExamination.length} pending examination`, 'cyan');
-    log(`   - Tab 4: Should see ${readyForPayment.length} ready for payment`, 'cyan');
-    log(`   - Tab 8: Should see ${testResults.deliveredShipments.length} delivered shipments`, 'cyan');
+    log(`   - Payment Methods: Should see ${testResults.lcs.length} LCs`, 'cyan');
+    log(`   - Document Examination: Should see ${pendingExamination.length} pending examination`, 'cyan');
+    log(`   - Payment Release: Should see ${readyForPayment.length} ready for payment`, 'cyan');
+    log(`   - LC Settlements: Should see ${testResults.deliveredShipments.length} delivered shipments`, 'cyan');
     
     if (testResults.deliveredShipments.length > 0) {
-      log('\n5. In Tab 8, for each shipment:', 'cyan');
+      log('\n5. In LC Settlements, for each shipment:', 'cyan');
       log('   - Verify PostDeliveryWorkflowPanel displays', 'cyan');
       log('   - Check progress bar and percentage', 'cyan');
-      log('   - Test "Record Payment" button (if available)', 'cyan');
-      log('   - Test "Record LC Settlement" button (if available)', 'cyan');
+      log('   - Verify no retired shipment-level payment action is shown', 'cyan');
+      log('   - Settle payment from Payment Release after its linked MT103 is SETTLED', 'cyan');
     }
     
     log('\n✅ Test completed successfully!', 'green');

@@ -615,3 +615,5 @@ Every action is signed by multiple network members (BanksMSP, OrdererMSP, etc.) 
 **Status:** ✅ **COMPLETE - PRODUCTION READY**  
 **Verified By:** Code inspection + line-by-line verification  
 **Blockchain Powered:** ✅ TRUE - X.509 certificates + cryptographic signatures
+> **Historical workflow report:** its tab numbers and settlement instructions predate the canonical shipment-payment workflow. Use [Canonical LC Payment Workflow](CANONICAL-LC-PAYMENT-WORKFLOW.md) for current steps and portal locations.
+

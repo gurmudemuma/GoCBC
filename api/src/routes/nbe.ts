@@ -66,6 +66,51 @@ router.get('/forex', authMiddleware, async (req: Request, res: Response) => {
 });
 
 /**
+ * GET /api/v1/nbe/forex/repatriations
+ * NBE's submitted forex-repatriation history, including local records
+ * awaiting a successful ledger write. This is deliberately separate from
+ * GET /repatriation, which remains the authoritative ledger compliance view.
+ */
+router.get('/forex/repatriations', authMiddleware, requireRole('NBE'), async (_req: Request, res: Response) => {
+  try {
+    const records = await postgresDb.all(`
+      SELECT
+        r.id,
+        r.repatriation_id AS "repatriationId",
+        r.forex_allocation_id AS "forexAllocationId",
+        f.contract_id AS "contractId",
+        f.exporter_id AS "exporterId",
+        f.lc_number AS "lcId",
+        COALESCE(f.currency, 'USD') AS currency,
+        r.repatriation_amount AS "repatriationAmount",
+        r.repatriation_date::text AS "repatriationDate",
+        r.bank_reference AS "bankReference",
+        r.bank_certificate AS "bankCertificate",
+        r.repatriation_method AS "repatriationMethod",
+        r.status,
+        r.blockchain_synced AS "blockchainSynced",
+        r.blockchain_tx_id AS "blockchainTxId",
+        r.blockchain_warning AS "blockchainWarning",
+        r.created_at AS "createdAt"
+      FROM forex_repatriations r
+      LEFT JOIN forex_allocations f
+        ON f.allocation_id = r.forex_allocation_id
+        OR f.forex_id = r.forex_allocation_id
+        OR CAST(f.id AS TEXT) = r.forex_allocation_id
+      ORDER BY r.created_at DESC, r.id DESC
+    `);
+    return res.json({ success: true, data: records, count: records.length, timestamp: new Date().toISOString() });
+  } catch (error: any) {
+    logger.error('[NBE] Error fetching forex repatriation history:', error);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'INTERNAL_ERROR', message: error.message || 'Failed to fetch forex repatriation history' },
+      timestamp: new Date().toISOString(),
+    });
+  }
+});
+
+/**
  * POST /api/v1/nbe/forex/:forexId/approve
  * Approve forex allocation
  */
@@ -469,11 +514,10 @@ router.post('/forex/:forexId/repatriation', authMiddleware, requireRole('NBE'), 
   param('forexId').notEmpty().withMessage('Forex allocation ID is required'),
   body('repatriationAmount').isFloat({ gt: 0 }).withMessage('Repatriation amount must be greater than 0'),
   body('repatriationDate').optional().isISO8601().withMessage('Repatriation date must be a valid date'),
-  body('bankReference').optional().isString(),
-  // RecordRepatriation requires a bank certificate as evidence alongside
-  // the SWIFT reference; without it the chain write initiates but never
-  // records. Optional here — omitting it keeps the old honest failure.
-  body('bankCertificate').optional().isString(),
+  // RecordRepatriation requires both SWIFT and bank-certificate evidence.
+  // Reject incomplete evidence before creating a local history row.
+  body('bankReference').isString().trim().notEmpty().withMessage('SWIFT bank reference is required'),
+  body('bankCertificate').isString().trim().notEmpty().withMessage('Bank certificate reference is required'),
   body('repatriationMethod').optional().isString(),
 ], validateRequest, async (req: Request, res: Response) => {
   try {
@@ -504,48 +548,34 @@ router.post('/forex/:forexId/repatriation', authMiddleware, requireRole('NBE'), 
       });
     }
     
-    // Check if forex_repatriations table exists, if not use forex_allocations
-    try {
-      // Try to insert into forex_repatriations table
-      await db.run(`
-        INSERT INTO forex_repatriations (
-          forex_allocation_id, repatriation_amount, repatriation_date,
-          bank_reference, repatriation_method, status, created_at
-        ) VALUES ($1, $2, $3, $4, $5, 'COMPLETED', CURRENT_TIMESTAMP)
-      `, [
-        forexId,
-        repatriationAmount,
-        repatriationDate || new Date().toISOString().split('T')[0],
-        bankReference,
-        repatriationMethod || 'Wire Transfer'
-      ]);
-    } catch (tableError: any) {
-      // If table doesn't exist, update forex_allocations table
-      if (tableError.message?.includes('does not exist')) {
-        logger.info('[NBE] forex_repatriations table not found, updating forex_allocations');
-        await db.run(`
-          UPDATE forex_allocations
-          SET status = 'REPATRIATED',
-              repatriation_date = $1,
-              repatriation_amount = $2,
-              updated_at = CURRENT_TIMESTAMP
-          WHERE allocation_id = $3 OR forex_id = $3 OR CAST(id AS TEXT) = $3
-        `, [
-          repatriationDate || new Date().toISOString().split('T')[0],
-          repatriationAmount,
-          forexId
-        ]);
-      } else {
-        throw tableError;
-      }
+    // Persist the submission as pending first, then promote it to completed
+    // only after the ledger confirms RecordRepatriation. The forex allocation
+    // itself is not rewritten: its ledger status remains ALLOCATED/UTILIZED.
+    const historyRow = await db.get(`
+      INSERT INTO forex_repatriations (
+        forex_allocation_id, repatriation_amount, repatriation_date,
+        bank_reference, bank_certificate, repatriation_method, status,
+        blockchain_synced, created_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', FALSE, CURRENT_TIMESTAMP)
+      RETURNING id
+    `, [
+      forexId,
+      repatriationAmount,
+      repatriationDate || new Date().toISOString().split('T')[0],
+      bankReference || null,
+      String(bankCertificate).trim(),
+      repatriationMethod || 'Wire Transfer',
+    ]);
+    if (!historyRow?.id) {
+      throw new Error('Could not persist the forex-repatriation submission history');
     }
     
     logger.info(`[NBE] ✅ Forex repatriation recorded: ${forexId}, Amount: ${repatriationAmount}`);
 
     // Mirror the repatriation onto the ledger: GET /repatriation/ reads
     // the chain only, so without this the NBE portal never showed it.
-    // Best-effort — a skipped chain write never fails the request and
-    // the Postgres record stays visible in the portal.
+    // Best-effort — a skipped chain write stays explicitly PENDING in the
+    // NBE action-history view; it is never mislabeled as completed.
     const chainSync = await syncRepatriationToChain(db, allocation, {
       forexId,
       repatriationAmount: Number(repatriationAmount),
@@ -577,11 +607,6 @@ router.post('/forex/:forexId/repatriation', authMiddleware, requireRole('NBE'), 
         } else {
           logger.warn(`[NBE] Could not read back ${chainSync.repatriationId} from the ledger to backfill Postgres:`, ledgerRecord.error);
         }
-        await db.run(
-          `UPDATE forex_repatriations SET repatriation_id = $1
-           WHERE forex_allocation_id = $2 AND (repatriation_id IS NULL OR repatriation_id = '')`,
-          [chainSync.repatriationId, forexId],
-        );
       } catch (mirrorErr: any) {
         logger.warn(`[NBE] Could not mirror repatriation ${chainSync.repatriationId} to Postgres:`, mirrorErr?.message || mirrorErr);
       }
@@ -596,6 +621,24 @@ router.post('/forex/:forexId/repatriation', authMiddleware, requireRole('NBE'), 
     // so the column honestly falls back to the record txId and
     // metadata.initiateTxId is null — never an invented txId.
     const primaryTxId = chainSync.initiateTxId || chainSync.txId;
+    await db.run(`
+      UPDATE forex_repatriations
+      SET repatriation_id = COALESCE($1, repatriation_id),
+          status = $2,
+          blockchain_synced = $3,
+          blockchain_tx_id = $4,
+          blockchain_warning = $5,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = $6
+    `, [
+      chainSync.repatriationId || null,
+      chainSync.synced ? 'COMPLETED' : 'PENDING',
+      chainSync.synced,
+      primaryTxId || null,
+      chainSync.warning || null,
+      historyRow.id,
+    ]);
+
     await logAuditBestEffort(req, {
       entityType: 'REPATRIATION',
       entityId: chainSync.repatriationId || forexId,
@@ -612,8 +655,8 @@ router.post('/forex/:forexId/repatriation', authMiddleware, requireRole('NBE'), 
     await notificationService.emitWorkflowEvent({
       type: 'repatriation_recorded',
       title: `Forex repatriation recorded for ${forexId}`,
-      message: `Forex repatriation of ${repatriationAmount} was recorded for ${forexId}${bankReference ? ` (ref ${bankReference})` : ''}.`,
-      entityType: 'forex', entityId: forexId, severity: 'success',
+      message: `Forex repatriation of ${repatriationAmount} was ${chainSync.synced ? 'recorded on the ledger' : 'saved locally and is pending ledger sync'} for ${forexId}${bankReference ? ` (ref ${bankReference})` : ''}.`,
+      entityType: 'forex', entityId: forexId, severity: chainSync.synced ? 'success' : 'warning',
       roles: ['NBE', 'BANKS'], exporterId: (allocation as any)?.exporter_id || undefined,
       actionUrl: '/portals/exporter?tab=contracts',
       actionUrls: { BANKS: '/portals/banks?tab=contracts', NBE: '/portals/nbe?tab=contracts' },
@@ -622,12 +665,13 @@ router.post('/forex/:forexId/repatriation', authMiddleware, requireRole('NBE'), 
     res.json({
       success: true,
       data: {
+        id: historyRow.id,
         forexId,
         repatriationAmount,
         repatriationDate,
         bankReference,
         repatriationMethod,
-        status: 'COMPLETED',
+        status: chainSync.synced ? 'COMPLETED' : 'PENDING',
         repatriationId: chainSync.repatriationId,
         blockchainSynced: chainSync.synced,
         ...(chainSync.txId ? { blockchainTxId: chainSync.txId } : {}),

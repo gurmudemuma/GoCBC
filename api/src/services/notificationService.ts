@@ -379,11 +379,12 @@ export class NotificationService {
         }
         case 'payment': {
           if (!entityId && !lcId && !paymentId) return null;
-          if (!entityId) {
-            return (await this.resolveExporterFromLc(lcId))
-              || (await this.resolveExporterFromPayment(paymentId));
-          }
-          return this.resolveExporterFromPayment(entityId);
+          // Payment events use their payment ID as entityId. Explicitly
+          // fall back to the supplied payment/LC link so each role-scoped
+          // notification can resolve its exporter without a broad role
+          // broadcast.
+          return (await this.resolveExporterFromPayment(entityId || paymentId))
+            || (await this.resolveExporterFromLc(lcId));
         }
         case 'swift':
           // No PG mirror: resolve through the caller's linked ids only.
@@ -664,8 +665,8 @@ export class NotificationService {
   }
 
   async notifyPaymentReleased(userId: string, email: string, phone: string, paymentId: string, amount: number, currency: string) {
-    const subject = 'Payment Released';
-    const message = `Payment has been released to your account.\n\nPayment ID: ${paymentId}\nAmount: ${currency} ${amount.toLocaleString()}\n\nThe funds should reflect in your account within 1-3 business days.`;
+    const subject = 'Bank Payment Release Recorded';
+    const message = `The bank has recorded release of your payment. The linked MT103 must still be sent and settled through the bank's SWIFT process before funds are confirmed.\n\nPayment ID: ${paymentId}\nAmount: ${currency} ${amount.toLocaleString()}\n\nTrack the linked payment and its SWIFT status in the exporter portal.`;
 
     await this.send(
       { userId, email, phone },
@@ -675,7 +676,7 @@ export class NotificationService {
     );
 
     await webhookService.onPaymentReleased(paymentId, '', amount);
-    await this.inAppForExporter({ type: 'payment_released', title: `Payment ${paymentId} released`, message: `Payment ${paymentId} has been released to your account (${currency} ${amount.toLocaleString()}).`, entityType: 'payment', entityId: paymentId, severity: 'success', roles: ['EXPORTER', 'BANKS'], actionUrl: '/portals/exporter?tab=payments' }, userId);
+    await this.inAppForExporter({ type: 'payment_released', title: `Bank release recorded for ${paymentId}`, message: `The bank recorded release of ${currency} ${amount.toLocaleString()} for payment ${paymentId}. The linked MT103 still needs to be sent and settled before funds are confirmed.`, entityType: 'payment', entityId: paymentId, severity: 'info', roles: ['EXPORTER', 'BANKS'], actionUrl: '/portals/exporter?tab=payments' }, userId);
   }
 
   async notifyShipmentDeparted(userId: string, email: string, phone: string, shipmentId: string, vesselName: string, eta: string) {

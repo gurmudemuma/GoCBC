@@ -277,6 +277,7 @@ export class ForexService {
          SET status = $1, lc_id = $2, exchange_rate = $3, retention_rate = $4,
              allocated_amount = $5, retention_amount = $6, release_amount = $7,
              allocated_by = $8, allocated_at = NOW(), approval_ref = $9,
+             nbe_approval_ref = $9,
              expiry_date = $10, blockchain_tx_id = $11
          WHERE forex_id = $12`,
         [

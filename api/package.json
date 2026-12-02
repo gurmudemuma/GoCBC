@@ -4,6 +4,7 @@
   "description": "Ethiopian Coffee Export Consortium Blockchain System - REST API Gateway",
   "main": "dist/server.js",
   "scripts": {
+    "predev": "node scripts/ensure-local-services.js",
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
     "build": "tsc && node scripts/copy-migrations.js",
     "start": "node dist/server.js",

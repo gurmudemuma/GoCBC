@@ -76,7 +76,7 @@ async function testPaymentRoutes() {
     { method: 'POST', path: '/payments/:id/settle', desc: 'Settle Payment' },
     { method: 'POST', path: '/payments/:id/advance', desc: 'Receive Advance' },
     { method: 'POST', path: '/payments/:id/balance', desc: 'Receive Balance' },
-    { method: 'POST', path: '/payments/:id/status', desc: 'Update Status' },
+    { method: 'POST', path: '/payments/:id/status', desc: 'Non-LC status compatibility (LC transitions guarded)' },
   ];
   
   let passCount = 0;
@@ -132,7 +132,7 @@ async function testUIComponents() {
   
   const components = [
     'ui/src/components/common/PaymentMethodSelector.tsx',
-    'ui/src/components/portals/PaymentInitiationDialog.tsx',
+    'ui/src/components/portals/UnifiedPaymentWorkflow.tsx',
     'ui/src/components/portals/PaymentMethodForms.tsx',
     'ui/src/components/portals/BanksPortal.tsx',
   ];

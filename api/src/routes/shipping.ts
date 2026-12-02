@@ -8,8 +8,7 @@ import { DatabaseService } from '../services/databaseService';
 import { FabricService } from '../services/fabricService';
 import { ShipmentService } from '../services/shipmentService';
 import { logger } from '../utils/logger';
-import { logAuditBestEffort, logAuditBestEffortForUser } from '../utils/auditBestEffort';
-import { statusManager } from '../utils/statusManager';
+import { logAuditBestEffort } from '../utils/auditBestEffort';
 import notificationService from '../services/notificationService';
 
 const router = Router();
@@ -75,175 +74,6 @@ const validateRequest = (req: Request, res: Response, next: any) => {
   next();
 };
 
-// A freight booking lives in its own shipping_bookings row
-// (booking_id = 'BOOK-<timestamp>', shipment_id = the real shipment).
-// The lifecycle handlers below update that booking row, but the real
-// shipment row — the one every other portal reads — must advance too:
-// mirror each lifecycle status onto the real shipment row (resolved
-// via the booking row's shipment_id) and sync it on-chain the same way
-// booking-create mirrors FREIGHT_BOOKED. Never fails the request: a
-// booking with no linked shipment simply has nothing to mirror.
-// Column names in `extras` are hardcoded by the callers below,
-// never user input.
-//
-// CHAIN-FIRST (2026-11-19, pg-ledger-equality fix round): this helper
-// used to write LOADED / IN_TRANSIT / ARRIVED / DELIVERED to Postgres
-// FIRST and only then attempt a best-effort chain write — so whenever
-// the chain write failed or was refused, Postgres kept the new status
-// while the ledger kept the old one. That is exactly the systematic
-// split the audit found: 13× PG LOADED vs ledger FREIGHT_BOOKED (the
-// cargo-load step) and 1× PG LOADED vs ledger DELIVERED (a load that
-// ran after the delivery). The order is now reversed: read the ledger,
-// move the chain, and only then move Postgres. A failed or refused
-// chain write leaves the Postgres row untouched (returns false; the
-// caller still succeeds — the booking row itself is a separate entity
-// and already advanced — but the shipment row can no longer diverge
-// from the ledger). Terminal ledger states (DELIVERED,
-// CUSTOMS_REJECTED, CANCELLED) never move backwards: a late load
-// after delivery is refused outright instead of regressing the
-// shipment. Returns true when the shipment row now matches the chain.
-async function mirrorBookingStatusToShipment(
-  bookingId: string,
-  status: string,
-  extras: Array<[string, any]> = [],
-  auditBy?: { username?: string; email?: string; organization?: string },
-): Promise<boolean> {
-  try {
-    const booking = await dbService.get(
-      'SELECT shipment_id FROM shipping_bookings WHERE booking_id = $1',
-      [bookingId],
-    );
-    const shipmentID = (booking as any)?.shipment_id as string | undefined;
-    if (!shipmentID) {
-      logger.warn(`[SHIPPING] Booking ${bookingId} has no linked shipment; status ${status} mirrored to the booking row only`);
-      return false;
-    }
-    // 1. Ledger first: the ledger status is the source of truth, and
-    // the chain write below is the gate — no Postgres move happens
-    // before it succeeds.
-    let ledgerStatus: string | null = null;
-    try {
-      const ledgerShipment = await fabricService.getShipment(shipmentID);
-      if (ledgerShipment?.success && ledgerShipment?.data) {
-        ledgerStatus = String(ledgerShipment.data.status || ledgerShipment.data.Status || '');
-      } else {
-        logger.warn(`[SHIPPING] Could not read shipment ${shipmentID} from the ledger: ${ledgerShipment?.error || 'not found'}; Postgres left unchanged`);
-      }
-    } catch (ledgerError: any) {
-      logger.warn(`[SHIPPING] Ledger read failed for shipment ${shipmentID}: ${ledgerError.message}; Postgres left unchanged`);
-    }
-    if (!ledgerStatus) return false;
-
-    let chainTxId: string | null = null;
-    if (ledgerStatus === status) {
-      // Already there on-chain (retry / idempotent re-drive): the
-      // Postgres mirror below is a recovery, not a new move.
-      logger.info(`[SHIPPING] Shipment ${shipmentID} already ${status} on-chain; mirroring to Postgres only (booking ${bookingId})`);
-    } else {
-      // A terminal ledger state never moves backwards. This is the
-      // LOADED-vs-DELIVERED case: a cargo-load that runs after the
-      // delivery must not regress the shipment to LOADED on either side.
-      if (['DELIVERED', 'CUSTOMS_REJECTED', 'CANCELLED'].includes(ledgerStatus)) {
-        logger.warn(`[SHIPPING] Refusing booking ${bookingId} ${status} for shipment ${shipmentID}: ledger is terminally ${ledgerStatus}; Postgres left unchanged`);
-        return false;
-      }
-      if (!statusManager.validateTransition('SHIPMENT', ledgerStatus, status)) {
-        // Outside the API status table (e.g. VESSEL_LOADED →
-        // IN_TRANSIT via the container path). The chaincode setter is
-        // unguarded, so the chain write below is the authority — it is
-        // attempted, and Postgres moves only if it succeeds.
-        logger.warn(`[SHIPPING] Booking ${bookingId} edge ${ledgerStatus} → ${status} is outside the API status table; attempting the chain write, Postgres moves only on success`);
-      }
-      try {
-        const chainResult = await fabricService.updateShipmentStatus(shipmentID, status);
-        if (!chainResult?.success) {
-          logger.error(`[SHIPPING] Chain move of ${shipmentID} -> ${status} failed (${chainResult?.error || 'unknown error'}); Postgres left unchanged (booking ${bookingId})`);
-          return false;
-        }
-        chainTxId = chainResult.txId || null;
-      } catch (chainError: any) {
-        logger.error(`[SHIPPING] Fabric unavailable, shipment ${shipmentID} NOT moved to ${status} in Postgres either: ${chainError.message}`);
-        return false;
-      }
-    }
-    // 2. Postgres mirror, only now that the chain agrees.
-    const sets = ['status = $1'];
-    const params: any[] = [status];
-    extras.forEach(([col, val], i) => {
-      sets.push(`${col} = $${i + 2}`);
-      params.push(val);
-    });
-    params.push(shipmentID);
-    await dbService.run(
-      `UPDATE shipments SET ${sets.join(', ')}, updated_at = NOW() WHERE shipment_id = $${params.length}`,
-      params,
-    );
-    logger.info(`[SHIPPING] ✅ Shipment ${shipmentID} mirrored to ${status} (booking ${bookingId})`);
-    // The shipment's ledger/PG status just moved: drop its cached GET
-    // entry (same rule as shipmentService.mirrorShipmentStatus — the
-    // booking lifecycle is the one status writer that does not go
-    // through that choke point).
-    try {
-      const { CacheInvalidation } = await import('../services/blockchainCacheService');
-      CacheInvalidation.shipment(shipmentID);
-    } catch { /* best-effort: invalidation never fails the request */ }
-    // Audit: the booking lifecycle move (and its chain write) never
-    // wrote an audit_trail row. Carry the chain txId when the move
-    // happened — honestly without one when the shipment was already
-    // at the target status (no new chain write).
-    await logAuditBestEffortForUser(auditBy, {
-      entityType: 'SHIPMENT',
-      entityId: shipmentID,
-      action: `BOOKING_${status}`,
-      oldValue: ledgerStatus,
-      newValue: status,
-      blockchainTxId: chainTxId || undefined,
-      metadata: { bookingId, status, ledgerStatus, blockchainTxId: chainTxId || null },
-    }, `booking ${bookingId} ${status} for shipment ${shipmentID}`);
-    return true;
-  } catch (mirrorError: any) {
-    logger.warn(`[SHIPPING] Failed to mirror booking ${bookingId} status ${status} to its shipment: ${mirrorError.message}`);
-    return false;
-  }
-}
-
-/**
- * Live-refresh emit for a booking lifecycle move (2026-11-19).
- * Booking create / load / depart / arrive / deliver / bill-of-lading
- * previously emitted nothing, so another Shipping (or ECTA) user never
- * heard about them live. Same type and audience shape as the generic
- * shipment_status_updated emit (PUT /shipments/:shipmentID/status),
- * plus ECTA, which loads the shipment list and already receives
- * shipment_created. Best-effort: a booking with no linked shipment
- * simply has nothing to emit about, and a failed lookup never fails
- * the request (emitWorkflowEvent itself never throws either).
- */
-async function emitBookingShipmentStatus(
-  bookingId: string,
-  status: string,
-  actionLabel: string,
-): Promise<void> {
-  try {
-    const booking = await dbService.get(
-      'SELECT shipment_id FROM shipping_bookings WHERE booking_id = $1',
-      [bookingId],
-    );
-    const shipmentID = (booking as any)?.shipment_id as string | undefined;
-    if (!shipmentID) return;
-    await notificationService.emitWorkflowEvent({
-      type: 'shipment_status_updated',
-      title: `Shipment ${shipmentID} is now ${status}`,
-      message: `${actionLabel} for shipment ${shipmentID} (booking ${bookingId}, status ${status}).`,
-      entityType: 'shipment', entityId: shipmentID, severity: 'info',
-      roles: ['SHIPPING', 'ECTA'],
-      actionUrl: '/portals/exporter?tab=shipments',
-      actionUrls: { SHIPPING: '/portals/shipping?tab=shipments' },
-    });
-  } catch (emitError: any) {
-    logger.warn(`[SHIPPING] Failed to emit live-refresh event for booking ${bookingId} -> ${status}: ${emitError.message}`);
-  }
-}
-
 /**
  * GET /api/v1/shipping/shipments
  * Get all shipments with optional status filtering
@@ -284,7 +114,16 @@ router.get('/shipments', authMiddleware, async (req: Request, res: Response) => 
       status: shipment.status,
       origin: shipment.origin || 'ADDIS_ABABA',
       destination: shipment.destination || 'DJIBOUTI',
+      // The booking form consumes the saved port under an explicit port
+      // field. Older shipping workflow rows stored the entered discharge
+      // port in `destination`, so expose both the canonical field and the
+      // original value instead of making the UI infer it from the country.
+      portOfLoading: shipment.port_of_loading || shipment.portOfLoading || shipment.origin || '',
+      portOfDischarge: shipment.port_of_discharge || shipment.portOfDischarge || shipment.destination || '',
+      destinationPort: shipment.destination_port || shipment.destinationPort || shipment.port_of_discharge || shipment.portOfDischarge || shipment.destination || '',
       carrier: shipment.carrier,
+      vesselName: shipment.vessel_name || shipment.vesselName || '',
+      containerType: shipment.container_type || shipment.containerType || '',
       bookingReference: shipment.booking_reference,
       estimatedDeparture: shipment.estimated_departure,
       actualDeparture: shipment.actual_departure,
@@ -366,7 +205,12 @@ router.get('/shipments/:shipmentId', authMiddleware, async (req: Request, res: R
       status: shipment.status,
       origin: shipment.origin || 'ADDIS_ABABA',
       destination: shipment.destination || 'DJIBOUTI',
+      portOfLoading: shipment.port_of_loading || shipment.portOfLoading || shipment.origin || '',
+      portOfDischarge: shipment.port_of_discharge || shipment.portOfDischarge || shipment.destination || '',
+      destinationPort: shipment.destination_port || shipment.destinationPort || shipment.port_of_discharge || shipment.portOfDischarge || shipment.destination || '',
       carrier: shipment.carrier,
+      vesselName: shipment.vessel_name || shipment.vesselName || '',
+      containerType: shipment.container_type || shipment.containerType || '',
       bookingReference: shipment.booking_reference,
       estimatedDeparture: shipment.estimated_departure,
       actualDeparture: shipment.actual_departure,
@@ -478,8 +322,8 @@ router.get('/bookings', authMiddleware, async (req: Request, res: Response) => {
       containerType: booking.container_type,
       numberOfContainers: booking.number_of_containers,
       specialInstructions: booking.special_instructions,
-      origin: booking.origin || 'ADDIS_ABABA',
-      destination: booking.destination || 'DJIBOUTI',
+      origin: booking.origin || '',
+      destination: booking.destination || '',
       estimatedDeparture: booking.estimated_departure,
       estimatedArrival: booking.estimated_arrival,
       bookingStatus: booking.status === 'CUSTOMS_CLEARED' ? 'CONFIRMED' : 'PENDING',
@@ -616,16 +460,17 @@ router.post('/bookings', authMiddleware,
     // so a missing/empty value used to leak the Postgres not-null
     // constraint as a 500 INTERNAL_ERROR. Fail fast with 400 instead.
     body('shipmentID').isString().withMessage('shipmentID must be a string').trim().notEmpty().withMessage('shipmentID is required'),
+    body('shippingLine').isString().withMessage('Shipping line must be a string').trim().notEmpty().withMessage('Shipping line is required'),
+    body('portOfLoading').isString().withMessage('Port of loading must be a string').trim().notEmpty().withMessage('Port of loading is required'),
+    body('portOfDischarge').isString().withMessage('Port of discharge must be a string').trim().notEmpty().withMessage('Port of discharge is required'),
     // bookingID is OPTIONAL (generated as BOOK-<Date.now()> when absent),
     // but a provided value must not be empty.
     body('bookingID').optional().isString().withMessage('bookingID must be a string').trim().notEmpty().withMessage('bookingID must not be empty'),
-    // numberOfContainers and the dates used to be written unchecked:
-    // "abc" containers threw a Postgres 22P02 (500) and a garbage date a
-    // 22008. The booking dialog sends none of these today, but the API
-    // is the backstop for direct callers.
+    // Container count and estimated arrival are optional carrier details;
+    // validate them when supplied so malformed values cannot reach Postgres.
     body('numberOfContainers').optional().isInt({ min: 1 }).withMessage('Number of containers must be a whole number of at least 1'),
-    body('containerType').optional().isIn(['DRY', 'REEFER', 'OPEN_TOP']).withMessage('Container type must be DRY, REEFER or OPEN_TOP'),
-    body('estimatedDepartureDate').optional().isISO8601().withMessage('Estimated departure date must be a valid date'),
+    body('containerType').isIn(['DRY', 'REEFER', 'OPEN_TOP']).withMessage('Container type must be DRY, REEFER or OPEN_TOP'),
+    body('estimatedDepartureDate').notEmpty().isISO8601().withMessage('A valid estimated departure date is required'),
     body('estimatedArrivalDate').optional().isISO8601().withMessage('Estimated arrival date must be a valid date'),
   ],
   validateRequest,
@@ -654,6 +499,24 @@ router.post('/bookings', authMiddleware,
     
     logger.info(`[SHIPPING] Creating booking: ${bookingID} for shipment: ${shipmentID}`);
 
+    const existingBooking = await dbService.get(
+      `SELECT booking_id, status FROM shipping_bookings
+        WHERE shipment_id = $1 AND status <> 'CANCELLED'
+        ORDER BY created_at DESC LIMIT 1`,
+      [shipmentID]
+    );
+    if (existingBooking) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'FREIGHT_BOOKING_ALREADY_EXISTS',
+          message: `Shipment ${shipmentID} already has booking ${existingBooking.booking_id} (${existingBooking.status}). Review that booking instead of creating a duplicate.`,
+          existingBooking: { bookingID: existingBooking.booking_id, status: existingBooking.status },
+        },
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     // Insert the booking into shipping_bookings (not shipments — the
     // old phantom-row shape). The request fields the old INSERT silently
     // dropped (exporterID, vesselName, voyageNumber, containerType,
@@ -671,13 +534,13 @@ router.post('/bookings', authMiddleware,
       // so this can never be null — never leak the NOT NULL constraint.
       shipmentID,
       exporterID || null,
-      shippingLine || 'Maersk Line',
+      shippingLine,
       vesselName || null,
       voyageNumber || null,
-      containerType || null,
+      containerType,
       numberOfContainers || null,
-      portOfLoading || 'Djibouti',
-      portOfDischarge || 'New York',
+      portOfLoading,
+      portOfDischarge,
       estimatedDepartureDate || null,
       estimatedArrivalDate || null,
       'BOOKED',
@@ -692,20 +555,10 @@ router.post('/bookings', authMiddleware,
     // there, so bookings were invisible in the portal. Mirror the booked
     // shipment to FREIGHT_BOOKED ONLY when the shipment's lifecycle and
     // transport mode support it (M2/M3):
-    //  - FROM-STATE: the audited SHIPMENT table
-    //    (api/src/utils/statusManager.ts) lists FREIGHT_BOOKED as a target
-    //    from CREATED and from CUSTOMS_CLEARED (leg2 #7 reconciliation:
-    //    the literal order is customs cleared → book freight, and the
-    //    book-freight route always allowed that move). Mirroring from
-    //    CUSTOMS_CLEARED used to destroy the exact state
-    //    StartLandTransport requires — the chaincode now accepts
-    //    FREIGHT_BOOKED there too (main.go), so a booked shipment can
-    //    still start land transport. Mirroring from DELIVERED (or any
-    //    later state) still moves the shipment backwards and stays
-    //    refused. The chaincode setter
-    //    (UpdateShipmentStatus, main.go:2104) has deliberately NO
-    //    from-state guard, so this API gate is the only thing stopping a
-    //    regressing chain write.
+    //  - FROM-STATE: only a ledger-confirmed CUSTOMS_CLEARED shipment
+    //    advances to FREIGHT_BOOKED. The chaincode enforces the same
+    //    edge. A carrier booking recorded after delivery remains a
+    //    booking record and does not rewrite the terminal shipment state.
     //  - TRANSPORT MODE: a freight booking is a sea-freight booking
     //    (vessel/voyage/container). An AIR shipment never takes
     //    FREIGHT_BOOKED — its air paperwork is the airway bill (LOADED).
@@ -713,12 +566,10 @@ router.post('/bookings', authMiddleware,
     //    Postgres transport_mode column is the migration-029 default
     //    'LAND_SEA' (the create-shipment insert never writes it), so it
     //    cannot tell SEA from AIR.
-    // The ledger is the source of truth for both checks (Postgres
-    // shipments.status is known-stale, O-1). When the ledger cannot be
-    // read, the Postgres status gates the PG mirror only; the chain write
-    // is skipped — never write to the chain from an unverified
-    // from-state. A skipped mirror never fails the booking: the booking
-    // row itself is still created (status BOOKED).
+    // The ledger is the source of truth for the lifecycle transition.
+    // When it cannot be read or the shipment is at another state, the
+    // booking record is retained as BOOKED and the response includes a
+    // warning; no shipment status is written to either store.
     let blockchainSynced = false;
     let blockchainWarning: string | null = null;
     // The chain write that moves the shipment to FREIGHT_BOOKED. Its
@@ -726,6 +577,7 @@ router.post('/bookings', authMiddleware,
     // BOOKING_* ledger doc — the chain state lives on the shipment
     // doc), so capture it for the response instead of dropping it.
     let bookingChainTxId: string | null = null;
+    let shipmentStatus: string | null = null;
     if (shipmentID) {
       // Ledger state first: status + transport mode (authoritative).
       let ledgerStatus: string | null = null;
@@ -754,71 +606,49 @@ router.post('/bookings', authMiddleware,
         logger.warn(`[SHIPPING] Postgres shipment lookup failed for ${shipmentID}: ${pgError.message}`);
       }
 
-      if (!ledgerStatus && !pgStatus) {
-        blockchainWarning = `Shipment ${shipmentID} was not found in PostgreSQL or on the ledger, so its status could not be moved to FREIGHT_BOOKED`;
+      const gateStatus = String(ledgerStatus || pgStatus || '').trim().toUpperCase();
+      shipmentStatus = ledgerStatus || pgStatus;
+      const isAir = ledgerMode ? ledgerMode.trim().toUpperCase() === 'AIR' : false;
+      if (!ledgerStatus) {
+        blockchainWarning = `Ledger status for shipment ${shipmentID} could not be verified, so no chain or shipment-mirror update was attempted`;
+        logger.warn(`[SHIPPING] ${blockchainWarning}`);
+      } else if (isAir) {
+        blockchainWarning = `Shipment ${shipmentID} uses air transport; a sea freight booking cannot advance its shipment status`;
+        logger.warn(`[SHIPPING] ${blockchainWarning}`);
+      } else if (gateStatus !== 'CUSTOMS_CLEARED') {
+        blockchainWarning = `Shipment ${shipmentID} is ${gateStatus || 'unknown'}; freight can only be booked after customs clearance`;
         logger.warn(`[SHIPPING] ${blockchainWarning}`);
       } else {
-        // Gate on the ledger status when known, else the Postgres status.
-        // statusManager.validateTransition is fail-closed: FREIGHT_BOOKED
-        // is reachable from CREATED (book early) and from CUSTOMS_CLEARED
-        // (book after clearance — the literal order; leg2 #7). The old
-        // gate allowed CREATED only, so a booking after customs clearance
-        // silently skipped the mirror while the book-freight route moved
-        // the same shipment — the two paths now agree. (Moving
-        // CUSTOMS_CLEARED → FREIGHT_BOOKED used to strand land transport;
-        // StartLandTransport now accepts FREIGHT_BOOKED, see main.go.)
-        const gateStatus = (ledgerStatus || pgStatus) as string;
-        const isAir = ledgerMode ? ledgerMode.trim().toUpperCase() === 'AIR' : false;
-        const mayMirror = !isAir && statusManager.validateTransition('SHIPMENT', gateStatus, 'FREIGHT_BOOKED');
-        if (!mayMirror) {
-          const reason = isAir
-            ? 'transport mode is AIR (a sea-freight booking does not apply to air shipments)'
-            : `status is ${gateStatus} (FREIGHT_BOOKED is only mirrored from CREATED or CUSTOMS_CLEARED)`;
-          blockchainWarning = `Shipment ${shipmentID} ${reason}, so its status was left unchanged; the booking itself was still recorded`;
-          logger.warn(`[SHIPPING] ${blockchainWarning}`);
-        } else {
-          // PG mirror, guarded in the UPDATE as well as in code, so a
-          // concurrent status change cannot reintroduce the regression.
-          try {
-            const updated = await dbService.run(
+        try {
+          await fabricService.connectAsOrg('ShippingMSP');
+          const chainResult = await fabricService.updateShipmentStatus(shipmentID, 'FREIGHT_BOOKED');
+          blockchainSynced = !!chainResult?.success;
+          if (!blockchainSynced) {
+            blockchainWarning = `Chaincode status update did not succeed: ${chainResult?.error || 'unknown error'}`;
+            logger.warn(`[SHIPPING] ${blockchainWarning}`);
+          } else {
+            bookingChainTxId = chainResult?.txId || null;
+            const mirrored = await dbService.run(
               `UPDATE shipments
                SET status = 'FREIGHT_BOOKED', updated_at = NOW()
                WHERE shipment_id = $1 AND status IN ('CREATED', 'CUSTOMS_CLEARED')`,
               [shipmentID]
             );
-            if ((updated as any)?.rowCount === 0) {
-              blockchainWarning = `Shipment ${shipmentID} left CREATED/CUSTOMS_CLEARED before the mirror ran, so its Postgres status was not moved to FREIGHT_BOOKED`;
-              logger.warn(`[SHIPPING] ${blockchainWarning}`);
-            }
-          } catch (statusError: any) {
-            blockchainWarning = `Failed to move shipment ${shipmentID} to FREIGHT_BOOKED: ${statusError.message}`;
-            logger.warn(`[SHIPPING] ${blockchainWarning}`);
-          }
-          // Chain mirror — ONLY from a verified ledger from-state. If the
-          // ledger could not be read, no chain write happens at all.
-          if (ledgerStatus) {
-            try {
-              const chainResult = await fabricService.updateShipmentStatus(shipmentID, 'FREIGHT_BOOKED');
-              blockchainSynced = !!chainResult?.success;
-              if (blockchainSynced) {
-                bookingChainTxId = chainResult?.txId || null;
-                // The shipment moved on-chain: drop its cached GET entry.
-                try {
-                  const { CacheInvalidation } = await import('../services/blockchainCacheService');
-                  CacheInvalidation.shipment(shipmentID);
-                } catch { /* best-effort */ }
-              } else {
-                blockchainWarning = `Chaincode status update did not succeed: ${chainResult?.error || 'unknown error'}`;
+            if ((mirrored as any)?.rowCount === 0) {
+              const currentMirror = await dbService.get('SELECT status FROM shipments WHERE shipment_id = $1', [shipmentID]);
+              if (String(currentMirror?.status || '').toUpperCase() !== 'FREIGHT_BOOKED') {
+                blockchainWarning = `Shipment ${shipmentID} advanced on Fabric, but its PostgreSQL mirror is already at ${currentMirror?.status || 'an unknown state'} and was left unchanged`;
                 logger.warn(`[SHIPPING] ${blockchainWarning}`);
               }
-            } catch (chainError: any) {
-              blockchainWarning = `Fabric unavailable, shipment status mirrored in PostgreSQL only: ${chainError.message}`;
-              logger.warn(`[SHIPPING] ${blockchainWarning}`);
             }
-          } else {
-            blockchainWarning = `Ledger status for shipment ${shipmentID} could not be verified, so no chaincode status update was attempted`;
-            logger.warn(`[SHIPPING] ${blockchainWarning}`);
+            try {
+              const { CacheInvalidation } = await import('../services/blockchainCacheService');
+              CacheInvalidation.shipment(shipmentID);
+            } catch { /* best-effort */ }
           }
+        } catch (chainError: any) {
+          blockchainWarning = `Fabric freight booking failed; the shipment status was not changed in PostgreSQL: ${chainError.message}`;
+          logger.warn(`[SHIPPING] ${blockchainWarning}`);
         }
       }
     } else {
@@ -837,17 +667,17 @@ router.post('/bookings', authMiddleware,
     }, `booking ${bookingID} create`);
 
 
-    // In-app notification (persisted feed + live WS broadcast).
-    // Booking creation previously emitted nothing. The linked
-    // shipment's status moves to FREIGHT_BOOKED, so this is a
-    // shipment_status_updated for that shipment (same audience shape
-    // as the generic status emit, plus ECTA).
+    // In-app notification (persisted feed + live WS broadcast). A
+    // post-delivery booking is a logistics record only; do not claim the
+    // terminal shipment moved back to FREIGHT_BOOKED.
     if (shipmentID) {
       await notificationService.emitWorkflowEvent({
-        type: 'shipment_status_updated',
-        title: `Freight booked for shipment ${shipmentID}`,
-        message: `Freight booked for shipment ${shipmentID} (booking ${bookingID}, status FREIGHT_BOOKED).`,
-        entityType: 'shipment', entityId: shipmentID, severity: 'info',
+        type: blockchainSynced ? 'shipment_status_updated' : 'freight_booking_recorded',
+        title: blockchainSynced ? `Freight booked for shipment ${shipmentID}` : `Freight booking recorded for shipment ${shipmentID}`,
+        message: blockchainSynced
+          ? `Freight booking ${bookingID} advanced shipment ${shipmentID} to FREIGHT_BOOKED.`
+          : `Freight booking ${bookingID} was saved. Shipment ${shipmentID} remains ${shipmentStatus || 'at its current ledger state'}; no lifecycle transition was recorded.`,
+        entityType: 'shipment', entityId: shipmentID, severity: blockchainSynced ? 'info' : 'warning',
         roles: ['SHIPPING', 'ECTA'],
         actionUrl: '/portals/exporter?tab=shipments',
         actionUrls: { SHIPPING: '/portals/shipping?tab=shipments' },
@@ -866,6 +696,7 @@ router.post('/bookings', authMiddleware,
         portOfLoading,
         portOfDischarge,
         blockchainSynced,
+        shipmentStatus,
         // txId in both places, matching the release-endpoint pattern:
         // top-level for the caller, under data for readers that only
         // look there. Previously neither carried it.
@@ -894,581 +725,43 @@ router.post('/bookings', authMiddleware,
  * Record cargo loading
  */
 router.post('/bookings/:bookingId/load', authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'), async (req: Request, res: Response) => {
-  try {
-    const { bookingId } = req.params;
-    const { loadingDate, containerNumbers, sealNumbers, loadedBy } = req.body;
-
-    logger.info(`[SHIPPING] Recording cargo loading for booking: ${bookingId}`);
-
-    // Update the booking row's status to LOADED
-    const updated = await dbService.run(`
-      UPDATE shipping_bookings
-      SET status = $1,
-          container_number = $2,
-          seal_number = $3,
-          updated_at = NOW()
-      WHERE booking_id = $4
-    `, [
-      'LOADED',
-      Array.isArray(containerNumbers) ? containerNumbers.join(',') : containerNumbers,
-      Array.isArray(sealNumbers) ? sealNumbers.join(',') : sealNumbers,
-      bookingId
-    ]);
-
-    if ((updated as any)?.rowCount === 0) {
-      return res.status(404).json({
-        success: false,
-        error: {
-          code: 'NOT_FOUND',
-          message: 'Booking not found'
-        },
-        timestamp: new Date().toISOString()
-      });
-    }
-
-    // Mirror onto the real shipment row (see mirrorBookingStatusToShipment).
-    await mirrorBookingStatusToShipment(bookingId, 'LOADED', [
-      ['container_number', Array.isArray(containerNumbers) ? containerNumbers.join(',') : containerNumbers],
-      ['seal_number', Array.isArray(sealNumbers) ? sealNumbers.join(',') : sealNumbers],
-    ], (req as any).user);
-
-    logger.info(`[SHIPPING] ✅ Cargo loaded for booking: ${bookingId}`);
-    await emitBookingShipmentStatus(bookingId, 'LOADED', 'Cargo loaded');
-
-    res.json({
-      success: true,
-      data: {
-        bookingId,
-        status: 'LOADED',
-        loadingDate,
-        containerNumbers,
-        sealNumbers
-      },
-      timestamp: new Date().toISOString()
-    });
-
-  } catch (error: any) {
-    logger.error('[SHIPPING] Error recording cargo loading:', error);
-    res.status(500).json({
+  requireRole('SHIPPING', 'SHIPPING_ADMIN'), (_req: Request, res: Response) =>
+    res.status(410).json({
       success: false,
       error: {
-        code: 'INTERNAL_ERROR',
-        message: error.message || 'Failed to record cargo loading'
+        code: 'DEDICATED_SHIPMENT_ACTION_REQUIRED',
+        message: 'Legacy booking status actions are disabled. Advance the linked shipment through its dedicated land-transport, port, vessel, transit, and delivery actions.',
       },
-      timestamp: new Date().toISOString()
-    });
-  }
-});
+      timestamp: new Date().toISOString(),
+    })
+  );
 
-/**
- * POST /api/v1/shipping/bookings/:bookingId/depart
- * Record vessel departure
- */
 router.post('/bookings/:bookingId/depart', authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'), async (req: Request, res: Response) => {
-  try {
-    const { bookingId } = req.params;
-    const { departureDate, actualDepartureTime } = req.body;
-
-    logger.info(`[SHIPPING] Recording vessel departure for booking: ${bookingId}`);
-
-    // Update the booking row's status to IN_TRANSIT
-    const updated = await dbService.run(`
-      UPDATE shipping_bookings
-      SET status = $1,
-          actual_departure = $2,
-          updated_at = NOW()
-      WHERE booking_id = $3
-    `, [
-      'IN_TRANSIT',
-      departureDate || new Date().toISOString().split('T')[0],
-      bookingId
-    ]);
-
-    if ((updated as any)?.rowCount === 0) {
-      return res.status(404).json({
-        success: false,
-        error: {
-          code: 'NOT_FOUND',
-          message: 'Booking not found'
-        },
-        timestamp: new Date().toISOString()
-      });
-    }
-
-    // Mirror onto the real shipment row (see mirrorBookingStatusToShipment).
-    await mirrorBookingStatusToShipment(bookingId, 'IN_TRANSIT', [
-      ['actual_departure', departureDate || new Date().toISOString().split('T')[0]],
-    ], (req as any).user);
-
-    logger.info(`[SHIPPING] ✅ Vessel departed for booking: ${bookingId}`);
-    await emitBookingShipmentStatus(bookingId, 'IN_TRANSIT', 'Vessel departed');
-
-    res.json({
-      success: true,
-      data: {
-        bookingId,
-        status: 'IN_TRANSIT',
-        departureDate,
-        actualDepartureTime
-      },
-      timestamp: new Date().toISOString()
-    });
-
-  } catch (error: any) {
-    logger.error('[SHIPPING] Error recording vessel departure:', error);
-    res.status(500).json({
+  requireRole('SHIPPING', 'SHIPPING_ADMIN'), (_req: Request, res: Response) =>
+    res.status(410).json({
       success: false,
-      error: {
-        code: 'INTERNAL_ERROR',
-        message: error.message || 'Failed to record vessel departure'
-      },
-      timestamp: new Date().toISOString()
-    });
-  }
-});
+      error: { code: 'DEDICATED_SHIPMENT_ACTION_REQUIRED', message: 'Record vessel departure through the linked shipment workflow so Fabric, the database mirror, and audit history advance together.' },
+      timestamp: new Date().toISOString(),
+    })
+  );
 
-/**
- * POST /api/v1/shipping/bookings/:bookingId/arrive
- * Record vessel arrival
- */
 router.post('/bookings/:bookingId/arrive', authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'), async (req: Request, res: Response) => {
-  try {
-    const { bookingId } = req.params;
-    const { arrivalDate, actualArrivalTime } = req.body;
-
-    logger.info(`[SHIPPING] Recording vessel arrival for booking: ${bookingId}`);
-
-    // Update the booking row's status to ARRIVED
-    const updated = await dbService.run(`
-      UPDATE shipping_bookings
-      SET status = $1,
-          actual_arrival = $2,
-          updated_at = NOW()
-      WHERE booking_id = $3
-    `, [
-      'ARRIVED',
-      arrivalDate || new Date().toISOString().split('T')[0],
-      bookingId
-    ]);
-
-    if ((updated as any)?.rowCount === 0) {
-      return res.status(404).json({
-        success: false,
-        error: {
-          code: 'NOT_FOUND',
-          message: 'Booking not found'
-        },
-        timestamp: new Date().toISOString()
-      });
-    }
-
-    // Mirror onto the real shipment row (see mirrorBookingStatusToShipment).
-    await mirrorBookingStatusToShipment(bookingId, 'ARRIVED', [
-      ['actual_arrival', arrivalDate || new Date().toISOString().split('T')[0]],
-    ], (req as any).user);
-
-    logger.info(`[SHIPPING] ✅ Vessel arrived for booking: ${bookingId}`);
-    await emitBookingShipmentStatus(bookingId, 'ARRIVED', 'Vessel arrived');
-
-    res.json({
-      success: true,
-      data: {
-        bookingId,
-        status: 'ARRIVED',
-        arrivalDate,
-        actualArrivalTime
-      },
-      timestamp: new Date().toISOString()
-    });
-
-  } catch (error: any) {
-    logger.error('[SHIPPING] Error recording vessel arrival:', error);
-    res.status(500).json({
+  requireRole('SHIPPING', 'SHIPPING_ADMIN'), (_req: Request, res: Response) =>
+    res.status(410).json({
       success: false,
-      error: {
-        code: 'INTERNAL_ERROR',
-        message: error.message || 'Failed to record vessel arrival'
-      },
-      timestamp: new Date().toISOString()
-    });
-  }
-});
+      error: { code: 'DEDICATED_SHIPMENT_ACTION_REQUIRED', message: 'Record destination arrival through the linked shipment workflow so Fabric, the database mirror, and audit history advance together.' },
+      timestamp: new Date().toISOString(),
+    })
+  );
 
-/**
- * POST /api/v1/shipping/bookings/:bookingId/deliver
- * Record cargo delivery
- */
 router.post('/bookings/:bookingId/deliver', authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'), async (req: Request, res: Response) => {
-  try {
-    const { bookingId } = req.params;
-    const { deliveryDate, receivedBy, deliveryNotes } = req.body;
-
-    logger.info(`[SHIPPING] Recording cargo delivery for booking: ${bookingId}`);
-
-    // Update the booking row's status to DELIVERED
-    const updated = await dbService.run(`
-      UPDATE shipping_bookings
-      SET status = $1,
-          delivery_date = $2,
-          updated_at = NOW()
-      WHERE booking_id = $3
-    `, [
-      'DELIVERED',
-      deliveryDate || new Date().toISOString().split('T')[0],
-      bookingId
-    ]);
-
-    if ((updated as any)?.rowCount === 0) {
-      return res.status(404).json({
-        success: false,
-        error: {
-          code: 'NOT_FOUND',
-          message: 'Booking not found'
-        },
-        timestamp: new Date().toISOString()
-      });
-    }
-
-    // Mirror onto the real shipment row (see mirrorBookingStatusToShipment).
-    await mirrorBookingStatusToShipment(bookingId, 'DELIVERED', [
-      ['delivery_date', deliveryDate || new Date().toISOString().split('T')[0]],
-    ], (req as any).user);
-
-    logger.info(`[SHIPPING] ✅ Cargo delivered for booking: ${bookingId}`);
-    await emitBookingShipmentStatus(bookingId, 'DELIVERED', 'Cargo delivered');
-
-    res.json({
-      success: true,
-      data: {
-        bookingId,
-        status: 'DELIVERED',
-        deliveryDate,
-        receivedBy,
-        deliveryNotes
-      },
-      timestamp: new Date().toISOString()
-    });
-
-  } catch (error: any) {
-    logger.error('[SHIPPING] Error recording cargo delivery:', error);
-    res.status(500).json({
+  requireRole('SHIPPING', 'SHIPPING_ADMIN'), (_req: Request, res: Response) =>
+    res.status(410).json({
       success: false,
-      error: {
-        code: 'INTERNAL_ERROR',
-        message: error.message || 'Failed to record cargo delivery'
-      },
-      timestamp: new Date().toISOString()
-    });
-  }
-});
-
-// ==================== ADVANCED SHIPPING OPERATIONS ====================
-
-/**
- * POST /api/v1/shipping/bookings/:bookingId/bill-of-lading/issue
- * Issue Bill of Lading (various types)
- * Types: NEGOTIABLE, NON_NEGOTIABLE, SEA_WAYBILL, MASTER_BL, HOUSE_BL
- */
-router.post('/bookings/:bookingId/bill-of-lading/issue',
-  authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
-  [
-    param('bookingId').notEmpty().withMessage('Booking ID is required'),
-    body('blNumber').notEmpty().withMessage('B/L number is required'),
-    body('blType').isIn(['NEGOTIABLE', 'NON_NEGOTIABLE', 'SEA_WAYBILL', 'MASTER_BL', 'HOUSE_BL']).withMessage('Invalid B/L type'),
-    body('shipper').notEmpty().withMessage('Shipper is required'),
-    body('consignee').notEmpty().withMessage('Consignee is required'),
-  ],
-  validateRequest,
-  async (req: Request, res: Response) => {
-    try {
-      const { bookingId } = req.params;
-      const {
-        blNumber,
-        blType,
-        shipper,
-        consignee,
-        notifyParty,
-        portOfLoading,
-        portOfDischarge,
-        vesselName,
-        voyageNumber,
-        containerNumbers,
-        sealNumbers,
-        cargoDescription,
-        packageCount,
-        grossWeight,
-        measurement,
-        freightTerms,
-        numberOfOriginals,
-        issuedAt,
-        issueDate,
-        onBoardDate
-      } = req.body;
-      const user = (req as any).user;
-
-      logger.info(`[SHIPPING] Issuing ${blType} Bill of Lading: ${blNumber}`);
-
-      // A bill of lading must reference a real booking: bookings live in
-      // PostgreSQL (shipping_bookings) — there is no booking object on the
-      // ledger (booking-create only mirrors the linked shipment's status
-      // on-chain). The B/L itself is recorded on the LEDGER first
-      // (F3, leg2 — RecordBillOfLading, signed by ShippingMSP) and
-      // mirrored to PG (bills_of_lading) only after the chain write
-      // commits; the old code inserted the PG row only, so the ledger
-      // shipment's billOfLadingNo stayed "" and there was no signature.
-      // Unknown booking -> 404, never issue.
-      const booking = await dbService.get(
-        'SELECT booking_id, shipment_id, vessel_name, origin, destination FROM shipping_bookings WHERE booking_id = $1',
-        [bookingId]
-      );
-      if (!booking) {
-        return res.status(404).json({
-          success: false,
-          error: { code: 'BOOKING_NOT_FOUND', message: 'Booking not found' },
-          timestamp: new Date().toISOString()
-        });
-      }
-      const shipmentId = (booking as any).shipment_id as string;
-
-      const effVessel = vesselName || (booking as any).vessel_name || '';
-      const effPortOfLoading = portOfLoading || (booking as any).origin || '';
-      const effPortOfDischarge = portOfDischarge || (booking as any).destination || '';
-      const effArrival = onBoardDate || issueDate || new Date().toISOString();
-
-      // Recover the split-commit case where Fabric accepted the B/L but
-      // PostgreSQL rejected its mirror. Reuse only an exact ledger record.
-      let alreadyRecordedOnLedger = false;
-      let existingBlMirror: any = null;
-      try {
-        const ledgerRead = await fabricService.queryChaincode('ReadShipment', [shipmentId]);
-        if (ledgerRead?.success && ledgerRead.data) {
-          const ledgerShipment = ledgerRead.data as any;
-          const ledgerBlNumber = ledgerShipment.billOfLadingNo || ledgerShipment.BillOfLadingNo || '';
-          if (ledgerBlNumber === blNumber) {
-            const ledgerFields: Array<[string, unknown, unknown]> = [
-              ['shipmentId', ledgerShipment.shipmentId || ledgerShipment.ShipmentID, shipmentId],
-              ['vesselName', ledgerShipment.vesselName || ledgerShipment.VesselName, effVessel],
-              ['departurePort', ledgerShipment.departurePort || ledgerShipment.DeparturePort, effPortOfLoading],
-              ['destinationPort', ledgerShipment.destinationPort || ledgerShipment.DestinationPort, effPortOfDischarge],
-            ];
-            const mismatches = ledgerFields
-              .filter(([, actual, expected]) => actual !== expected)
-              .map(([field, actual, expected]) => `${field}: ledger=${String(actual)}, request=${String(expected)}`);
-            if (mismatches.length > 0) {
-              return res.status(409).json({
-                success: false,
-                error: {
-                  code: 'BILL_OF_LADING_CONFLICT',
-                  message: `Bill of Lading ${blNumber} already exists on Fabric with different data`,
-                  details: mismatches,
-                },
-                timestamp: new Date().toISOString()
-              });
-            }
-            alreadyRecordedOnLedger = true;
-            existingBlMirror = await dbService.get(
-              'SELECT bl_id, bl_number, booking_id, bl_type, shipper, consignee FROM bills_of_lading WHERE bl_number = $1',
-              [blNumber]
-            );
-            if (existingBlMirror) {
-              const mirrorFields: Array<[string, unknown, unknown]> = [
-                ['bl_number', existingBlMirror.bl_number, blNumber],
-                ['booking_id', existingBlMirror.booking_id, bookingId],
-                ['bl_type', existingBlMirror.bl_type, blType],
-                ['shipper', existingBlMirror.shipper, shipper],
-                ['consignee', existingBlMirror.consignee, consignee],
-              ];
-              const mirrorMismatches = mirrorFields
-                .filter(([, actual, expected]) => actual !== expected)
-                .map(([field, actual, expected]) => `${field}: database=${String(actual)}, request=${String(expected)}`);
-              if (mirrorMismatches.length > 0) {
-                return res.status(409).json({
-                  success: false,
-                  error: {
-                    code: 'BILL_OF_LADING_CONFLICT',
-                    message: `Bill of Lading ${blNumber} already exists in PostgreSQL with different data`,
-                    details: mirrorMismatches,
-                  },
-                  timestamp: new Date().toISOString()
-                });
-              }
-            }
-          }
-        }
-      } catch (ledgerReadError: any) {
-        logger.warn(`[SHIPPING] Could not preflight existing B/L ${blNumber} on ledger; normal shipment gate will run:`, ledgerReadError?.message || ledgerReadError);
-      }
-
-      // F3 (leg2): the linked shipment must be in a loadable state —
-      // 404 when it does not exist, 400 when its state does not allow
-      // loading. Nothing is written on a refusal.
-      if (!alreadyRecordedOnLedger) {
-        const blGate = await shipmentService.assertBillOfLadingAllowed(shipmentId);
-        if (!blGate.ok) {
-          const status = blGate.code === 'SHIPMENT_NOT_FOUND' ? 404
-            : blGate.code === 'SHIPMENT_VERIFY_UNAVAILABLE' ? 503 : 400;
-          return res.status(status).json({
-            success: false,
-            error: { code: blGate.code, message: blGate.message },
-            timestamp: new Date().toISOString()
-          });
-        }
-      }
-
-      // Ledger-first: RecordBillOfLading sets billOfLadingNo and LOADED
-      // on-chain under the endorsement policy. Vessel / ports come from
-      // the request body when supplied and fall back to the booking row
-      // (the old code hand-typed them in the body and never checked
-      // them against the booking — a mismatch was not caught); the
-      // estimated arrival falls back to the on-board / issue date.
-      // The resolved values are used for the chain call AND the PG
-      // mirror below, so an omitted vessel/port can never leave a
-      // committed chain write with a failed PG insert behind it.
-      // A failed chain call returns 503 and writes no PG row.
-      let chainTxId: string | null = null;
-      if (!alreadyRecordedOnLedger) {
-      try {
-        await fabricService.connectAsOrg('ShippingMSP');
-        const chainResult = await fabricService.invokeChaincode('RecordBillOfLading', [
-          shipmentId,
-          blNumber,
-          effVessel,
-          effPortOfLoading,
-          effPortOfDischarge,
-          effArrival,
-          '',
-        ]);
-        if (!chainResult?.success) {
-          throw new Error(chainResult?.error || 'Chaincode call did not succeed');
-        }
-        chainTxId = chainResult.txId || null;
-      } catch (chainErr: any) {
-        const message = chainErr?.message || 'Chaincode call failed';
-        logger.error(`❌ [SHIPPING] Failed to record B/L ${blNumber} on the ledger for shipment ${shipmentId}: ${message}`);
-        return res.status(503).json({
-          success: false,
-          error: {
-            code: 'BILL_OF_LADING_FAILED',
-            message: `Bill of Lading ${blNumber} could not be recorded on the ledger: ${message}. No B/L was issued.`,
-          },
-          timestamp: new Date().toISOString(),
-        });
-      }
-
-      }
-
-      const blId = existingBlMirror?.bl_id || `BL-${Date.now()}`;
-
-      // Store in database — only after the ledger write committed.
-      // Mirror the shipment to LOADED in PG (the chaincode already set
-      // it on-chain); the mirror never fails the issuance.
-      if (!existingBlMirror) await dbService.run(`
-        INSERT INTO bills_of_lading (
-          bl_id, bl_number, bl_type, booking_id, shipper, consignee,
-          notify_party, port_of_loading, port_of_discharge, vessel_name,
-          voyage_number, container_numbers, seal_numbers, cargo_description,
-          package_count, gross_weight, measurement, freight_terms,
-          number_of_originals, issued_at, issue_date, on_board_date,
-          issued_by, status, created_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, CURRENT_TIMESTAMP)
-      `, [
-        blId,
-        blNumber,
-        blType,
-        bookingId,
-        shipper,
-        consignee,
-        notifyParty || '',
-        effPortOfLoading,
-        effPortOfDischarge,
-        effVessel,
-        voyageNumber || '',
-        Array.isArray(containerNumbers) ? containerNumbers.join(',') : containerNumbers || '',
-        Array.isArray(sealNumbers) ? sealNumbers.join(',') : sealNumbers || '',
-        cargoDescription,
-        packageCount || 0,
-        grossWeight || 0,
-        measurement || 0,
-        freightTerms || 'PREPAID',
-        numberOfOriginals || 3,
-        issuedAt || 'Port of Loading',
-        issueDate || new Date().toISOString(),
-        onBoardDate || new Date().toISOString(),
-        user.username,
-        'ISSUED'
-      ]);
-
-      logger.info(`✅ [SHIPPING] Bill of Lading issued: ${blId} (${blType}), ledger tx ${chainTxId}`);
-      // Audit: this inline chain move never wrote an audit_trail row.
-      // Best-effort — a failed audit write must not fail the move.
-      if (!existingBlMirror) await logAuditBestEffort(req, {
-        entityType: 'SHIPMENT',
-        entityId: shipmentId,
-        action: 'RECORD_BILL_OF_LADING',
-        newValue: 'LOADED',
-        blockchainTxId: chainTxId || undefined,
-        metadata: { blId, blNumber, bookingId, blockchainTxId: chainTxId || null },
-      }, `shipment ${shipmentId} bill-of-lading via booking ${bookingId}`);
-
-
-      try {
-        await dbService.run(
-          `UPDATE shipments SET status = 'LOADED', updated_at = NOW() WHERE shipment_id = $1`,
-          [shipmentId]
-        );
-      } catch (mirrorErr: any) {
-        logger.warn(`[SHIPPING] Could not mirror shipment ${shipmentId} to LOADED in Postgres:`, mirrorErr);
-      }
-
-      // In-app notification (persisted feed + live WS broadcast).
-      // Issuing a bill of lading previously emitted nothing. Same
-      // type and audience shape as the generic shipment_status_updated
-      // emit, plus ECTA (see emitBookingShipmentStatus above).
-      if (!existingBlMirror) await notificationService.emitWorkflowEvent({
-        type: 'shipment_status_updated',
-        title: `Bill of Lading issued for shipment ${shipmentId}`,
-        message: `Bill of Lading ${blNumber} issued for shipment ${shipmentId} (booking ${bookingId}, status LOADED).`,
-        entityType: 'shipment', entityId: shipmentId, severity: 'info',
-        roles: ['SHIPPING', 'ECTA'],
-        actionUrl: '/portals/exporter?tab=shipments',
-        actionUrls: { SHIPPING: '/portals/shipping?tab=shipments' },
-      });
-
-      res.status(existingBlMirror ? 200 : 201).json({
-        success: true,
-        data: {
-          blId,
-          blNumber,
-          blType,
-          bookingId,
-          shipmentId,
-          shipper,
-          consignee,
-          status: 'ISSUED',
-          shipmentStatus: 'LOADED',
-          issueDate: issueDate || new Date().toISOString(),
-          numberOfOriginals: numberOfOriginals || 3
-        },
-        txId: chainTxId,
-        message: `${blType} Bill of Lading issued successfully`,
-        timestamp: new Date().toISOString()
-      });
-
-    } catch (error: any) {
-      logger.error('[SHIPPING] Error issuing Bill of Lading:', error);
-      res.status(500).json({
-        success: false,
-        error: { code: 'BL_ISSUE_FAILED', message: 'Failed to issue Bill of Lading' },
-        timestamp: new Date().toISOString()
-      });
-    }
-  }
-);
+      error: { code: 'DEDICATED_SHIPMENT_ACTION_REQUIRED', message: 'Complete delivery through the linked shipment workflow so post-delivery actions are initialized.' },
+      timestamp: new Date().toISOString(),
+    })
+  );
 
 /**
  * PUT /api/v1/shipping/bookings/:bookingId/amend

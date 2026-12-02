@@ -18,6 +18,8 @@ volumes:
   couchdb.shipping-data:
   postgres-data:
   redis-data:
+  ipfs-data:
+  ipfs-staging:
   cecbs-api-node-modules:
 
 services:
@@ -460,7 +462,7 @@ services:
     image: coffee-chaincode:1
     environment:
       - CHAINCODE_SERVER_ADDRESS=0.0.0.0:9999
-      - CORE_CHAINCODE_ID_NAME=coffee:0d90cf40a47e1127ecaae71c2b00a181f797ba5e8341af64a30c6bb80f20bb77
+      - CORE_CHAINCODE_ID_NAME=coffee:7eaa200e18d34486f2d21dac869b26f13c0874092abc000a7c8a2268fddefa1a
       - CHAINCODE_TLS_DISABLED=true
       - CHAINCODE_TLS_CERT_FILE=/certs/tls/server.crt
       - CHAINCODE_TLS_KEY_FILE=/certs/tls/server.key
@@ -489,8 +491,15 @@ services:
       - postgres-data:/var/lib/postgresql/data
     ports:
       - 5432:5432
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cecbs -d cecbs"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
     networks:
       - cecbs
+    restart: unless-stopped
 
   # Redis
   # Password is NOT hardcoded: set REDIS_PASSWORD in the environment (or a
@@ -507,6 +516,30 @@ services:
       - 6379:6379
     networks:
       - cecbs
+
+  # Local Kubo node for encrypted document storage. Keep the admin API and
+  # gateway bound to loopback on the host; the API container uses the private
+  # Compose network service name `ipfs`.
+  ipfs:
+    container_name: cecbs-ipfs
+    image: ipfs/kubo:v0.31.0
+    environment:
+      - IPFS_PROFILE=server
+    volumes:
+      - ipfs-staging:/export
+      - ipfs-data:/data/ipfs
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:5001:5001"
+    healthcheck:
+      test: ["CMD-SHELL", "ipfs id >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks:
+      - cecbs
+    restart: unless-stopped
 
   # CECBS API Gateway
   cecbs-api:
@@ -538,17 +571,32 @@ services:
       - COUCHDB_URL=http://couchdb.ecta:5984
       - COUCHDB_USERNAME=admin
       - COUCHDB_PASSWORD=adminpw
+      - USE_IPFS=true
+      - IPFS_HOST=ipfs
+      - IPFS_PORT=5001
     env_file:
       - ./api/.env.blockchain.fixed
+      - path: ./api/.env.ipfs
+        required: false
     depends_on:
-      - postgres
-      - peer0.ecta.cecbs.et
-      - peer0.ecx.cecbs.et
-      - peer0.banks.cecbs.et
-      - peer0.nbe.cecbs.et
-      - peer0.customs.cecbs.et
-      - peer0.shipping.cecbs.et
-      - orderer.cecbs.et
+      postgres:
+        condition: service_healthy
+      peer0.ecta.cecbs.et:
+        condition: service_started
+      peer0.ecx.cecbs.et:
+        condition: service_started
+      peer0.banks.cecbs.et:
+        condition: service_started
+      peer0.nbe.cecbs.et:
+        condition: service_started
+      peer0.customs.cecbs.et:
+        condition: service_started
+      peer0.shipping.cecbs.et:
+        condition: service_started
+      orderer.cecbs.et:
+        condition: service_started
+      ipfs:
+        condition: service_healthy
     networks:
       - cecbs
     restart: unless-stopped

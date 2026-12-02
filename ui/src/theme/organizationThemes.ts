@@ -1,7 +1,7 @@
 // Ethiopian Coffee Export Consortium Blockchain System (CECBS)
 // Organization-Specific Theme Configurations
 
-import { createTheme, ThemeOptions } from '@mui/material/styles';
+import { alpha, createTheme, ThemeOptions } from '@mui/material/styles';
 
 // Organization color palettes based on real Ethiopian institutions
 // Colors based on actual brand identities of Ethiopian organizations
@@ -440,7 +440,44 @@ export const createOrganizationTheme = (organization: keyof typeof organizationC
                 fontWeight: 700,
                 borderBottom: '2px solid #8B6F47',
               },
-            } : {}),
+            } : {
+              '& .MuiTableCell-head': {
+                backgroundColor: alpha(colors.primary, 0.08),
+                color: colors.dark,
+                fontWeight: 700,
+                borderBottom: `2px solid ${alpha(colors.primary, 0.24)}`,
+              },
+            }),
+          },
+        },
+      },
+      MuiTableContainer: {
+        styleOverrides: {
+          root: {
+            border: '1px solid #e0e0e0',
+            borderRadius: 8,
+            backgroundColor: '#ffffff',
+            overflowX: 'auto',
+          },
+        },
+      },
+      MuiTableCell: {
+        styleOverrides: {
+          root: {
+            padding: '12px 16px',
+            lineHeight: 1.4,
+            verticalAlign: 'middle',
+          },
+          head: {
+            fontSize: '0.75rem',
+            letterSpacing: '0.02em',
+            whiteSpace: 'nowrap',
+          },
+          body: {
+            fontSize: '0.8125rem',
+          },
+          sizeSmall: {
+            padding: '12px 16px',
           },
         },
       },

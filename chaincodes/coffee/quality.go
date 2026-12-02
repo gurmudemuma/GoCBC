@@ -102,6 +102,13 @@ type LaboratoryTestResults struct {
 // RequestInspection - Exporter requests quality inspection for shipment
 func (c *CoffeeContract) RequestInspection(ctx contractapi.TransactionContextInterface,
 	inspectionID, shipmentID, contractID, exporterID, scheduledDate string) error {
+	requesterMSP, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("RequestInspection: failed to get requester MSP ID: %w", err)
+	}
+	if requesterMSP != "ECTAMSP" {
+		return fmt.Errorf("RequestInspection: unauthorized - only ECTA may request shipment inspections, got: %s", requesterMSP)
+	}
 
 	// VALIDATION: IDs
 	if err := ValidateID(inspectionID, "inspectionID"); err != nil {
@@ -131,6 +138,13 @@ func (c *CoffeeContract) RequestInspection(ctx contractapi.TransactionContextInt
 		}
 		if !shipmentExists {
 			return fmt.Errorf("RequestInspection: shipment %s does not exist", shipmentID)
+		}
+		shipment, err := c.ReadShipment(ctx, shipmentID)
+		if err != nil {
+			return fmt.Errorf("RequestInspection: failed to read shipment: %w", err)
+		}
+		if shipment.Status != "CREATED" && shipment.Status != "FREIGHT_BOOKED" && shipment.Status != "PERMIT_ISSUED" {
+			return fmt.Errorf("RequestInspection: shipment must be CREATED, FREIGHT_BOOKED, or PERMIT_ISSUED; current status is %s", shipment.Status)
 		}
 	}
 
@@ -173,10 +187,8 @@ func (c *CoffeeContract) RequestInspection(ctx contractapi.TransactionContextInt
 
 	// Update shipment status when the shipment exists.
 	if shipmentID != "" {
-		err = c.UpdateShipmentStatus(ctx, shipmentID, "INSPECTION_PENDING")
-		if err != nil {
-			// Log but don't fail — inspection record is already saved
-			fmt.Printf("WARNING: failed to update shipment status: %v\n", err)
+		if err := c.updateShipmentStatusInternal(ctx, shipmentID, "INSPECTION_PENDING"); err != nil {
+			return fmt.Errorf("RequestInspection: could not advance shipment to INSPECTION_PENDING: %w", err)
 		}
 	}
 
@@ -440,6 +452,18 @@ func (c *CoffeeContract) ApproveQualityInspection(ctx contractapi.TransactionCon
 	if err != nil {
 		return fmt.Errorf("ApproveQualityInspection: failed to get MSP ID: %w", err)
 	}
+	if mspID != "ECTAMSP" {
+		return fmt.Errorf("ApproveQualityInspection: unauthorized - only ECTA may approve quality inspections, got: %s", mspID)
+	}
+	if inspection.ShipmentID != "" {
+		shipment, err := c.ReadShipment(ctx, inspection.ShipmentID)
+		if err != nil {
+			return fmt.Errorf("ApproveQualityInspection: failed to read shipment: %w", err)
+		}
+		if shipment.Status != "INSPECTION_PENDING" {
+			return fmt.Errorf("ApproveQualityInspection: linked shipment must be INSPECTION_PENDING, current status is %s", shipment.Status)
+		}
+	}
 
 	inspection.Status = "APPROVED"
 	inspection.ApprovedBy = approvedBy
@@ -470,11 +494,10 @@ func (c *CoffeeContract) ApproveQualityInspection(ctx contractapi.TransactionCon
 	// approval itself is already committed, so a failed shipment move
 	// is logged, not fatal.
 	if inspection.ShipmentID != "" {
-		if err := c.UpdateShipmentStatus(ctx, inspection.ShipmentID, "INSPECTION_COMPLETE"); err != nil {
-			fmt.Printf("ApproveQualityInspection: WARNING: failed to update shipment %s to INSPECTION_COMPLETE: %v\n", inspection.ShipmentID, err)
-		} else {
-			fmt.Printf("ApproveQualityInspection: Shipment %s status updated to INSPECTION_COMPLETE\n", inspection.ShipmentID)
+		if err := c.updateShipmentStatusInternal(ctx, inspection.ShipmentID, "INSPECTION_COMPLETE"); err != nil {
+			return fmt.Errorf("ApproveQualityInspection: could not advance shipment to INSPECTION_COMPLETE: %w", err)
 		}
+		fmt.Printf("ApproveQualityInspection: Shipment %s status updated to INSPECTION_COMPLETE\n", inspection.ShipmentID)
 	}
 
 	changes := []FieldChange{

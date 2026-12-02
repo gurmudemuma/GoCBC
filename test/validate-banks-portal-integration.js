@@ -1,6 +1,6 @@
 /**
  * Banks Portal Integration Validation Script
- * Validates that Tab 8 (LC Settlements) is properly integrated
+ * Validates the current LC Settlements status view and canonical workflow ownership
  * 
  * Run: node test/validate-banks-portal-integration.js
  */
@@ -64,7 +64,7 @@ if (fs.existsSync(banksPortalPath)) {
     fail('deliveredShipments state NOT found');
   }
   
-  // Test 4: Check for Tab 8 definition
+  // Test 4: Check for the current LC Settlements tab definition
   console.log('\n📑 TAB STRUCTURE CHECKS\n');
   if (content.includes('LC Settlements') || content.includes('LC Settlement')) {
     pass('LC Settlements tab label found');
@@ -72,12 +72,11 @@ if (fs.existsSync(banksPortalPath)) {
     fail('LC Settlements tab label NOT found');
   }
   
-  // Test 5: Check for tab index 8
-  const tabMatches = content.match(/value=\{(\d+)\}/g);
-  if (tabMatches && tabMatches.some(m => m.includes('8'))) {
-    pass('Tab index 8 exists');
+  // Test 5: LC Settlements is Banks content tab 5 (navigate by label in the UI).
+  if (content.includes('tabIndex: 5') && content.includes('activeTab === 5')) {
+    pass('LC Settlements is wired at content tab 5');
   } else {
-    fail('Tab index 8 NOT found');
+    fail('LC Settlements wiring at content tab 5 NOT found');
   }
   
   // Test 6: Check for PostDeliveryWorkflowPanel usage
@@ -169,7 +168,7 @@ if (fs.existsSync(banksPortalPath)) {
 
 // Test 13: Check PostDeliveryWorkflowPanel component exists
 console.log('\n🧩 DEPENDENCY CHECKS\n');
-const panelPath = path.join(__dirname, '..', 'ui', 'src', 'components', 'PostDeliveryWorkflowPanel.tsx');
+const panelPath = path.join(__dirname, '..', 'ui', 'src', 'components', 'shared', 'PostDeliveryWorkflowPanel.tsx');
 if (fs.existsSync(panelPath)) {
   pass('PostDeliveryWorkflowPanel.tsx exists');
 } else {
@@ -178,7 +177,7 @@ if (fs.existsSync(panelPath)) {
 
 // Test 14: Check API routes exist
 console.log('\n🌐 API ENDPOINT CHECKS\n');
-const postDeliveryRoutePath = path.join(__dirname, '..', 'api', 'src', 'routes', 'postDelivery.ts');
+const postDeliveryRoutePath = path.join(__dirname, '..', 'api', 'src', 'routes', 'postDeliveryWorkflow.ts');
 if (fs.existsSync(postDeliveryRoutePath)) {
   pass('Post-delivery API routes exist');
 } else {
@@ -187,7 +186,7 @@ if (fs.existsSync(postDeliveryRoutePath)) {
 
 // Test 15: Check documentation
 console.log('\n📖 DOCUMENTATION CHECKS\n');
-const docPath = path.join(__dirname, '..', 'POST-DELIVERY-WORKFLOW-INTEGRATION-COMPLETE.md');
+const docPath = path.join(__dirname, '..', 'Docs', 'CANONICAL-LC-PAYMENT-WORKFLOW.md');
 if (fs.existsSync(docPath)) {
   pass('Integration documentation exists');
 } else {
@@ -195,7 +194,7 @@ if (fs.existsSync(docPath)) {
 }
 
 // Test 16: Check test plan
-const testPlanPath = path.join(__dirname, '..', 'BANKS-PORTAL-COMPREHENSIVE-TEST-PLAN.md');
+const testPlanPath = path.join(__dirname, '..', 'Docs', 'CANONICAL-LC-PAYMENT-WORKFLOW.md');
 if (fs.existsSync(testPlanPath)) {
   pass('Test plan exists');
 } else {
@@ -230,7 +229,7 @@ if (results.warnings.length > 0) {
 console.log('\n========================================');
 if (results.failed.length === 0) {
   console.log('✅ VALIDATION PASSED');
-  console.log('Tab 8 (LC Settlements) appears to be properly integrated!');
+  console.log('LC Settlements is a status view; canonical payment actions remain in the owning portals.');
   console.log('\nNext steps:');
   console.log('1. Run: npm run type-check (in ui folder)');
   console.log('2. Run: npm run build (in ui folder)');

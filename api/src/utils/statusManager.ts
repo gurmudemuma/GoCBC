@@ -87,106 +87,52 @@ export const StatusTransitions = {
   },
 
   // Letter of Credit Status Flow (matches chaincode: banking.go + forex.go)
-  // Request → Approve → Issue → (Forex Allocate) → Examine → Release Payment → Settle
+  // Request → Approve → Issue → active NBE forex allocation → delivered shipment
+  // and exporter payment documents → bank payment review → payment release →
+  // settled linked MT103 → bank settlement.
   LC: {
     REQUESTED: ['APPROVED', 'REJECTED'],
     APPROVED: ['ISSUED', 'EXPIRED'],
-    ISSUED: ['FOREX_ALLOCATED', 'UTILIZED', 'AMENDED', 'EXPIRED'], // UTILIZED = examine without forex path
-    FOREX_ALLOCATED: ['UTILIZED', 'EXPIRED'],                      // UTILIZED set by ExamineLCDocuments
-    AMENDED: ['ISSUED', 'FOREX_ALLOCATED', 'UTILIZED', 'EXPIRED'],
-    UTILIZED: ['PAYMENT_RELEASED', 'EXPIRED'],                     // EXPIRED set by RejectLCDocuments (banking.go:1913); the UpdateLCStatus table previously allowed PAYMENT_RELEASED only
+    ISSUED: ['FOREX_ALLOCATED', 'AMENDED', 'EXPIRED'],
+    FOREX_ALLOCATED: ['UTILIZED', 'EXPIRED'], // Set only by VerifyPaymentDocuments for a submitted payment.
+    AMENDED: ['ISSUED', 'EXPIRED'],
+    UTILIZED: ['PAYMENT_RELEASED', 'EXPIRED'],
     PAYMENT_RELEASED: ['SETTLED'],                                 // set by final settlement
     SETTLED: [],
     REJECTED: [],
     EXPIRED: [],
   },
 
-  // Shipment Status Flow
-  // NOTE: matches the guarded chaincode path (main.go) — CreateShipment →
-  // customs clearance → land transport → port → vessel → in-transit →
-  // destination → delivered. The old table invented an inspection chain
-  // (QUALITY_INSPECTION → QUALITY_APPROVED → PHYTO_INSPECTION → … →
-  // CUSTOMS_DECLARED) whose states no chaincode function assigns; the
-  // quality/phyto/EUDR/insurance steps live on the shipment's sub-status
-  // fields and on the quality_inspections rows, not on CoffeeShipment.Status.
-  // The Postgres `shipments.status` workflow vocabulary (REGISTERED,
-  // QUALITY_PENDING, QUALITY_APPROVED, QUALITY_REJECTED, CUSTOMS_CLEARED,
-  // COMPLETED — see ExporterPortal) is a separate UI-facing phase field;
-  // this table governs the chaincode Status via the generic status routes.
+  // Shipment Status Flow. Dedicated inspection, permit, customs, and
+  // shipping actions create their own records; this graph documents the
+  // canonical lifecycle edges without allowing status-only shortcuts.
   SHIPMENT: {
-    // NOTE: the chaincode lifecycle functions guard these edges
-    // (main.go): StartLandTransport CUSTOMS_CLEARED→LAND_TRANSPORT,
-    // ArriveAtPort LAND_TRANSPORT→PORT_ARRIVED, StuffContainer
-    // PORT_ARRIVED→CONTAINER_STUFFED, LoadOnVessel
-    // CONTAINER_STUFFED→VESSEL_LOADED, DepartFromPort
-    // VESSEL_LOADED→DEPARTED, UpdateToInTransit DEPARTED→IN_TRANSIT,
-    // ArriveAtDestination IN_TRANSIT→DESTINATION_ARRIVED,
-    // CompleteDelivery DESTINATION_ARRIVED→DELIVERED,
-    // ConfirmDelivery IN_TRANSIT→DELIVERED (second path to DELIVERED),
-    // PickupShipment CUSTOMS_CLEARED|PERMIT_ISSUED→IN_TRANSIT (bypass).
-    // LOADED is set by RecordBillOfLading / RecordAirwayBill /
-    // RecordShippingDetails (gated F3 leg2: CUSTOMS_CLEARED,
-    // FREIGHT_BOOKED or LOADED only). A shipment with its B/L issued is
-    // the normal pre-transport state, so LOADED lists LAND_TRANSPORT:
-    // StartLandTransport accepts LOADED (delivered-gap fix, seq 13) and
-    // without this edge the generic status route stranded every
-    // B/L-issued shipment short of DELIVERED. IN_TRANSIT / DELIVERED
-    // stay as the generic-route fallbacks (PickupShipment /
-    // ConfirmDelivery paths).
-    // CUSTOMS_DECLARED is set by SubmitCustomsDeclaration, which
-    // requires PERMIT_ISSUED (customs.go); the clear cascade
-    // (ClearDeclaration / ClearCustomsDeclaration) sets CUSTOMS_CLEARED
-    // from it, and RejectDeclaration / RejectCustomsDeclaration set
-    // CUSTOMS_REJECTED — CUSTOMS_REJECTED is terminal.
-    // PERMIT_ISSUED is produced by IssueCBEExportPermit (permit.go,
-    // BanksMSP-only). INSPECTION_PENDING is set by RequestInspection
-    // (quality.go), which calls the unguarded UpdateShipmentStatus, so
-    // on-chain it can be entered from any state; the table lists the
-    // states an inspection is actually requested from (CREATED,
-    // FREIGHT_BOOKED, PERMIT_ISSUED) and the continuations after the
-    // inspection completes. INSPECTION_COMPLETE is set by
-    // ApproveQualityInspection (quality.go) on APPROVED, moving the
-    // shipment out of INSPECTION_PENDING; the IssueCBEExportPermit
-    // cascade (permit.go) then advances it to PERMIT_ISSUED.
-    // ARRIVED is the Postgres-side state the
-    // booking arrive handler mirrors onto the real shipment row
-    // (shipping.ts) while the chain holds DESTINATION_ARRIVED; the
-    // table accepts both spellings so the generic status routes and
-    // the PG-mirror reads agree.
-    CREATED: ['CUSTOMS_CLEARED', 'FREIGHT_BOOKED', 'IN_TRANSIT', 'CANCELLED', 'INSPECTION_PENDING'],
-    FREIGHT_BOOKED: ['CUSTOMS_CLEARED', 'LOADED', 'INSPECTION_PENDING', 'LAND_TRANSPORT'],
-    PERMIT_ISSUED: ['IN_TRANSIT', 'CUSTOMS_DECLARED', 'INSPECTION_PENDING'],
+    CREATED: ['INSPECTION_PENDING', 'CANCELLED'],
+    FREIGHT_BOOKED: ['INSPECTION_PENDING', 'LAND_TRANSPORT'],
+    PERMIT_ISSUED: ['CUSTOMS_DECLARED', 'INSPECTION_PENDING'],
     CUSTOMS_DECLARED: ['CUSTOMS_CLEARED', 'CUSTOMS_REJECTED'],
     CUSTOMS_REJECTED: [],
-    INSPECTION_PENDING: ['INSPECTION_COMPLETE', 'CUSTOMS_DECLARED', 'CUSTOMS_CLEARED', 'IN_TRANSIT'],
+    INSPECTION_PENDING: ['INSPECTION_COMPLETE'],
     INSPECTION_COMPLETE: ['PERMIT_ISSUED'],
-    // Leg2 #7: CUSTOMS_CLEARED → FREIGHT_BOOKED is a legal booking
-    // (the book-freight route has always allowed it and the literal
-    // order is customs cleared → book freight). It used to break land
-    // transport because StartLandTransport required CUSTOMS_CLEARED
-    // exactly; the chaincode now accepts FREIGHT_BOOKED too, and
-    // FREIGHT_BOOKED lists LAND_TRANSPORT above, so the booking no
-    // longer strands the shipment.
-    CUSTOMS_CLEARED: ['LAND_TRANSPORT', 'IN_TRANSIT', 'FREIGHT_BOOKED', 'LOADED'],
+    CUSTOMS_CLEARED: ['FREIGHT_BOOKED', 'LAND_TRANSPORT'],
     LAND_TRANSPORT: ['PORT_ARRIVED'],
     PORT_ARRIVED: ['CONTAINER_STUFFED'],
     CONTAINER_STUFFED: ['VESSEL_LOADED'],
     VESSEL_LOADED: ['DEPARTED'],
     DEPARTED: ['IN_TRANSIT'],
-    IN_TRANSIT: ['DESTINATION_ARRIVED', 'DELIVERED', 'ARRIVED'],
-    DESTINATION_ARRIVED: ['DELIVERED', 'ARRIVED'],
-    ARRIVED: ['DELIVERED'],
+    IN_TRANSIT: ['DESTINATION_ARRIVED'],
+    DESTINATION_ARRIVED: ['DELIVERED'],
+    ARRIVED: [],
     DELIVERED: [],
-    LOADED: ['IN_TRANSIT', 'DELIVERED', 'LAND_TRANSPORT'],
+    LOADED: ['LAND_TRANSPORT'],
     CANCELLED: [],
   },
-
   // Payment Status Flow
   // NOTE: VERIFIED -> SETTLED is valid here because the chaincode
   // SettlePayment accepts VERIFIED (and SWIFT_RECEIVED) payments, and
-  // ReleaseLCPayment creates payments in VERIFIED status — without this
-  // the API settle route rejected every released payment even though the
-  // chaincode would accept it.
+  // Shipment-linked LC payment release leaves the canonical payment in
+  // VERIFIED while SWIFT completes; SettlePayment still guards the exact
+  // linked MT103 and released LC before this transition can commit.
   PAYMENT: {
     PENDING: ['DOCUMENTS_SUBMITTED', 'CANCELLED'],
     DOCUMENTS_SUBMITTED: ['VERIFIED', 'REJECTED'],

@@ -1,6 +1,6 @@
 /**
- * Quick Integration Test for Banks Portal Tab 8
- * Tests basic integration without browser automation
+ * Quick Integration Test for the Banks LC Settlements status view
+ * Checks the current tab wiring without browser automation
  * 
  * Run: node test/quick-integration-test.js
  */
@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 
 console.log('========================================');
-console.log('Banks Portal Tab 8 - Quick Integration Test');
+console.log('Banks Portal - LC Settlements Status View Integration Check');
 console.log('========================================\n');
 
 let passed = 0;
@@ -57,15 +57,15 @@ if (fs.existsSync(banksPortalPath)) {
     fail('PostDeliveryWorkflowPanel NOT imported');
   }
   
-  // Test 3: Check for Tab 8 implementation
-  if (content.includes('activeTab === 8')) {
-    pass('Tab 8 logic implemented');
+  // Test 3: LC Settlements is content tab 5 in the current Banks portal.
+  if (content.includes('activeTab === 5') && content.includes('tabIndex: 5')) {
+    pass('LC Settlements is wired at its current tab location');
     
     // Count occurrences
-    const matches = content.match(/activeTab === 8/g);
-    console.log(`   └─ Found ${matches ? matches.length : 0} references to Tab 8`);
+    const matches = content.match(/activeTab === 5/g);
+    console.log(`   └─ Found ${matches ? matches.length : 0} active-tab render checks`);
   } else {
-    fail('Tab 8 logic NOT found');
+    fail('LC Settlements tab wiring not found at the current index');
   }
   
   // Test 4: Check for LC Settlements label
@@ -211,15 +211,15 @@ function checkEndpoint(url, name) {
   
   if (failed === 0) {
     console.log('✅ INTEGRATION TEST PASSED');
-    console.log('\nTab 8 (LC Settlements) is properly integrated!');
+    console.log('\nLC Settlements is a read-only status view; payment actions belong to the canonical payment workflow.');
     console.log('\n📝 Next Steps:');
     console.log('   1. Login as bank_admin at http://localhost:3000');
     console.log('   2. Navigate to Banks Portal');
-    console.log('   3. Count tabs - should be 9 (indices 0-8)');
-    console.log('   4. Click "LC Settlements" tab');
+    console.log('   3. Navigate by Banks portal tab labels (LC Settlements is content tab 5)');
+    console.log('   4. Open "LC Settlements" to review ledger-backed shipment/payment status');
     console.log('   5. Verify PostDeliveryWorkflowPanel displays');
-    console.log('   6. Test "Record Payment" functionality');
-    console.log('   7. Test "Record LC Settlement" functionality');
+    console.log('   6. Confirm no retired shipment-level payment/LC settlement form is shown');
+    console.log('   7. Settle PAY-<shipmentID> after its linked MT103 is SETTLED');
     
     if (warnings > 0) {
       console.log('\n⚠️  Note: Some warnings present, but not critical');

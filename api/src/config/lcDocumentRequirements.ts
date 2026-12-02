@@ -238,6 +238,28 @@ export const LC_DOCUMENT_REQUIREMENTS: Record<string, LCDocumentRequirement[]> =
       ],
       category: 'LEGAL',
     },
+    {
+      documentType: 'EXPORT_PERMIT',
+      required: true,
+      stage: 'PAYMENT_RELEASE',
+      description: 'ECTA export permit for the shipment',
+      validationRules: [
+        'Must be issued for this shipment',
+        'Must be valid on the shipment date',
+      ],
+      category: 'LEGAL',
+    },
+    {
+      documentType: 'CERTIFICATE_OF_ORIGIN',
+      required: true,
+      stage: 'PAYMENT_RELEASE',
+      description: 'Certificate of origin issued by an authorized body',
+      validationRules: [
+        'Must show Ethiopia as the country of origin',
+        'Must match the shipment description',
+      ],
+      category: 'TRADE',
+    },
   ],
 };
 

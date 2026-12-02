@@ -121,56 +121,56 @@ type Exporter struct {
 }
 
 type SalesContract struct {
-	ContractID            string    `json:"contractId"`
-	NBEReferenceNumber    string    `json:"nbeReferenceNumber"`
-	ExporterID            string    `json:"exporterId"`
-	BuyerID               string    `json:"buyerId"`
-	BuyerName             string    `json:"buyerName"` // ✅ ADD: Buyer company name
-	BuyerCountry          string    `json:"buyerCountry"`
-	BuyerBank             string    `json:"buyerBank"`    // Issuing bank (buyer's bank)
-	ExporterBank          string    `json:"exporterBank"` // Advising/Beneficiary bank (exporter's bank)
-	CoffeeType            string    `json:"coffeeType"`
-	Quantity              float64   `json:"quantity"`
-	PricePerKg            float64   `json:"pricePerKg"`
-	TotalValue            float64   `json:"totalValue"`
-	Currency              string    `json:"currency"`
-	PaymentMethod         string    `json:"paymentMethod"` // LC, CAD, TT_ADVANCE, TT_POST, ADVANCE (default: LC)
-	MinimumPriceCompliant bool      `json:"minimumPriceCompliant"`
-	EUDRRequired          bool      `json:"eudrRequired"`
+	ContractID            string  `json:"contractId"`
+	NBEReferenceNumber    string  `json:"nbeReferenceNumber"`
+	ExporterID            string  `json:"exporterId"`
+	BuyerID               string  `json:"buyerId"`
+	BuyerName             string  `json:"buyerName"` // ✅ ADD: Buyer company name
+	BuyerCountry          string  `json:"buyerCountry"`
+	BuyerBank             string  `json:"buyerBank"`    // Issuing bank (buyer's bank)
+	ExporterBank          string  `json:"exporterBank"` // Advising/Beneficiary bank (exporter's bank)
+	CoffeeType            string  `json:"coffeeType"`
+	Quantity              float64 `json:"quantity"`
+	PricePerKg            float64 `json:"pricePerKg"`
+	TotalValue            float64 `json:"totalValue"`
+	Currency              string  `json:"currency"`
+	PaymentMethod         string  `json:"paymentMethod"` // LC, CAD, TT_ADVANCE, TT_POST, ADVANCE (default: LC)
+	MinimumPriceCompliant bool    `json:"minimumPriceCompliant"`
+	EUDRRequired          bool    `json:"eudrRequired"`
 	// LEG 1 (F3): trade/contact fields the exporter form collects. They
 	// were silently dropped at creation (no struct fields, no PG
 	// columns for the contact pair) and PATCH wrote them PG-only, so the
 	// ledger diverged. Plain json tags (no omitempty): the fields always
 	// marshal, so the response schema stays valid for legacy docs.
-	BuyerEmail          string `json:"buyerEmail"`
-	BuyerPhone          string `json:"buyerPhone"`
-	OrganicCertified    bool   `json:"organicCertified"`
-	FairTradeCertified  bool   `json:"fairTradeCertified"`
-	PortOfLoading       string `json:"portOfLoading"`
-	PortOfDestination   string `json:"portOfDestination"`
-	DeliveryDate        string `json:"deliveryDate"`
-	Incoterm            string `json:"incoterm"`
-	SpecialInstructions string `json:"specialInstructions"`
-	Documents             []string  `json:"documents"` // Document IDs linked to this contract
-	ContractStatus        string    `json:"contractStatus"`
-	RegistrationDate      string    `json:"registrationDate"` // ISO date format
-	ApprovalDate          string    `json:"approvalDate"`     // ISO date format
-	RejectionDate         string    `json:"rejectionDate"`    // ISO date format
-	RejectionReason       string    `json:"rejectionReason"`  // Reason for rejection
-	ResubmissionDate      string    `json:"resubmissionDate"` // ISO date when contract was resubmitted
-	ResubmissionNote      string    `json:"resubmissionNote"` // Note explaining what was fixed
-	ResubmittedBy         string    `json:"resubmittedBy"`    // ✅ X.509 certificate of resubmitter
-	RegisteredBy          string    `json:"registeredBy"`     // ✅ X.509 certificate of registrar
-	RegisteredByMSP       string    `json:"registeredByMsp"`  // ✅ MSP of registrar
-	ApprovedBy            string    `json:"approvedBy"`       // ✅ X.509 certificate of approver
-	RejectedBy            string    `json:"rejectedBy"`       // ✅ X.509 certificate of rejector
-	CancelledBy           string    `json:"cancelledBy"`      // ✅ X.509 certificate of canceller
-	CancellationReason    string    `json:"cancellationReason"`
-	CancellationDate      string    `json:"cancellationDate"` // ISO date when contract was cancelled
-	CompletedBy           string    `json:"completedBy"`      // ✅ X.509 certificate of completer
-	CompletionDate        string    `json:"completionDate"`   // ISO date when contract was completed
-	CreatedAt             time.Time `json:"createdAt"`
-	UpdatedAt             time.Time `json:"updatedAt"`
+	BuyerEmail          string    `json:"buyerEmail"`
+	BuyerPhone          string    `json:"buyerPhone"`
+	OrganicCertified    bool      `json:"organicCertified"`
+	FairTradeCertified  bool      `json:"fairTradeCertified"`
+	PortOfLoading       string    `json:"portOfLoading"`
+	PortOfDestination   string    `json:"portOfDestination"`
+	DeliveryDate        string    `json:"deliveryDate"`
+	Incoterm            string    `json:"incoterm"`
+	SpecialInstructions string    `json:"specialInstructions"`
+	Documents           []string  `json:"documents"` // Document IDs linked to this contract
+	ContractStatus      string    `json:"contractStatus"`
+	RegistrationDate    string    `json:"registrationDate"` // ISO date format
+	ApprovalDate        string    `json:"approvalDate"`     // ISO date format
+	RejectionDate       string    `json:"rejectionDate"`    // ISO date format
+	RejectionReason     string    `json:"rejectionReason"`  // Reason for rejection
+	ResubmissionDate    string    `json:"resubmissionDate"` // ISO date when contract was resubmitted
+	ResubmissionNote    string    `json:"resubmissionNote"` // Note explaining what was fixed
+	ResubmittedBy       string    `json:"resubmittedBy"`    // ✅ X.509 certificate of resubmitter
+	RegisteredBy        string    `json:"registeredBy"`     // ✅ X.509 certificate of registrar
+	RegisteredByMSP     string    `json:"registeredByMsp"`  // ✅ MSP of registrar
+	ApprovedBy          string    `json:"approvedBy"`       // ✅ X.509 certificate of approver
+	RejectedBy          string    `json:"rejectedBy"`       // ✅ X.509 certificate of rejector
+	CancelledBy         string    `json:"cancelledBy"`      // ✅ X.509 certificate of canceller
+	CancellationReason  string    `json:"cancellationReason"`
+	CancellationDate    string    `json:"cancellationDate"` // ISO date when contract was cancelled
+	CompletedBy         string    `json:"completedBy"`      // ✅ X.509 certificate of completer
+	CompletionDate      string    `json:"completionDate"`   // ISO date when contract was completed
+	CreatedAt           time.Time `json:"createdAt"`
+	UpdatedAt           time.Time `json:"updatedAt"`
 }
 
 func (c *CoffeeContract) InitLedger(ctx contractapi.TransactionContextInterface) error {
@@ -1633,11 +1633,11 @@ func (c *CoffeeContract) UpdateSalesContract(ctx contractapi.TransactionContextI
 	}
 
 	event := map[string]interface{}{
-		"eventType":  "ContractUpdated",
-		"contractID": contractID,
-		"exporterID": contract.ExporterID,
-		"timestamp":  contract.UpdatedAt.Format(time.RFC3339),
-		"updatedBy":  updaterID,
+		"eventType":    "ContractUpdated",
+		"contractID":   contractID,
+		"exporterID":   contract.ExporterID,
+		"timestamp":    contract.UpdatedAt.Format(time.RFC3339),
+		"updatedBy":    updaterID,
 		"updatedByMSP": mspID,
 	}
 	eventJSON, _ := json.Marshal(event)
@@ -2063,21 +2063,18 @@ func (c *CoffeeContract) CreateShipment(ctx contractapi.TransactionContextInterf
 		if json.Unmarshal(response.Value, &lc) == nil {
 			if lc.ContractID == contractID {
 				lcFound = true
-				// LC must have forex allocated before shipment can be created
-				if lc.Status == "FOREX_ALLOCATED" || lc.Status == "UTILIZED" || lc.Status == "PAYMENT_RELEASED" {
+				// A new shipment starts only while the LC is forex allocated.
+				// UTILIZED and PAYMENT_RELEASED belong to later payment steps.
+				if lc.Status == "FOREX_ALLOCATED" {
 					lcValidated = true
 					fmt.Printf("CreateShipment: LC %s validated (status: %s)\n", lc.LCID, lc.Status)
 					break
 				} else {
 					// F-A (2026-11-16): a non-qualifying LC for this contract
 					// must NOT stop the scan. At contract approval the ECTA
-					// handoff creates a REQUESTED record with id
-					// LC-<contractID> that stays REQUESTED forever, while
-					// the real LC is a separate record; whichever sorts
-					// first in the range decides. Keep scanning — another
-					// LC for this contract may already be FOREX_ALLOCATED.
-					// If none qualifies, the !lcValidated check below
-					// still refuses the shipment.
+					// handoff can leave an earlier REQUESTED LC for the same
+					// contract. Keep scanning until an LC is actually
+					// FOREX_ALLOCATED; if none qualifies, reject below.
 					fmt.Printf("CreateShipment: LC %s status is %s, not yet allocated — continuing scan\n", lc.LCID, lc.Status)
 					continue
 				}
@@ -2087,7 +2084,7 @@ func (c *CoffeeContract) CreateShipment(ctx contractapi.TransactionContextInterf
 
 	if !lcFound {
 		fmt.Printf("CreateShipment ERROR: No LC found for contract %s\n", contractID)
-		return fmt.Errorf("CreateShipment: No Letter of Credit found for contract %s. LC with forex allocation required before shipment creation", contractID)
+		return fmt.Errorf("CreateShipment: No Letter of Credit found for contract %s. An LC with forex allocated is required before shipment creation", contractID)
 	}
 
 	if !lcValidated {
@@ -2382,7 +2379,47 @@ func validateShipmentStatus(status string) error {
 	return nil
 }
 
+func requireShippingMSP(ctx contractapi.TransactionContextInterface, action string) error {
+	mspID, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("%s: failed to get caller MSP ID: %w", action, err)
+	}
+	if mspID != "ShippingMSP" {
+		return fmt.Errorf("%s: unauthorized - only ShippingMSP may perform this action, got: %s", action, mspID)
+	}
+	return nil
+}
+
 func (c *CoffeeContract) UpdateShipmentStatus(ctx contractapi.TransactionContextInterface,
+	shipmentID, newStatus string) error {
+	mspID, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("UpdateShipmentStatus: failed to get caller MSP ID: %w", err)
+	}
+	if mspID != "ShippingMSP" {
+		return fmt.Errorf("UpdateShipmentStatus: unauthorized - only ShippingMSP may record a freight booking, got: %s", mspID)
+	}
+	if newStatus != "FREIGHT_BOOKED" {
+		return fmt.Errorf("UpdateShipmentStatus: direct status changes are disabled; use the dedicated shipment workflow action (requested %s)", newStatus)
+	}
+	shipment, err := c.ReadShipment(ctx, shipmentID)
+	if err != nil {
+		return fmt.Errorf("UpdateShipmentStatus: %w", err)
+	}
+	if shipment.Status == newStatus {
+		return nil
+	}
+	if shipment.Status != "CUSTOMS_CLEARED" {
+		return fmt.Errorf("UpdateShipmentStatus: freight can only be booked after customs clearance; current shipment status is %s", shipment.Status)
+	}
+	return c.updateShipmentStatusInternal(ctx, shipmentID, newStatus)
+}
+
+// updateShipmentStatusInternal is reserved for lifecycle transactions that
+// have already validated their owning inspection, permit, declaration, or
+// clearance record. Public callers can only use UpdateShipmentStatus to book
+// freight after customs clearance.
+func (c *CoffeeContract) updateShipmentStatusInternal(ctx contractapi.TransactionContextInterface,
 	shipmentID, newStatus string) error {
 
 	// VALIDATION: IDs and required fields
@@ -2392,15 +2429,9 @@ func (c *CoffeeContract) UpdateShipmentStatus(ctx contractapi.TransactionContext
 	if err := ValidateNonEmptyString(newStatus, "newStatus", MaxIDLen); err != nil {
 		return fmt.Errorf("UpdateShipmentStatus: %w", err)
 	}
-	// GUARD (status-transition audit §17): the target must be a known
-	// shipment status — this blocks typos and arbitrary strings. There
-	// is deliberately NO from-state guard here: this setter is the
-	// reconcile-status admin override (api/src/routes/shipments.ts) and
-	// the fallback the lifecycle functions use to produce PERMIT_ISSUED /
-	// CUSTOMS_DECLARED / CUSTOMS_CLEARED, so restricting the from-state
-	// would break the override and the internal callers. From-state
-	// enforcement lives in the lifecycle functions and the API
-	// statusManager gate on the generic routes.
+	// This private cascade helper is called only after the transaction's
+	// inspection, permit, declaration, or clearance record has passed its
+	// own validation. Public status overrides are disabled.
 	if err := validateShipmentStatus(newStatus); err != nil {
 		return fmt.Errorf("UpdateShipmentStatus: %w", err)
 	}
@@ -2408,6 +2439,32 @@ func (c *CoffeeContract) UpdateShipmentStatus(ctx contractapi.TransactionContext
 	shipment, err := c.ReadShipment(ctx, shipmentID)
 	if err != nil {
 		return fmt.Errorf("UpdateShipmentStatus: %w", err)
+	}
+	if shipment.Status == newStatus {
+		return nil
+	}
+	allowedPrevious := map[string][]string{
+		"FREIGHT_BOOKED":      {"CUSTOMS_CLEARED"},
+		"INSPECTION_PENDING":  {"CREATED", "FREIGHT_BOOKED", "PERMIT_ISSUED"},
+		"INSPECTION_COMPLETE": {"INSPECTION_PENDING"},
+		"PERMIT_ISSUED":       {"CREATED", "INSPECTION_COMPLETE"},
+		"CUSTOMS_DECLARED":    {"PERMIT_ISSUED", "CUSTOMS_REJECTED"},
+		"CUSTOMS_CLEARED":     {"CUSTOMS_DECLARED"},
+		"CUSTOMS_REJECTED":    {"CUSTOMS_DECLARED"},
+	}
+	previousStates, internalTransition := allowedPrevious[newStatus]
+	if !internalTransition {
+		return fmt.Errorf("UpdateShipmentStatus: %s is not an internal lifecycle transition", newStatus)
+	}
+	allowed := false
+	for _, previous := range previousStates {
+		if shipment.Status == previous {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return fmt.Errorf("UpdateShipmentStatus: cannot move shipment from %s to %s", shipment.Status, newStatus)
 	}
 
 	// Use transaction timestamp for deterministic behavior
@@ -2625,6 +2682,9 @@ func (c *CoffeeContract) UpdateShipmentBuyer(ctx contractapi.TransactionContextI
 func (c *CoffeeContract) RecordBillOfLading(ctx contractapi.TransactionContextInterface,
 	shipmentID, billOfLadingNo, vesselName, departurePort, destinationPort,
 	estimatedArrival, trackingNumber string) error {
+	if err := requireShippingMSP(ctx, "RecordBillOfLading"); err != nil {
+		return err
+	}
 
 	shipment, err := c.ReadShipment(ctx, shipmentID)
 	if err != nil {
@@ -2649,6 +2709,7 @@ func (c *CoffeeContract) RecordBillOfLading(ctx contractapi.TransactionContextIn
 	}
 	timestamp := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
 
+	previousStatus := shipment.Status
 	shipment.TransportMode = "SEA"
 	shipment.BillOfLadingNo = billOfLadingNo
 	shipment.BillOfLadingDate = timestamp.Format(time.RFC3339)
@@ -2665,13 +2726,30 @@ func (c *CoffeeContract) RecordBillOfLading(ctx contractapi.TransactionContextIn
 		return err
 	}
 
-	return ctx.GetStub().PutState("SHIPMENT_"+shipmentID, shipmentJSON)
+	if err := ctx.GetStub().PutState("SHIPMENT_"+shipmentID, shipmentJSON); err != nil {
+		return err
+	}
+	changes := []FieldChange{
+		{FieldName: "status", OldValue: previousStatus, NewValue: "LOADED", DataType: "string"},
+		{FieldName: "billOfLadingNo", OldValue: "", NewValue: billOfLadingNo, DataType: "string"},
+		{FieldName: "vesselName", OldValue: "", NewValue: vesselName, DataType: "string"},
+		{FieldName: "departurePort", OldValue: "", NewValue: departurePort, DataType: "string"},
+		{FieldName: "destinationPort", OldValue: "", NewValue: destinationPort, DataType: "string"},
+	}
+	compliance := ComplianceMetadata{ComplianceNote: "Bill of Lading recorded for customs-cleared shipment."}
+	if err := c.CreateAuditLog(ctx, "BILL_OF_LADING_RECORDED", "SHIPMENT", shipmentID, "", "LOADED", changes, "Shipping line recorded Bill of Lading", compliance); err != nil {
+		return fmt.Errorf("RecordBillOfLading: failed to create audit log: %w", err)
+	}
+	return nil
 }
 
 // RecordAirwayBill - Airline records Airway Bill details (Air Freight)
 func (c *CoffeeContract) RecordAirwayBill(ctx contractapi.TransactionContextInterface,
 	shipmentID, airwayBillNo, flightNumber, airline, departureAirport, destinationAirport,
 	estimatedArrival, trackingNumber string) error {
+	if err := requireShippingMSP(ctx, "RecordAirwayBill"); err != nil {
+		return err
+	}
 
 	shipment, err := c.ReadShipment(ctx, shipmentID)
 	if err != nil {
@@ -2691,6 +2769,7 @@ func (c *CoffeeContract) RecordAirwayBill(ctx contractapi.TransactionContextInte
 	}
 	timestamp := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
 
+	previousStatus := shipment.Status
 	shipment.TransportMode = "AIR"
 	shipment.AirwayBill = airwayBillNo
 	shipment.FlightNumber = flightNumber
@@ -2707,7 +2786,22 @@ func (c *CoffeeContract) RecordAirwayBill(ctx contractapi.TransactionContextInte
 		return err
 	}
 
-	return ctx.GetStub().PutState("SHIPMENT_"+shipmentID, shipmentJSON)
+	if err := ctx.GetStub().PutState("SHIPMENT_"+shipmentID, shipmentJSON); err != nil {
+		return err
+	}
+	changes := []FieldChange{
+		{FieldName: "status", OldValue: previousStatus, NewValue: "LOADED", DataType: "string"},
+		{FieldName: "airwayBill", OldValue: "", NewValue: airwayBillNo, DataType: "string"},
+		{FieldName: "flightNumber", OldValue: "", NewValue: flightNumber, DataType: "string"},
+		{FieldName: "airline", OldValue: "", NewValue: airline, DataType: "string"},
+		{FieldName: "departureAirport", OldValue: "", NewValue: departureAirport, DataType: "string"},
+		{FieldName: "destinationAirport", OldValue: "", NewValue: destinationAirport, DataType: "string"},
+	}
+	compliance := ComplianceMetadata{ComplianceNote: "Airway Bill recorded for customs-cleared shipment."}
+	if err := c.CreateAuditLog(ctx, "AIRWAY_BILL_RECORDED", "SHIPMENT", shipmentID, "", "LOADED", changes, "Airline recorded Airway Bill", compliance); err != nil {
+		return fmt.Errorf("RecordAirwayBill: failed to create audit log: %w", err)
+	}
+	return nil
 }
 
 // RecordShippingDetails - Universal function that records either B/L or AWB based on transport mode
@@ -2715,6 +2809,9 @@ func (c *CoffeeContract) RecordShippingDetails(ctx contractapi.TransactionContex
 	shipmentID, transportMode, documentNo, carrierName, vesselOrFlight,
 	departurePoint, destinationPoint, estimatedArrival, trackingNumber,
 	containerNumber, containerType, voyageNumber string) error {
+	if err := requireShippingMSP(ctx, "RecordShippingDetails"); err != nil {
+		return err
+	}
 
 	shipment, err := c.ReadShipment(ctx, shipmentID)
 	if err != nil {
@@ -2734,6 +2831,7 @@ func (c *CoffeeContract) RecordShippingDetails(ctx contractapi.TransactionContex
 	}
 	timestamp := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
 
+	previousStatus := shipment.Status
 	// Set common fields
 	shipment.TransportMode = transportMode
 	shipment.ShippingLine = carrierName
@@ -2762,20 +2860,31 @@ func (c *CoffeeContract) RecordShippingDetails(ctx contractapi.TransactionContex
 		return err
 	}
 
-	return ctx.GetStub().PutState("SHIPMENT_"+shipmentID, shipmentJSON)
+	if err := ctx.GetStub().PutState("SHIPMENT_"+shipmentID, shipmentJSON); err != nil {
+		return err
+	}
+	changes := []FieldChange{
+		{FieldName: "status", OldValue: previousStatus, NewValue: "LOADED", DataType: "string"},
+		{FieldName: "transportMode", OldValue: "", NewValue: transportMode, DataType: "string"},
+		{FieldName: "documentNo", OldValue: "", NewValue: documentNo, DataType: "string"},
+		{FieldName: "carrierName", OldValue: "", NewValue: carrierName, DataType: "string"},
+		{FieldName: "departurePoint", OldValue: "", NewValue: departurePoint, DataType: "string"},
+		{FieldName: "destinationPoint", OldValue: "", NewValue: destinationPoint, DataType: "string"},
+	}
+	compliance := ComplianceMetadata{ComplianceNote: "Shipping document recorded for customs-cleared shipment."}
+	if err := c.CreateAuditLog(ctx, "SHIPPING_DOCUMENT_RECORDED", "SHIPMENT", shipmentID, "", "LOADED", changes, "Carrier recorded shipping details", compliance); err != nil {
+		return fmt.Errorf("RecordShippingDetails: failed to create audit log: %w", err)
+	}
+	return nil
 }
 
 // UpdateShipmentLocation - Update shipment GPS location/status
 func (c *CoffeeContract) UpdateShipmentLocation(ctx contractapi.TransactionContextInterface,
 	shipmentID, location, status string) error {
 
-	// GUARD (status-transition audit §17): the status argument used to be
-	// written unchecked, so a location update could rewrite the shipment
-	// to any string. The target must now be a known shipment status.
-	// There is no from-state guard — the location route is a tracking
-	// update, not a lifecycle step — but the value itself is validated.
-	// The location argument used to be silently dropped; it is now stored
-	// in CurrentLocation.
+	if err := requireShippingMSP(ctx, "UpdateShipmentLocation"); err != nil {
+		return err
+	}
 	if err := ValidateID(shipmentID, "shipmentID"); err != nil {
 		return fmt.Errorf("UpdateShipmentLocation: %w", err)
 	}
@@ -2787,6 +2896,12 @@ func (c *CoffeeContract) UpdateShipmentLocation(ctx contractapi.TransactionConte
 	if err != nil {
 		return err
 	}
+	if status != shipment.Status {
+		return fmt.Errorf("UpdateShipmentLocation: location reports cannot change shipment status from %s to %s; use the dedicated lifecycle action", shipment.Status, status)
+	}
+	if strings.TrimSpace(location) == "" {
+		return fmt.Errorf("UpdateShipmentLocation: location is required")
+	}
 
 	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
 	if err != nil {
@@ -2794,21 +2909,23 @@ func (c *CoffeeContract) UpdateShipmentLocation(ctx contractapi.TransactionConte
 	}
 	timestamp := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
 
-	shipment.Status = status
 	shipment.CurrentLocation = location
 	shipment.UpdatedAt = timestamp
-
-	// If arrived, record actual arrival
-	if status == "ARRIVED" || status == "DELIVERED" {
-		shipment.ActualArrival = timestamp.Format(time.RFC3339)
-	}
 
 	shipmentJSON, err := json.Marshal(shipment)
 	if err != nil {
 		return err
 	}
 
-	return ctx.GetStub().PutState("SHIPMENT_"+shipmentID, shipmentJSON)
+	if err := ctx.GetStub().PutState("SHIPMENT_"+shipmentID, shipmentJSON); err != nil {
+		return err
+	}
+	changes := []FieldChange{{FieldName: "currentLocation", OldValue: "", NewValue: location, DataType: "string"}}
+	compliance := ComplianceMetadata{ComplianceNote: "Shipment location updated without changing its lifecycle status."}
+	if err := c.CreateAuditLog(ctx, "UPDATE_LOCATION", "SHIPMENT", shipmentID, status, status, changes, "Shipping location reported", compliance); err != nil {
+		return fmt.Errorf("UpdateShipmentLocation: failed to create audit log: %w", err)
+	}
+	return nil
 }
 
 func (c *CoffeeContract) ShipmentExists(ctx contractapi.TransactionContextInterface, shipmentID string) (bool, error) {
@@ -3348,16 +3465,16 @@ func main() {
 		// binds (e.g. 0.0.0.0:9999). The peer dials us at the address in
 		// the installed package's connection.json; the chaincode never
 		// connects to any peer.
-		
+
 		log.Printf("Starting Coffee Chaincode (CCAAS Mode) - CCID: %s, Address: %s", ccid, address)
-		
+
 		// Create TLS properties
 		tlsProperties, err := loadChaincodeTLSProperties()
 		if err != nil {
 			log.Printf("⚠️  Warning: TLS configuration failed, proceeding with TLS disabled: %v", err)
 			tlsProperties = shim.TLSProperties{Disabled: true}
 		}
-		
+
 		tlsStatus := "disabled"
 		if !tlsProperties.Disabled {
 			tlsStatus = "enabled"
@@ -3386,7 +3503,7 @@ func main() {
 		log.Printf("  - Address: %s", server.Address)
 		log.Printf("  - TLS Disabled: %v", server.TLSProps.Disabled)
 		log.Printf("  - Chaincode interface: %T", server.CC)
-		
+
 		// Start server.Start() in a goroutine to capture errors
 		done := make(chan error, 1)
 		go func() {
@@ -3404,7 +3521,7 @@ func main() {
 				done <- nil
 			}
 		}()
-		
+
 		// Monitor if server is running
 		go func() {
 			for i := 1; i <= 10; i++ {
@@ -3412,7 +3529,7 @@ func main() {
 				log.Printf("✓ Chaincode server running... (%ds elapsed)", i*2)
 			}
 		}()
-		
+
 		// Check if server started or failed
 		time.Sleep(1 * time.Second)
 		select {
@@ -3425,7 +3542,7 @@ func main() {
 		default:
 			log.Printf("✓ Server appears to be running (Start() did not return in 1s)")
 		}
-		
+
 		// Block main thread forever while server runs
 		log.Printf("✓ Main thread blocking - chaincode server should be handling requests")
 
@@ -3439,148 +3556,20 @@ func main() {
 	}
 }
 
-// PickupShipment - Shipping company picks up cleared shipment
-// Updates status from CUSTOMS_CLEARED to IN_TRANSIT
+// PickupShipment is retained only as a clear failure for clients of the
+// legacy shortcut. The canonical workflow records land transport, port,
+// vessel, destination arrival, and delivery as separate audited actions.
 func (c *CoffeeContract) PickupShipment(ctx contractapi.TransactionContextInterface,
 	shipmentID, shippingCompany, transportMode, trackingNumber string) error {
-
-	// VALIDATION
-	if err := ValidateID(shipmentID, "shipmentID"); err != nil {
-		return fmt.Errorf("PickupShipment: %w", err)
-	}
-	if err := ValidateNonEmptyString(shippingCompany, "shippingCompany", MaxStringLen); err != nil {
-		return fmt.Errorf("PickupShipment: %w", err)
-	}
-	if err := ValidateNonEmptyString(transportMode, "transportMode", MaxIDLen); err != nil {
-		return fmt.Errorf("PickupShipment: %w", err)
-	}
-
-	shipment, err := c.ReadShipment(ctx, shipmentID)
-	if err != nil {
-		return fmt.Errorf("PickupShipment: %w", err)
-	}
-
-	// Must be customs cleared to pickup
-	if shipment.Status != "CUSTOMS_CLEARED" && shipment.Status != "PERMIT_ISSUED" {
-		return fmt.Errorf("shipment must be CUSTOMS_CLEARED to pickup, current status: %s", shipment.Status)
-	}
-
-	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
-	if err != nil {
-		return fmt.Errorf("failed to get transaction timestamp: %v", err)
-	}
-	timestamp := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
-
-	// Update shipment
-	shipment.Status = "IN_TRANSIT"
-	shipment.TransportMode = transportMode
-	shipment.TrackingNumber = trackingNumber
-	shipment.UpdatedAt = timestamp
-
-	shipmentJSON, err := json.Marshal(shipment)
-	if err != nil {
-		return fmt.Errorf("failed to marshal shipment: %v", err)
-	}
-
-	err = ctx.GetStub().PutState("SHIPMENT_"+shipmentID, shipmentJSON)
-	if err != nil {
-		return fmt.Errorf("failed to save shipment: %v", err)
-	}
-
-	// Emit event
-	event := map[string]interface{}{
-		"eventType":       "ShipmentPickedUp",
-		"shipmentID":      shipmentID,
-		"shippingCompany": shippingCompany,
-		"transportMode":   transportMode,
-		"timestamp":       timestamp.Format(time.RFC3339),
-	}
-	eventJSON, _ := json.Marshal(event)
-	ctx.GetStub().SetEvent("ShipmentPickedUp", eventJSON)
-
-	fmt.Printf("PickupShipment: Shipment %s picked up by %s, status updated to IN_TRANSIT\n", shipmentID, shippingCompany)
-	return nil
+	return fmt.Errorf("PickupShipment is deprecated; use StartLandTransport and the subsequent dedicated shipping workflow actions")
 }
 
-// ConfirmDelivery - Shipping company confirms delivery
-// Updates status from IN_TRANSIT to DELIVERED
+// ConfirmDelivery is retained only as an explicit failure for older clients.
+// CompleteDelivery is the canonical action because its result also opens the
+// post-delivery workflow in the API.
 func (c *CoffeeContract) ConfirmDelivery(ctx contractapi.TransactionContextInterface,
 	shipmentID, deliveryNotes string) error {
-
-	if err := ValidateID(shipmentID, "shipmentID"); err != nil {
-		return fmt.Errorf("ConfirmDelivery: %w", err)
-	}
-
-	shipment, err := c.ReadShipment(ctx, shipmentID)
-	if err != nil {
-		return fmt.Errorf("ConfirmDelivery: %w", err)
-	}
-
-	if shipment.Status != "IN_TRANSIT" {
-		return fmt.Errorf("shipment must be IN_TRANSIT to confirm delivery, current status: %s", shipment.Status)
-	}
-
-	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
-	if err != nil {
-		return fmt.Errorf("failed to get transaction timestamp: %v", err)
-	}
-	timestamp := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
-
-	previousStatus := shipment.Status
-	shipment.Status = "DELIVERED"
-	shipment.ActualArrival = timestamp.Format(time.RFC3339)
-	shipment.UpdatedAt = timestamp
-
-	shipmentJSON, err := json.Marshal(shipment)
-	if err != nil {
-		return fmt.Errorf("failed to marshal shipment: %v", err)
-	}
-
-	err = ctx.GetStub().PutState("SHIPMENT_"+shipmentID, shipmentJSON)
-	if err != nil {
-		return fmt.Errorf("failed to save shipment: %v", err)
-	}
-
-	// Create comprehensive audit trail
-	changes := []FieldChange{
-		{FieldName: "Status", OldValue: previousStatus, NewValue: shipment.Status, DataType: "string"},
-		{FieldName: "ActualArrival", OldValue: "", NewValue: shipment.ActualArrival, DataType: "datetime"},
-		{FieldName: "DeliveryConfirmed", OldValue: "", NewValue: timestamp.Format(time.RFC3339), DataType: "datetime"},
-		{FieldName: "FinalDestination", OldValue: "", NewValue: shipment.DestinationPort, DataType: "string"},
-		{FieldName: "Buyer", OldValue: "", NewValue: shipment.BuyerID, DataType: "string"},
-		{FieldName: "ContractID", OldValue: "", NewValue: shipment.ContractID, DataType: "string"},
-		{FieldName: "ExporterID", OldValue: "", NewValue: shipment.ExporterID, DataType: "string"},
-		{FieldName: "QuantityDelivered", OldValue: "", NewValue: fmt.Sprintf("%.2f kg", shipment.Quantity), DataType: "number"},
-		{FieldName: "Grade", OldValue: "", NewValue: shipment.Grade, DataType: "string"},
-		{FieldName: "Origin", OldValue: "", NewValue: shipment.Origin, DataType: "string"},
-		{FieldName: "DeliveryNotes", OldValue: "", NewValue: deliveryNotes, DataType: "string"},
-	}
-
-	compliance := ComplianceMetadata{
-		ECTACompliance: true,
-
-		ICOCompliance: true,
-	}
-
-	err = c.CreateAuditLog(ctx, "DELIVERY_CONFIRMED", "SHIPMENT", shipmentID,
-		previousStatus, "DELIVERED", changes,
-		fmt.Sprintf("Delivery confirmed by shipping company. %s", deliveryNotes),
-		compliance)
-	if err != nil {
-		return fmt.Errorf("ConfirmDelivery: failed to create audit log: %w", err)
-	}
-
-	// Emit event
-	event := map[string]interface{}{
-		"eventType":  "ShipmentDelivered",
-		"shipmentID": shipmentID,
-		"timestamp":  timestamp.Format(time.RFC3339),
-	}
-	eventJSON, _ := json.Marshal(event)
-	ctx.GetStub().SetEvent("ShipmentDelivered", eventJSON)
-
-	fmt.Printf("ConfirmDelivery: Shipment %s delivered, status updated to DELIVERED\n", shipmentID)
-	return nil
+	return fmt.Errorf("ConfirmDelivery is deprecated; use CompleteDelivery so the post-delivery workflow and action history are initialized")
 }
 
 // ==================== COMPLETE SHIPPING WORKFLOW FUNCTIONS ====================
@@ -3599,6 +3588,9 @@ func (c *CoffeeContract) ConfirmDelivery(ctx contractapi.TransactionContextInter
 // DELIVERED route was the ungated reconcile-status override).
 func (c *CoffeeContract) StartLandTransport(ctx contractapi.TransactionContextInterface,
 	shipmentID, transportCompany, truckPlate, driverName, sealNumber string) error {
+	if err := requireShippingMSP(ctx, "StartLandTransport"); err != nil {
+		return err
+	}
 
 	if err := ValidateID(shipmentID, "shipmentID"); err != nil {
 		return fmt.Errorf("StartLandTransport: %w", err)
@@ -3687,6 +3679,9 @@ func (c *CoffeeContract) StartLandTransport(ctx contractapi.TransactionContextIn
 // Updates status from LAND_TRANSPORT to PORT_ARRIVED
 func (c *CoffeeContract) ArriveAtPort(ctx contractapi.TransactionContextInterface,
 	shipmentID, notes string) error {
+	if err := requireShippingMSP(ctx, "ArriveAtPort"); err != nil {
+		return err
+	}
 
 	if err := ValidateID(shipmentID, "shipmentID"); err != nil {
 		return fmt.Errorf("ArriveAtPort: %w", err)
@@ -3764,6 +3759,9 @@ func (c *CoffeeContract) ArriveAtPort(ctx contractapi.TransactionContextInterfac
 // Updates status from PORT_ARRIVED to CONTAINER_STUFFED
 func (c *CoffeeContract) StuffContainer(ctx contractapi.TransactionContextInterface,
 	shipmentID, containerNumber, containerType, sealNumber, stuffedBy, location string) error {
+	if err := requireShippingMSP(ctx, "StuffContainer"); err != nil {
+		return err
+	}
 	ledgerNow, err := ledgerTransactionTime(ctx)
 	if err != nil {
 		return fmt.Errorf("StuffContainer: failed to read Fabric transaction timestamp: %w", err)
@@ -3866,6 +3864,9 @@ func (c *CoffeeContract) StuffContainer(ctx contractapi.TransactionContextInterf
 // Updates status from CONTAINER_STUFFED to VESSEL_LOADED
 func (c *CoffeeContract) LoadOnVessel(ctx contractapi.TransactionContextInterface,
 	shipmentID, notes string) error {
+	if err := requireShippingMSP(ctx, "LoadOnVessel"); err != nil {
+		return err
+	}
 
 	if err := ValidateID(shipmentID, "shipmentID"); err != nil {
 		return fmt.Errorf("LoadOnVessel: %w", err)
@@ -3942,6 +3943,9 @@ func (c *CoffeeContract) LoadOnVessel(ctx contractapi.TransactionContextInterfac
 // Updates status from VESSEL_LOADED to DEPARTED
 func (c *CoffeeContract) DepartFromPort(ctx contractapi.TransactionContextInterface,
 	shipmentID, notes string) error {
+	if err := requireShippingMSP(ctx, "DepartFromPort"); err != nil {
+		return err
+	}
 
 	if err := ValidateID(shipmentID, "shipmentID"); err != nil {
 		return fmt.Errorf("DepartFromPort: %w", err)
@@ -4019,6 +4023,9 @@ func (c *CoffeeContract) DepartFromPort(ctx contractapi.TransactionContextInterf
 // Updates status from DEPARTED to IN_TRANSIT
 func (c *CoffeeContract) UpdateToInTransit(ctx contractapi.TransactionContextInterface,
 	shipmentID, trackingNumber string) error {
+	if err := requireShippingMSP(ctx, "UpdateToInTransit"); err != nil {
+		return err
+	}
 
 	if err := ValidateID(shipmentID, "shipmentID"); err != nil {
 		return fmt.Errorf("UpdateToInTransit: %w", err)
@@ -4097,6 +4104,9 @@ func (c *CoffeeContract) UpdateToInTransit(ctx contractapi.TransactionContextInt
 // Updates status from IN_TRANSIT to DESTINATION_ARRIVED
 func (c *CoffeeContract) ArriveAtDestination(ctx contractapi.TransactionContextInterface,
 	shipmentID, notes string) error {
+	if err := requireShippingMSP(ctx, "ArriveAtDestination"); err != nil {
+		return err
+	}
 
 	if err := ValidateID(shipmentID, "shipmentID"); err != nil {
 		return fmt.Errorf("ArriveAtDestination: %w", err)
@@ -4175,6 +4185,9 @@ func (c *CoffeeContract) ArriveAtDestination(ctx contractapi.TransactionContextI
 // Updates status from DESTINATION_ARRIVED to DELIVERED
 func (c *CoffeeContract) CompleteDelivery(ctx contractapi.TransactionContextInterface,
 	shipmentID, deliveryNotes string) error {
+	if err := requireShippingMSP(ctx, "CompleteDelivery"); err != nil {
+		return err
+	}
 
 	if err := ValidateID(shipmentID, "shipmentID"); err != nil {
 		return fmt.Errorf("CompleteDelivery: %w", err)

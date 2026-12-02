@@ -15,7 +15,6 @@ import {
   Stepper,
   Step,
   StepLabel,
-  Paper,
   Divider,
   Alert,
   Chip,
@@ -28,6 +27,7 @@ import {
   TableHead,
   TableRow,
 } from '@mui/material';
+import { PortalCard } from '@/components/shared/portal';
 import {
   Description,
   AttachMoney,
@@ -66,11 +66,11 @@ const PAYMENT_METHODS = [
       'Approve Request',        // Step 1 - BANK ACTION: Review and approve
       'Issue LC',               // Step 2 - BANK ACTION: Issue LC (MT700)
       'Forex Allocation',       // Step 3 - Bank allocates against the issued LC
-      'Awaiting Shipment',      // Step 4 - Exporter ships goods after forex allocation
-      'Verify Documents',       // Step 5 - BANK ACTION: Examine shipping docs
-      'Release Payment'         // Step 6 - BANK ACTION: SWIFT MT103 payment
+      'Awaiting Exporter Shipment & Payment Submission', // Step 4 - Exporter delivers shipment and submits payment documents
+      'Review Submitted Payment Documents', // Step 5 - Bank action in Document Examination
+      'Go to Payment Release'   // Step 6 - hand off to the single canonical release queue
     ],
-    bankActions: [1, 2, 5, 6], // Forex allocation remains in the separate Forex & Settlements tab
+    bankActions: [1, 2, 5, 6], // Step 6 navigates to Payment Release; it does not release funds here.
     color: CBE_COLORS.purple,
     recommended: true,
   },
@@ -115,7 +115,6 @@ interface UnifiedPaymentWorkflowProps {
   pendingDocuments: any[];
   selectedPaymentMethod: string;
   forexAllocations: any[]; // Add forex data to cross-reference
-  examinableLCIds?: string[];
   onCreatePayment: (method: string, data: any) => void;
   onProcessStep: (paymentId: string, step: string) => void;
   onViewDetails: (payment: any) => void;
@@ -134,7 +133,6 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
   pendingDocuments,
   selectedPaymentMethod,
   forexAllocations,
-  examinableLCIds = [],
   onCreatePayment,
   onProcessStep,
   onViewDetails,
@@ -274,7 +272,6 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
             buyerName: lc.buyerName || linkedContract?.buyerName || '', // ✅ ADD BUYER NAME
             status: lc.status,
             forexStatusCounts: effectiveForexStatusCounts,
-            canExamineDocuments: examinableLCIds.includes(lcId),
             currentStep: getCurrentStep(lc.status, 'LC'),
             isContract: false, // This is an LC, not a contract
             contractData: linkedContract, // Link to contract for buyer info
@@ -366,8 +363,8 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
         'APPROVED': 1,            // LC Approved - shows "Issue LC" button (step 2)
         'ISSUED': 2,              // LC issued; next step is forex allocation
         'AMENDED': 2,             // LC Amended - back to issued state
-        'FOREX_ALLOCATED': 4,     // Forex allocated; exporter can prepare shipment
-        'UTILIZED': 5,            // Shipping documents examined; ready for payment release
+        'FOREX_ALLOCATED': 4,     // Exporter must deliver shipment and submit payment documents
+        'UTILIZED': 5,            // Payment documents were verified in Document Examination
         'PAYMENT_RELEASED': 6,    // Payment released - awaiting settlement
         'EXPIRED': 6,             // LC expired (terminal)
         'SETTLED': 6,             // Payment complete
@@ -406,40 +403,29 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
   const payments = getPaymentsForMethod();
 
   return (
-    <Box>
-      {/* Quick Actions Bar */}
-      <Box sx={{ mb: 3, display: 'flex', gap: 2, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <Typography variant="h6" sx={{ fontWeight: 600, color: CBE_COLORS.black }}>
-          {selectedMethodConfig?.name} Management
-        </Typography>
-        <Box sx={{ display: 'flex', gap: 2 }}>
-          <Button
-            variant="outlined"
-            startIcon={<Description />}
-            onClick={() => {
-              // Export to CSV functionality
-              const csvData = payments.map(p => `${p.id},${p.exporter},${p.amount},${p.currency},${p.status}`).join('\n');
-              const blob = new Blob([`ID,Exporter,Amount,Currency,Status\n${csvData}`], { type: 'text/csv' });
-              const url = window.URL.createObjectURL(blob);
-              const link = document.createElement('a');
-              link.href = url;
-              link.download = `${selectedMethodConfig?.name}-transactions.csv`;
-              link.click();
-            }}
-            sx={{
-              borderColor: CBE_COLORS.purple,
-              color: CBE_COLORS.purple,
-              fontWeight: 600,
-              '&:hover': {
-                borderColor: CBE_COLORS.purpleDark,
-                bgcolor: 'rgba(155, 48, 183, 0.05)',
-              },
-            }}
-          >
-            Export CSV
-          </Button>
-        </Box>
-      </Box>
+    <PortalCard
+      brand="BANKS"
+      title={`${selectedMethodConfig?.name || 'Payment'} Management`}
+      headerActions={(
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<Description />}
+          onClick={() => {
+            const csvData = payments.map(p => `${p.id},${p.exporter},${p.amount},${p.currency},${p.status}`).join('\n');
+            const blob = new Blob([`ID,Exporter,Amount,Currency,Status\n${csvData}`], { type: 'text/csv' });
+            const url = window.URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `${selectedMethodConfig?.name}-transactions.csv`;
+            link.click();
+            window.URL.revokeObjectURL(url);
+          }}
+        >
+          Export CSV
+        </Button>
+      )}
+    >
 
       {/* Info Alert for LC Payment Method */}
       {selectedPaymentMethod === 'LC' && payments.filter(p => p.isContract).length > 0 && (
@@ -469,7 +455,7 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
       )}
 
       {/* Payments Table */}
-      <Paper sx={{ border: `1px solid #e0e0e0`, borderRadius: 2, overflow: 'hidden' }}>
+      <Box>
         {/* Removed the large black header box - table has its own headers */}
 
         {payments.length === 0 ? (
@@ -616,7 +602,7 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
                     : payment.status;
                   const nextStep = selectedMethodConfig?.steps[payment.currentStep + 1] || '';
                   const waitingForExporterSubmission = selectedPaymentMethod === 'LC' &&
-                    nextStep === 'Verify Documents' && !payment.canExamineDocuments;
+                    nextStep === 'Review Submitted Payment Documents';
                   
                   return (
                     <TableRow 
@@ -789,7 +775,7 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
                           )}
                           {waitingForExporterSubmission && (
                             <Chip
-                              label="Awaiting exporter submission"
+                              label="Awaiting delivered shipment and exporter payment documents"
                               size="small"
                               sx={{ bgcolor: '#f5f5f5', color: CBE_COLORS.gray, fontWeight: 600 }}
                             />
@@ -875,7 +861,7 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
             </Box>
           </Box>
         )}
-      </Paper>
-    </Box>
+      </Box>
+    </PortalCard>
   );
 };

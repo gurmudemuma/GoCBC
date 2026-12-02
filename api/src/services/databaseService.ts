@@ -7,10 +7,35 @@ import { logger } from '../utils/logger';
 export class DatabaseService {
   private static instance: DatabaseService;
   private pgPool: Pool | null = null;
+  private connectionPromise: Promise<void> | null = null;
+  private connected = false;
 
   private constructor() {
-    // Connect asynchronously - don't block constructor
-    this.connect().catch(err => {
+    const connectionString = process.env.DATABASE_URL || 'postgresql://cecbs:cecbs123@localhost:5432/cecbs';
+
+    this.pgPool = new Pool({
+      connectionString,
+      connectionTimeoutMillis: 2000,
+      idleTimeoutMillis: 30000,
+      max: 20,
+      statement_timeout: 30000,
+      query_timeout: 30000,
+    });
+
+    this.pgPool.on('connect', () => {
+      logger.info('✅ PostgreSQL connection established');
+    });
+
+    this.pgPool.on('error', (err) => {
+      this.connected = false;
+      logger.error('PostgreSQL pool error:', err);
+    });
+
+    // Keep the initial connection attempt visible, while every query also
+    // awaits this promise so migrations cannot race the database startup.
+    const initialConnection = this.connect();
+    this.connectionPromise = initialConnection;
+    initialConnection.catch(err => {
       logger.error('Failed to initialize database connection:', err);
     });
   }
@@ -23,38 +48,47 @@ export class DatabaseService {
   }
 
   public isConnected(): boolean {
-    return this.pgPool !== null;
+    return this.connected;
   }
 
   private async connect(): Promise<void> {
-    const connectionString = process.env.DATABASE_URL || 'postgresql://cecbs:cecbs123@localhost:5432/cecbs';
-    
-    this.pgPool = new Pool({
-      connectionString,
-      // ✅ CRITICAL: Add connection timeout to prevent 5-10 minute waits
-      connectionTimeoutMillis: 5000,  // Fail fast after 5 seconds if DB not available
-      idleTimeoutMillis: 30000,       // Close idle connections after 30 seconds
-      max: 20,                        // Maximum 20 connections in pool
-      statement_timeout: 30000,       // Queries must complete within 30 seconds
-      query_timeout: 30000,           // Query timeout (same as statement_timeout)
-    });
-    
-    this.pgPool.on('connect', () => {
-      logger.info(`✅ PostgreSQL connected`);
-    });
-    
-    this.pgPool.on('error', (err) => {
-      logger.error('PostgreSQL pool error:', err);
-    });
+    if (!this.pgPool) {
+      throw new Error('PostgreSQL pool is not initialized');
+    }
 
-    // ✅ Test connection immediately - fail fast if PostgreSQL not available
+    const maxAttempts = Math.max(1, Number(process.env.DATABASE_CONNECT_ATTEMPTS) || 30);
+    const retryDelayMs = Math.max(250, Number(process.env.DATABASE_CONNECT_RETRY_MS) || 2000);
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        await this.pgPool.query('SELECT 1');
+        this.connected = true;
+        logger.info('✅ PostgreSQL connection test successful');
+        return;
+      } catch (error) {
+        this.connected = false;
+        lastError = error;
+        if (attempt === maxAttempts) break;
+
+        logger.warn(`PostgreSQL is not ready yet (${attempt}/${maxAttempts}); retrying in ${retryDelayMs}ms`);
+        await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+      }
+    }
+
+    const detail = lastError instanceof Error ? `: ${lastError.message}` : '';
+    throw new Error(`PostgreSQL did not become ready after ${maxAttempts} attempts${detail}`);
+  }
+
+  private async ensureConnected(): Promise<void> {
+    if (this.connected) return;
+    if (!this.connectionPromise) this.connectionPromise = this.connect();
+
     try {
-      await this.pgPool.query('SELECT 1');
-      logger.info('✅ PostgreSQL connection test successful');
-    } catch (error: any) {
-      logger.error('❌ PostgreSQL connection test FAILED:', error.message);
-      logger.error('⚠️ Database queries will fail. Please ensure PostgreSQL is running.');
-      // Don't throw - allow app to start but queries will fail gracefully
+      await this.connectionPromise;
+    } catch (error) {
+      this.connectionPromise = null;
+      throw error;
     }
   }
 
@@ -62,9 +96,8 @@ export class DatabaseService {
    * Execute a query with parameters
    */
   public async query(text: string, params?: any[]): Promise<QueryResult> {
-    if (!this.pgPool) {
-      throw new Error('Database not connected');
-    }
+    await this.ensureConnected();
+    if (!this.pgPool) throw new Error('Database pool is not initialized');
     
     try {
       // Add explicit timeout to query execution
@@ -108,9 +141,8 @@ export class DatabaseService {
    * Get a client from the pool for transactions
    */
   public async getClient(): Promise<PoolClient> {
-    if (!this.pgPool) {
-      throw new Error('Database not connected');
-    }
+    await this.ensureConnected();
+    if (!this.pgPool) throw new Error('Database pool is not initialized');
     return await this.pgPool.connect();
   }
 
@@ -140,6 +172,8 @@ export class DatabaseService {
     if (this.pgPool) {
       await this.pgPool.end();
       this.pgPool = null;
+      this.connected = false;
+      this.connectionPromise = null;
       logger.info('Database connection closed');
     }
   }

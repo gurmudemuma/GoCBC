@@ -1,5 +1,9 @@
 # Banks Portal - Complete Guide
 
+> **SWIFT transport:** The API supports manual confirmation, a clearly labeled mock, and configured SWIFT Alliance Cloud MT103 submission/inbox handling. The active mode is shown before send. Alliance Cloud mode requires the bank's own subscription, credentials, certificate, BIC routing, and approved environment. Buyer-bank receipt and payment settlement remain separate. Setup: [SWIFT Alliance Cloud Integration](SWIFT-ALLIANCE-CLOUD-INTEGRATION.md).
+
+> **Current LC shipment path:** follow [Canonical LC Payment Workflow](CANONICAL-LC-PAYMENT-WORKFLOW.md). The detailed legacy sections below describe earlier portal behavior and may mention retired buttons or endpoint paths. In the active flow, the exporter creates one `PAY-<shipmentID>` payment; bank document review, payment release, MT103 lifecycle, and payment-plus-LC settlement operate on that record. Shipment-level payment/forex/LC-settlement aliases return HTTP 410.
+
 ## 📋 EXECUTIVE SUMMARY
 
 **Status:** ✅ FULLY OPERATIONAL  

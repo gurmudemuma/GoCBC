@@ -4,6 +4,11 @@
 // Load environment variables FIRST - before any other imports that may read process.env
 import dotenv from 'dotenv';
 dotenv.config();
+// The startup scripts keep the document-encryption key and host IPFS
+// endpoint in a private, ignored file. Load it before route modules create
+// the document storage singleton. Docker-provided environment variables win
+// because dotenv does not override values already present in process.env.
+dotenv.config({ path: '.env.ipfs' });
 
 // Validate environment variables immediately after loading
 import { validateEnvironment, EnvironmentConfig } from './config/env.validation';
@@ -261,6 +266,7 @@ class CECBSServer {
         services: {
           database: this.databaseService.isConnected(),
           blockchain: this.fabricService.isConnected(),
+          ipfs: (process.env.USE_IPFS || '').trim().toLowerCase() === 'true',
           email: EmailService.getInstance().getStatus(),
         },
       });

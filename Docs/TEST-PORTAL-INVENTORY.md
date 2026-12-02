@@ -1,3 +1,7 @@
+> **Current workflow reference:** [Canonical LC Payment Workflow](CANONICAL-LC-PAYMENT-WORKFLOW.md). The workflow map in section 9 follows the live ledger-backed path; old shipment-level payment, forex, and LC-settlement mutations are retired.
+>
+> **Inventory age:** the portal-by-portal findings and mismatch table below began as a 2026-11-09 snapshot and have not all been revalidated against the current tree. Do not use those old mismatch findings as current route instructions. The canonical LC path above and section 9 are the current transaction sequence.
+
 # GoCBC Portal Inventory — for end-to-end testing
 
 > **Scope:** all 7 role portals, every tab / sub-tab, data shown, API endpoints called,
@@ -77,7 +81,7 @@ in each portal's `allTabs` / `tabStructure` (ADMIN / super-admin sees all tabs).
 `GET /shipments/:id/{documents,history,traceability}`, `GET /forex` (array route `['/','/allocations']`, `forex.ts:120`),
 `POST /forex/request|allocate`, `GET /forex/rates/:currency/current`, `GET /forex/retention-policy/:commodityType`,
 `GET /banking/lc`, `GET /banking/lc/:id`, `POST /banking/lc/request`, `POST /banking/lc/:id/{approve,reject,amend,issue,examine-documents,release-payment}`,
-`POST /banking/{cad,payment/initiate,consignment/register}`, `POST /banking/payment/:id/verify-documents`,
+`POST /banking/{cad,payment/initiate,consignment/register}`,
 `GET /swift/messages`, `GET /swift/messages/:id/ledger-proof`, `GET /customs/declarations`, `GET /customs/{clearances,permit-ready}`,
 `POST /customs/declaration/{submit,review,complete-inspection,clear,reject}`,
 `GET /quality/inspections`, `GET /quality/inspections/by-shipment/:id`, `POST /quality/inspections/:id/{perform,approve,reject,issue-permit}`,
@@ -113,9 +117,9 @@ never used — M-11).
 | 6 | Pre-shipment Inspection | `InspectionRequestsTab` (`@/components/inspection`) — inspection requests list, request detail, inspector assignment | `GET /quality/inspections` (pending); `POST /quality/inspections` (create request); `POST /quality/inspections/:id/assign` | A shipment + a contract | Create Inspection Request; Assign Inspector; View |
 | 7 | User Management | `UserManagement` (`@/components/admin/UserManagement`) — users table (name, role, org, status) | `GET /users`; `POST /users`; `PUT /users/:id`; `DELETE /users/:id`; `GET /users/by-exporter/:exporterId` | — | Create / Edit / Suspend / Delete User |
 | 8 | Audit Trail | `AuditTrailTable` / `AuditTrailViewer` — portal audit entries | `GET /audit/portal/recent` (with `entityType`, `entityId`, `limit` params) | Any audited action | Filter; View entry detail |
-| 9 | Post-Delivery Audits | Post-delivery audit list + `PostDeliveryWorkflowPanel` (`@/components/shared/PostDeliveryWorkflowPanel`); contract approve/reject dialogs live in this tab's segment | `GET /contracts` (audit candidates); `GET /audit/entity/:entityType/:entityId`; `POST /contracts/:id/approve|reject` | A delivered shipment | Open Post-Delivery Workflow; Approve / Reject Contract |
+| 9 | Post-Delivery Audits | Delivered shipment workflow status; `PostDeliveryWorkflowPanel` shows ledger-backed payment/LC settlement and NBE repatriation, and exposes only ECTA final audit and contract closure | `GET /post-delivery/:shipmentID/status`; `POST /post-delivery/:shipmentID/ecta-audit`; `POST /post-delivery/:shipmentID/close-contract` | Canonical bank payment and linked LC are settled; NBE payment-level actions are complete | **Complete Audit**; then **Close Contract** |
 
-**ECTA in the 20-step workflow:** steps 1–2 (licence application approve/reject), 3 (contract
+**ECTA in the export workflow:** licence application approval, contract approval,
 approve/reject), 7–8 (quality inspection + export permit), 20 (post-delivery audit).
 
 ---
@@ -133,7 +137,7 @@ Release Officer, ECX Portal Administrator (`allTabs` `:283–287`).
 | 2 | Grading Standards | Static grading standards reference table (grade, moisture, defects, screen size). No API call. The server route `GET /ecx/grading-standards` (`ecx.ts:73`) exists but is **never called** by the portal. | None | — | None (read-only) |
 | 3 | User Management | `UserManagement` (same shared component as ECTA tab 7) | `GET /users`; `POST /users`; `PUT /users/:id` | — | Create / Edit / Suspend User |
 
-**ECX in the 20-step workflow:** coffee lot intake → grading → assignment to a sales contract →
+**ECX in the export workflow:** coffee lot intake → grading → assignment to a sales contract →
 release. Note the dead `portals/ecx/tabs/` components (`LotManagementTab`, `MarketPricesTab`,
 `GradingStandardsTab`) — the live tabs are inline in `ECXPortal.tsx` (M-10).
 
@@ -151,11 +155,11 @@ file — every exporter user sees all 8 tabs. **Sub-tabs:** none.
 | 2 | Forex & Banking | Forex allocations table (`forexId, lcId, requestedAmount, allocatedAmount, exchangeRate, retentionRate, requestDate`); LC list (`lcId, contractId, status, amount, expiryDate`) | `GET /forex` (`api.getForexAllocations`); `GET /banking/lc` (`api.getLettersOfCredit`); `POST /banking/lc/request` (`api.requestLC`, `:2116`); `GET /forex/rates/:currency/current` | Approved contract (LC request needs `contractId`) | **Request LC**; View LC detail |
 | 3 | Shipments | Shipments table + tracking view (status timeline); create-shipment form (contract, lot, quantity, destination, shipping line); shipment detail dialog | `GET /shipments` (`api.getShipments`); `POST /shipments` (`api.createShipment`, `:1582`); `PUT /shipments/:id/status` (`:988`); `GET /shipments/:id/traceability`; `GET /exporters/me/shipments` | Approved contract + LC (for shipping) | **Create Shipment**; View Tracking; Update Status |
 | 4 | Customs | Customs declarations table (declaration no., shipment, status); submit-declaration form (shipment, declared value, HS code, documents) | `GET /customs/declarations?exporterId=…`; `POST /customs/declaration/submit` (`:1775`); `GET /customs/permit-ready` | A shipped / arrived shipment + export permit | **Submit Customs Declaration**; View Declaration |
-| 5 | LC & Payments | LC & payment list; `SWIFTMessagesViewWrapper`; LC documents upload; payment initiation form | `GET /banking/lc`; `GET /swift/messages`; `POST /shipments/:id/lc-documents` (`:2066`); `POST /payments/initiate` (`:1970`); `POST /banking/payment/initiate` | LC + shipped goods + documents | **Initiate Payment**; **Submit LC Documents**; View SWIFT messages |
+| 5 | LC & Payments | Canonical shipment payment and linked document submission; SWIFT message view | `GET /banking/lc`; `GET /swift/messages`; `POST /payments/initiate` after delivery; `POST /payments/:paymentID/documents` with active linked file IDs | Delivered shipment, linked LC, and required uploaded documents | **Initiate Payment**; **Submit Payment Documents**; View linked SWIFT messages |
 | 6 | Reports | Report generator (export volumes, settlements, compliance); downloadable reports table | `GET /analytics/export-report` (`api.getExportReport`); `GET /analytics/dashboard` | Any completed data | Generate Report; Download |
 | 7 | Audit Trail | `AuditTrailTable` + `DocumentManagementPanel` + `PostDeliveryWorkflowPanel` (shared); shipment detail dialog | `GET /audit/portal/recent`; `GET /documents/entity/:entityType/:entityId` | Any audited action | Filter; View; Open Post-Delivery Workflow |
 
-**Exporter in the 20-step workflow:** steps 1 (apply), 3 (create contract), 5–6 (forex/LC
+**Exporter in the export workflow:** application, contract creation, forex/LC
 request), 9–10 (create shipment, book shipping), 11 (customs declaration), 15–16 (LC documents,
 payment initiation), 20 (post-delivery).
 
@@ -176,20 +180,23 @@ opening **content tabs** (`allTabs` flat list `:615–628` + `activeParentTab`/`
 
 | # | Tab (exact label) | Data shown | Endpoints | Needs first | Actions / buttons |
 |---|---|---|---|---|---|
-| 0 | Payment Methods | `UnifiedPaymentWorkflow` — payment-method selector (LC / CAD / TT Advance / TT Post / Advance) + method forms + payment list | `GET /banking/lc`; `POST /banking/{lc/request,cad,payment/initiate,consignment/register}`; `GET /payments` | Approved contract | Select Payment Method; Submit LC / CAD / TT / Advance request |
+| 0 | Payment Methods | `UnifiedPaymentWorkflow` — payment-method selector (LC / CAD / TT Advance / TT Post / Advance) + method forms + payment list. LC payments are initiated by the exporter from a delivered shipment; the bank cannot create a second LC payment here. | `GET /banking/lc`; `GET /payments`; bank LC approve/issue routes; `POST /banking/payment/initiate` for non-LC methods only | Approved contract / requested method | Approve or Issue LC; submit CAD / TT / Advance request |
 | 1 | Forex Allocations | Forex allocations table (forexId, lcId, requested/allocated amount, rate, retention, status) + allocate dialog (`ForexAllocationDialog`, rendered `:5252`) | `GET /forex` (`:801` — **M-02**: this call is `/api/v1/forex`); `POST /forex/allocate`; `GET /forex/rates/:currency/current`; `GET /forex/retention-policy/:commodityType` | NBE forex approval + LC | **Allocate Forex** (dialog: LC ref, amount, officer, approval ref, expiry; disabled until a live rate + retention policy are loaded) |
-| 2 | Document Examination | Documents awaiting examination (shipment, LC, document list, discrepancies) | `GET /shipments/:id/documents`; `GET /banking/lc/:id`; `POST /banking/lc/:id/examine-documents`; `POST /banking/payment/:id/verify-documents` | LC documents submitted by exporter | **Examine Documents**; Verify / Flag Discrepancy |
-| 3 | Payment Release | Payments ready for release (LC, amount, documents verified) | `GET /banking/lc`; `GET /payments`; `POST /banking/lc/:id/release-payment`; `POST /payments/:id/release` | Documents examined clean | **Release Payment** |
-| 4 | SWIFT Messages | SWIFT message list (MT700/701/707/760/103…), compose dialog (`SwiftComposeDialog`, rendered `:5287`), ledger-proof view | `GET /swift/messages` (`:763` — **M-02**: `/api/v1/swift/messages`); `POST /swift/messages`; `GET /swift/messages/:id/ledger-proof` | An LC or payment | **Compose SWIFT Message**; View Ledger Proof |
-| 5 | LC Settlements | "LC Settlement Tracking" — delivered shipments requiring settlement (`deliveredShipments` state, loaded by portal-level `loadData` from `GET /shipments` filtered to delivered / payment-released, `:833,878`); per-shipment documents and examination / SWIFT dialogs. No endpoint is called inside the tab segment itself. | `GET /shipments` (portal loadData) | Delivered shipment with released payment | View Document; open Document Examination dialog; open SWIFT details dialog |
+| 2 | Document Examination | Exporter-submitted files attached to the canonical shipment payment; bank review history remains visible after action | `GET /payments`; `POST /payments/:paymentID/verify`; `POST /payments/:paymentID/documents/reject` | Exporter payment `PAY-<shipmentID>` at `DOCUMENTS_SUBMITTED` | **Review Payment Documents**; Approve or Reject with recorded comments |
+| 3 | Payment Release | Canonical verified shipment payments whose LC is `UTILIZED`; released/rejected history remains visible | `GET /payments`; `GET /banking/lc`; `POST /banking/lc/:lcID/release-payment` (requires the exact `paymentID`, amount, and currency) | `PAY-<shipmentID>` is `VERIFIED`, linked shipment is delivered, LC is `UTILIZED` | **Release Payment**; this releases the existing exporter payment and prepares its linked MT103 |
+| 4 | SWIFT Messages | Ledger-backed SWIFT messages and separate network-transmission evidence; real Alliance Cloud and explicitly simulated/manual actions are labeled by transport | `GET /swift/messages`; `POST /swift/messages/:id/approve`; `POST /swift/messages/:id/send`; real receipt `POST /swift/messages/:id/receive-from-alliance-cloud`; explicit mock receipt `POST /swift/messages/:id/simulate-buyer-bank-response`; `POST /swift/messages/:id/process`; `POST /swift/messages/:id/settle` | The MT103 linked to the released canonical payment | **Approve**; **Send** using configured transport; record a correlated real response or explicitly simulate one; continue MT103 lifecycle |
+| 5 | LC Settlements | Read-only delivered-shipment and export-permit status; no payment or LC mutation controls | Ledger-backed shipment, permit, and post-delivery status reads | Delivered shipment | View delivery and permit status. To settle, use Payment Operations → Payment Methods → Payment Records → View Details → **Settle Payment** after linked MT103 is `SETTLED` |
 | 6 | Analytics | `AnalyticsDashboard` | `GET /analytics/dashboard`; `GET /analytics/banking` (**M-04 — does not exist**) | Any data | Filters / drill-down |
 | 7 | User Management | `UserManagement` (shared) | `GET /users`; `POST /users`; `PUT /users/:id` | — | Create / Edit / Suspend User |
 | 8 | Audit Trail | `AuditTrailTable` (shared) | `GET /audit/portal/recent` | Any audited action | Filter; View |
 | 9 | LC Discrepancies | `LCDiscrepancyTab` (`@/components/lcdiscrepancy`, `:3743`) — discrepancy list derived from LC data (LC, type, severity, status) + resolution dialog. **No dedicated discrepancy endpoint is called** — the tab fetches `GET /banking/lc` only (`LCDiscrepancyTab.tsx:56`); no resolve POST was found in the component, so resolution appears to be client-side only. | `GET /banking/lc` | A flagged LC | View discrepancy; Resolve (dialog; no server call found) |
 | 10 | All LCs | Full LC list (all statuses) | `GET /banking/lc` (`:739` — **M-02**: `/api/v1/banking/lc`) | Any LC | View; filter by status |
 
-**Banks in the 20-step workflow:** steps 4–6 (LC issuance, forex allocation), 14–15 (document
-examination, payment release), 17–19 (SWIFT, settlement). `PaymentMethodTab` is imported
+**Banks in the export workflow:** LC issuance and forex allocation, then document
+examination, payment release, linked MT103 processing, and canonical payment/LC settlement.
+Settlement is invoked from the payment details dialog under Payment Methods; the
+LC Settlements tab is a read-only status view.
+`PaymentMethodTab` is imported
 (`:113`) but never rendered (M-10); `PaymentProcessingTab` is a deprecated null stub.
 
 ---
@@ -212,7 +219,7 @@ selected declaration.
 | 6 | User Management | `UserManagement` (shared) | `GET /users`; `POST /users`; `PUT /users/:id` | — | Create / Edit / Suspend User |
 | 7 | Audit Trail | `AuditTrailTable` (shared) + `DocumentManagementPanel` (shared) + declaration detail panel with action buttons | `GET /audit/portal/recent`; `GET /documents/entity/:entityType/:entityId`; `POST /customs/declaration/review`; `POST /customs/declaration/complete-inspection`; `POST /customs/declaration/clear`; `POST /customs/declaration/reject` | Selected declaration | **Start Inspection**; **Complete Inspection**; **Review**; **Clear**; **Reject** (with category / severity / reason) |
 
-**Customs in the 20-step workflow:** steps 11–13 (declaration → inspection → clearance),
+**Customs in the export workflow:** declaration → inspection → clearance,
 plus border-crossing events. Declaration fields are mapped camelCase by the API
 (`declarationNumber, shipmentId, exporterId` — `customs.ts:140+`).
 
@@ -233,13 +240,14 @@ KPI-click filter on tab 0), `swiftSubTab` (`:190` — 0 All Messages, 1 Analytic
 | 1 | LC Monitoring | LC monitoring table (`lc_number, issuing_bank, advising_bank, amount, status, expiry_date` — snake_case fields read directly, `:913+`) | `GET /nbe/lc-monitoring`; `GET /banking/lc` | Issued LC | View LC detail |
 | 2 | Exchange Rates | Exchange-rate table (currency, rate, effective date, status) + set-rate form | `GET /forex/rates`; `POST /forex/rates`; `GET /forex/rates/:currency/current` | — | **Set Exchange Rate** |
 | 3 | SWIFT Monitoring | `SWIFTMonitoringWrapper` — SWIFT message list + charts + compliance alerts (sub-tabs above) | `GET /swift/messages`; `GET /swift/messages/:id/ledger-proof` | SWIFT messages | Filter by sub-tab; View message |
-| 4 | Forex Repatriation | `RepatriationManagementTab` (`@/components/repatriation/RepatriationManagementTab.tsx`) — repatriation records (exporter, amount, due date, status) | `GET /repatriation` (`:125`); `POST /repatriation/:id/verify` (`:236`); `POST /nbe/forex/:id/repatriation` (`nbe.ts:114`) | Settled payment / export proceeds | **Verify Repatriation**; Record Repatriation |
+| 4 | Forex Allocation Repatriation | Allocation-level compliance/repatriation history, distinct from payment-level repatriation in Payment Release | `GET /repatriation`; `POST /repatriation/:id/verify`; `POST /nbe/forex/:forexID/repatriation` | An allocated forex record and bank evidence | Record allocation-level repatriation; for LC shipment payment repatriation use tab 9 |
 | 5 | Policy & Compliance | Retention policy view (40% retention rule), compliance metrics, minimum-price compliance | `GET /forex/retention-policy/:commodityType`; `GET /analytics/compliance` (**M-04 — does not exist**); `GET /nbe/policy` (check) | — | View policy; (no mutating action in tab) |
 | 6 | Analytics | `AnalyticsDashboard` with sub-tabs Overview / Trends / Breakdown | `GET /analytics/dashboard`; `GET /analytics/exports` (**M-04 — does not exist**) | Any data | Switch sub-tab; filters |
 | 7 | User Management | `UserManagement` (shared) | `GET /users`; `POST /users`; `PUT /users/:id` | — | Create / Edit / Suspend User |
 | 8 | Audit Trail | `AuditTrailTable` (shared) + `DocumentManagementPanel` (shared) + `PostDeliveryWorkflowPanel` (imported) | `GET /audit/portal/recent`; `GET /documents/entity/:entityType/:entityId` | Any audited action | Filter; View |
+| 9 | Payment Release | Canonical bank-settled payments awaiting NBE settlement confirmation, proceeds release, retention conversion, or payment-level forex repatriation | `GET /payments`; `PUT /payments/:paymentID/confirm`; `POST /payments/:paymentID/release`; `POST /payments/:paymentID/convert-retention`; `POST /payments/:paymentID/forex-repatriation` | Bank settlement and linked MT103 `SETTLED`; actions remain on the same payment | Confirm Settlement; Record Proceeds Release; Convert Retention; Record Payment Repatriation |
 
-**NBE in the 20-step workflow:** steps 4–6 (forex approval, allocation, retention policy),
+**NBE in the canonical LC workflow:** approve and fund the allocation before shipment; after Bank settlement, use tab 9 **Payment Release** to confirm settlement, record proceeds release and retention conversion, then record payment-level forex repatriation. Tab 4 is allocation-level repatriation and does not complete the payment-level ECTA audit prerequisite.
 17–19 (SWIFT monitoring, repatriation, settlement oversight).
 
 ---
@@ -261,12 +269,12 @@ action for the shipment's current status.
 | 5 | Departed | Shipments `DEPARTED` | `GET /shipments?status=DEPARTED`; `POST /shipments/:id/vessel/depart` | Vessel loaded | **Vessel Departure** |
 | 6 | In Transit | Shipments `IN_TRANSIT` | `GET /shipments?status=IN_TRANSIT`; `POST /shipments/:id/in-transit/update` | Departed | **In-Transit Update** |
 | 7 | Destination Arrived | Shipments `DESTINATION_ARRIVED` | `GET /shipments?status=DESTINATION_ARRIVED`; `POST /shipments/:id/destination/arrive` | In transit | **Destination Arrival** |
-| 8 | Delivered | Shipments `DELIVERED` | `GET /shipments?status=DELIVERED`; `POST /shipments/:id/delivery/complete`; `POST /shipments/:id/shipping-document` (BOL submit) | Destination arrival | **Complete Delivery**; **Submit Bill of Lading** |
+| 8 | Delivered | Shipments `DELIVERED`; shared post-delivery panel is read-only for bank/NBE milestones and exposes ECTA actions only in the ECTA portal | `GET /shipments?status=DELIVERED`; `POST /shipments/:id/delivery/complete`; `POST /shipments/:id/shipping-document`; `GET /post-delivery/:shipmentID/status` | Destination arrival | **Complete Delivery**; **Submit Bill of Lading**; monitor post-delivery status |
 | 9 | Users | `UserManagement` (shared) | `GET /users`; `POST /users`; `PUT /users/:id` | — | Create / Edit / Suspend User |
 
 Detail dialog (all status tabs): shipment summary, documents (`GET /shipments/:id/documents`),
 status timeline, and the next-step action button for the current status, plus
-Approve/Reject clearance and BOL submission. **Shipping in the 20-step workflow:** steps
+Approve/Reject clearance and BOL submission. **Shipping in the export workflow:**
 9–10, 12–14 (booking → land transport → port → stuffing → loading → departure → transit →
 destination → delivery, BOL).
 
@@ -285,7 +293,7 @@ destination → delivery, BOL).
 | `InspectionRequestsTab` | `ui/src/components/inspection/InspectionRequestsTab.tsx` | ECTA tab 6 |
 | `PostDeliveryWorkflowPanel` | `ui/src/components/shared/PostDeliveryWorkflowPanel.tsx` (note: NOT `portals/shared/`) | ECTA 9, Exporter 7, NBE (imported), Shipping (imported) |
 | `UnifiedPaymentWorkflow` | `ui/src/components/portals/UnifiedPaymentWorkflow.tsx` | Banks tab 0 (`:3092`) |
-| `PaymentMethodForms`, `PaymentDocuments`, `DocumentVerificationPanel`, `DocumentUploadDialog`, `DocumentValidationDialog` | `ui/src/components/portals/*.tsx` | BanksPortal dialogs |
+| `PaymentMethodForms`, `DocumentVerificationPanel`, `DocumentUploadDialog`, `DocumentValidationDialog` | `ui/src/components/portals/*.tsx` | BanksPortal dialogs; exporter-owned payment document submission is in ExporterPortal |
 | `ForexAllocationDialog`, `SwiftComposeDialog` | `ui/src/components/portals/ForexAllocationDialog.tsx`, `SwiftComposeDialog.tsx` | BanksPortal (`:5252`, `:5287`) |
 | `BorderCrossingTab` | `ui/src/components/bordercrossing/BorderCrossingTab.tsx` | Customs tab 5 |
 | `CustomsInspection`, `CustomsClearedShipments` | `ui/src/components/portals/CustomsInspection.tsx`, `CustomsClearedShipments.tsx` | CustomsPortal (imported) |
@@ -298,49 +306,41 @@ destination → delivery, BOL).
 
 ---
 
-# 9. End-to-end status-transition map (what the test run must walk)
+# 9. Canonical end-to-end status-transition map
 
-One shipment's happy path across portals (each arrow is a tab action above):
+Use this sequence for the live LC shipment path. Payment, linked LC settlement, NBE
+confirmation, proceeds, retention conversion, and payment-level repatriation stay on the
+canonical `PAY-<shipmentID>` record. No second shipment-level payment or LC-settlement form
+is part of this workflow.
 
 ```
-Exporter applies (public form) 
-  → ECTA 0 approve application (→ approved exporter + licence PDF)
-  → ECX 0 intake lot → grade → assign to contract
-  → Exporter 1 create contract
-  → ECTA 2 approve contract
-  → NBE 0 forex approve → Banks 1 allocate forex → Banks 0 issue LC (payment method)
-  → Exporter 3 create shipment → Shipping 0 clearance approve → Shipping 1–8
-    land transport → port → stuffing → loading → departed → in transit → destination → delivered (BOL)
-  → ECTA 3 quality inspection → ECTA 3 issue export permit
-  → Exporter 4 customs declaration submit
-  → Customs 0→1→2→3 submitted → inspecting → under review → cleared (reject path → tab 4)
-  → Exporter 5 submit LC documents → Banks 2 examine documents → Banks 3 release payment
-  → Banks 4 SWIFT message → NBE 3 SWIFT monitoring → Banks 5 LC settlement
-  → NBE 4 forex repatriation → ECTA 9 / Exporter 7 post-delivery audit
+Exporter applies → ECTA approves exporter
+  → ECX registers, grades, assigns, and releases the coffee lot
+  → Exporter creates contract → ECTA approves contract
+  → NBE approves the forex request → Bank allocates forex and issues the LC
+  → Exporter registers shipment → Shipping clears, transports, loads, and delivers it with B/L
+  → ECTA performs quality inspection and issues export permit
+  → Exporter submits customs declaration → Customs inspects and clears it
+  → Exporter uploads and submits payment documents against PAY-<shipmentID>
+  → Bank examines the submitted files and approves or rejects the review
+  → Bank releases that same verified payment; linked MT103 is created
+  → Bank sends MT103 via configured transport (or explicitly simulated/manual mode),
+    records the correlated buyer-bank response, then records PROCESSING and SETTLED
+  → Bank settles PAY-<shipmentID>; the linked LC settles atomically in the same ledger action
+  → NBE confirms settlement, records proceeds release and retention conversion,
+    then records payment-level forex repatriation on that payment
+  → ECTA completes the final audit → ECTA closes the contract
 ```
 
-Prerequisites that must exist before each step can be tested (in order):
-approved exporter → ECX lot → contract → LC → shipment → permit → declaration →
-clearance → LC documents → payment → settlement → repatriation → audit. Every tab's
-"Needs first" column above states its own prerequisite; a step cannot be exercised
-without the previous portal's output.
+Allocation-level repatriation in NBE tab 4 is a separate compliance record; it does not
+replace the payment-level repatriation required before the ECTA audit. Exporter and Shipping
+portals display the resulting shipment/payment status; they do not create alternate bank
+settlement actions.
 
-# 10. Test-run blockers (fix before any live test)
+# 10. Runtime verification boundary
 
-1. **M-01 first:** restore `ui/src/config/api.config.ts` (`apiFetch`, `getAuthHeaders`,
-   `API_BASE_URL`, `API_ENDPOINTS`). Without it nothing renders.
-2. Fix the four double-prefixed `apiFetch('/api/v1/…')` calls in `BanksPortal.tsx`
-   (M-02), or confirm `apiFetch` does not prepend the base URL (in which case the
-   bare-path calls are the wrong ones).
-3. Add or stub the missing server routes: `POST /blockchain/invoke|query`,
-   `GET /analytics/{exports,compliance,quality,banking}`, `POST /banking/exchange-rates`,
-   `GET /exporters/:exporterId/shipments`, `GET /shipments/eudr-compliant` (M-03–M-07),
-   or change the UI to the routes that exist (`/exchange-rates`, `/forex/rates`,
-   `GET /shipments?eudrCompliant=true`, `/analytics/dashboard`). Fix the border-crossing
-   method mismatch (M-13): change the dialogs to POST, or add PUT routes server-side.
-4. Decide the fate of `api/src/routes/portals.ts` (M-09) and delete the dead
-   `portals/*/utils/`, `portals/ecx/tabs/`, `PaymentProcessingTab`, and the unused
-   `PaymentMethodTab` import (M-10).
-5. Live-test note: the API needs Postgres running and the fix branch's env gate
-   (`JWT_SECRET` ≥ 32 chars) satisfied; the frontend needs `NEXT_PUBLIC_API_URL`
-   (or whatever `API_BASE_URL` reads) pointing at the API.
+This inventory is a source-level portal map; it is not a claim that the local API,
+database, or Fabric network is currently running. For the active LC transaction order,
+use [Canonical LC Payment Workflow](CANONICAL-LC-PAYMENT-WORKFLOW.md). Historical test
+reports and archived scripts can show earlier routes and buttons; those are not current
+workflow instructions. Retired mutation endpoints return HTTP 410 and do not write state.

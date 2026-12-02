@@ -13,13 +13,24 @@ echo "RELEASE: RELEASE_OUTPUT_DIR=$RELEASE_OUTPUT_DIR" >&2
 echo "RELEASE: Contents of BUILD_OUTPUT_DIR:" >&2
 ls -la "$BUILD_OUTPUT_DIR" >&2 || true
 
-# Copy everything from build output to release output
-if [ -d "$BUILD_OUTPUT_DIR" ] && [ "$(ls -A $BUILD_OUTPUT_DIR)" ]; then
-    cp -a "$BUILD_OUTPUT_DIR"/* "$RELEASE_OUTPUT_DIR/"
-    echo "RELEASE: Files copied successfully" >&2
-    ls -la "$RELEASE_OUTPUT_DIR" >&2 || true
-    exit 0
-else
-    echo "RELEASE ERROR: BUILD_OUTPUT_DIR is empty or doesn't exist" >&2
+# Fabric 2.5 reads CCAAS connection metadata from this exact release path.
+if [ ! -d "$BUILD_OUTPUT_DIR" ] || [ ! -f "$BUILD_OUTPUT_DIR/connection.json" ]; then
+    echo "RELEASE ERROR: connection.json is missing from BUILD_OUTPUT_DIR=$BUILD_OUTPUT_DIR" >&2
     exit 1
 fi
+
+mkdir -p "$RELEASE_OUTPUT_DIR/chaincode/server"
+cp "$BUILD_OUTPUT_DIR/connection.json" \
+    "$RELEASE_OUTPUT_DIR/chaincode/server/connection.json"
+
+# Keep additional builder output (for example META-INF) at the release root,
+# while avoiding a duplicate connection.json at the wrong location.
+shopt -s nullglob dotglob
+for item in "$BUILD_OUTPUT_DIR"/*; do
+    [ -e "$item" ] || continue
+    [ "$(basename "$item")" = "connection.json" ] && continue
+    cp -a "$item" "$RELEASE_OUTPUT_DIR/"
+done
+
+echo "RELEASE: CCAAS connection metadata installed at chaincode/server/connection.json" >&2
+ls -la "$RELEASE_OUTPUT_DIR/chaincode/server" >&2

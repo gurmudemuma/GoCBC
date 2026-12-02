@@ -41,6 +41,8 @@ type DocumentaryCollection struct {
 	AcceptedByMSP     string    `json:"acceptedByMsp"`    // ✅ MSP of acceptor
 	DueDate           string    `json:"dueDate"`          // Payment due date
 	PaymentDate       string    `json:"paymentDate"`      // Actual payment date
+	PaymentReference  string    `json:"paymentReference"` // Bank-verified payment reference
+	AmountReceived    float64   `json:"amountReceived"`   // Amount confirmed by the collecting bank
 	SettledBy         string    `json:"settledBy"`        // ✅ X.509 cert of settler
 	SettledByMSP      string    `json:"settledByMsp"`     // ✅ MSP of settler
 	ReturnedDate      string    `json:"returnedDate"`     // If documents returned
@@ -87,7 +89,7 @@ func (c *CoffeeContract) SendDocumentaryCollection(ctx contractapi.TransactionCo
 	}
 
 	// Only Banks can send documentary collections
-	if mspID != "BanksMSP" {
+	if !isBankMSP(mspID) {
 		return fmt.Errorf("unauthorized: only Banks can send documentary collections (caller: %s)", mspID)
 	}
 
@@ -241,6 +243,9 @@ func (c *CoffeeContract) PresentDocumentaryCollection(ctx contractapi.Transactio
 	if err != nil {
 		return fmt.Errorf("failed to get MSP ID: %v", err)
 	}
+	if !isBankMSP(presenterMSP) {
+		return fmt.Errorf("unauthorized: only bank members can present documentary collections (caller: %s)", presenterMSP)
+	}
 
 	presenterID, err := ctx.GetClientIdentity().GetID()
 	if err != nil {
@@ -294,6 +299,9 @@ func (c *CoffeeContract) AcceptDocumentaryCollection(ctx contractapi.Transaction
 	if err != nil {
 		return fmt.Errorf("failed to get MSP ID: %v", err)
 	}
+	if !isBankMSP(acceptorMSP) {
+		return fmt.Errorf("unauthorized: only bank members can record acceptance (caller: %s)", acceptorMSP)
+	}
 
 	acceptorID, err := ctx.GetClientIdentity().GetID()
 	if err != nil {
@@ -342,89 +350,14 @@ func (c *CoffeeContract) AcceptDocumentaryCollection(ctx contractapi.Transaction
 	return ctx.GetStub().PutState("CAD_"+collectionID, collectionJSON)
 }
 
-// SettleDocumentaryCollection - Record payment received
+// SettleDocumentaryCollection is retired because it could mark a collection paid
+// without a verified payment reference or amount. Use RecordCADPayment instead.
 func (c *CoffeeContract) SettleDocumentaryCollection(ctx contractapi.TransactionContextInterface,
 	collectionID, chargesStr string) error {
-
-	// Get MSP ID for access control
-	mspID, err := ctx.GetClientIdentity().GetMSPID()
-	if err != nil {
-		return fmt.Errorf("failed to get MSP ID: %v", err)
+	if err := requireBankMSP(ctx, "SettleDocumentaryCollection"); err != nil {
+		return err
 	}
-
-	// ✅ Capture full MSP identity for non-repudiation
-	settlerID, err := ctx.GetClientIdentity().GetID()
-	if err != nil {
-		settlerID = mspID // Fallback to MSP name
-	}
-
-	// Only Banks can settle collections
-	if mspID != "BanksMSP" {
-		return fmt.Errorf("unauthorized: only Banks can settle collections (caller: %s)", mspID)
-	}
-
-	charges, _ := strconv.ParseFloat(chargesStr, 64)
-
-	collectionJSON, err := ctx.GetStub().GetState("CAD_" + collectionID)
-	if err != nil {
-		return fmt.Errorf("failed to read collection: %v", err)
-	}
-	if collectionJSON == nil {
-		return fmt.Errorf("collection %s does not exist", collectionID)
-	}
-
-	var collection DocumentaryCollection
-	err = json.Unmarshal(collectionJSON, &collection)
-	if err != nil {
-		return fmt.Errorf("failed to unmarshal collection: %v", err)
-	}
-
-	validStatuses := map[string]bool{
-		"PRESENTED": true,
-		"ACCEPTED":  true,
-	}
-	if !validStatuses[collection.Status] {
-		return fmt.Errorf("collection cannot be settled from status: %s", collection.Status)
-	}
-
-	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
-	if err != nil {
-		return fmt.Errorf("failed to get tx timestamp: %v", err)
-	}
-	txTime := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
-
-	collection.Status = "PAID"
-	collection.PaymentDate = txTime.Format(time.RFC3339)
-	collection.SettledBy = settlerID // ✅ Record WHO settled
-	collection.SettledByMSP = mspID  // ✅ Record organization
-	collection.Charges = charges
-	collection.UpdatedAt = txTime
-
-	collectionJSON, err = json.Marshal(collection)
-	if err != nil {
-		return fmt.Errorf("failed to marshal collection: %v", err)
-	}
-
-	// Also settle the related export permit
-	err = c.SettleExportPermit(ctx, collection.PermitID, fmt.Sprintf("%.2f", collection.Amount))
-	if err != nil {
-		// Log error but don't fail settlement
-		fmt.Printf("Warning: failed to settle permit %s: %v\n", collection.PermitID, err)
-	}
-
-	// Emit settlement event
-	event := map[string]interface{}{
-		"eventType":    "CollectionPaid",
-		"collectionID": collectionID,
-		"exporterID":   collection.ExporterID,
-		"amount":       collection.Amount,
-		"currency":     collection.Currency,
-		"timestamp":    txTime.Format(time.RFC3339),
-	}
-	eventJSON, _ := json.Marshal(event)
-	ctx.GetStub().SetEvent("CollectionPaid", eventJSON)
-
-	return ctx.GetStub().PutState("CAD_"+collectionID, collectionJSON)
+	return fmt.Errorf("SettleDocumentaryCollection is retired; use RecordCADPayment with the verified payment reference and full collection amount")
 }
 
 // ReturnDocumentaryCollection - Mark collection as returned (unpaid)
@@ -435,6 +368,9 @@ func (c *CoffeeContract) ReturnDocumentaryCollection(ctx contractapi.Transaction
 	returnerMSP, err := ctx.GetClientIdentity().GetMSPID()
 	if err != nil {
 		return fmt.Errorf("failed to get MSP ID: %v", err)
+	}
+	if !isBankMSP(returnerMSP) {
+		return fmt.Errorf("unauthorized: only bank members can return documentary collections (caller: %s)", returnerMSP)
 	}
 
 	returnerID, err := ctx.GetClientIdentity().GetID()
@@ -489,6 +425,9 @@ func (c *CoffeeContract) SendCollectionReminder(ctx contractapi.TransactionConte
 	reminderMSP, err := ctx.GetClientIdentity().GetMSPID()
 	if err != nil {
 		return fmt.Errorf("failed to get MSP ID: %v", err)
+	}
+	if !isBankMSP(reminderMSP) {
+		return fmt.Errorf("unauthorized: only bank members can send documentary collection reminders (caller: %s)", reminderMSP)
 	}
 
 	reminderID, err := ctx.GetClientIdentity().GetID()

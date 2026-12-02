@@ -247,7 +247,16 @@ router.get(['/', '/allocations'], authMiddleware, async (req, res) => {
     let statusReconciled = false;
     let statusHealed = 0;
     let statusMismatches = 0;
-    const ledgerById = new Map<string, { status: string; allocatedAmount?: number }>();
+    const ledgerById = new Map<string, {
+      status: string;
+      allocatedAmount?: number;
+      exchangeRate?: number;
+      retentionRate?: number;
+      expiryDate?: string;
+      allocationDate?: string;
+      nbeApprovalRef?: string;
+      nbeOfficer?: string;
+    }>();
     const ledgerMap = await fetchLedgerForexMap();
     if (ledgerMap) {
       statusReconciled = true;
@@ -255,6 +264,12 @@ router.get(['/', '/allocations'], authMiddleware, async (req, res) => {
         ledgerById.set(id, {
           status: String(doc?.status || doc?.Status || '').trim().toUpperCase(),
           allocatedAmount: typeof doc?.allocatedAmount === 'number' ? doc.allocatedAmount : undefined,
+          exchangeRate: Number(doc?.exchangeRate ?? doc?.ExchangeRate) || undefined,
+          retentionRate: Number(doc?.retentionRate ?? doc?.RetentionRate) || undefined,
+          expiryDate: String(doc?.expiryDate || doc?.ExpiryDate || ''),
+          allocationDate: String(doc?.allocationDate || doc?.AllocationDate || ''),
+          nbeApprovalRef: String(doc?.nbeApprovalRef || doc?.NBEApprovalRef || ''),
+          nbeOfficer: String(doc?.nbeOfficer || doc?.NBEOfficer || ''),
         });
       }
       const toHeal: Array<{ forexId: string; chainStatus: string; allocatedAmount?: number }> = [];
@@ -298,19 +313,22 @@ router.get(['/', '/allocations'], authMiddleware, async (req, res) => {
         status: shownStatus,
         requestedAmount: fx?.requested_amount ?? 0,
         allocatedAmount: shownAllocated,
-        exchangeRate: fx?.exchange_rate ?? 0,
+        exchangeRate: ledgerRow?.exchangeRate ?? fx?.exchange_rate ?? 0,
         retention: fx?.retention ?? 0,
-        retentionRate: fx?.retention_rate ?? 0,
+        retentionRate: ledgerRow?.retentionRate ?? fx?.retention_rate ?? 0,
         retentionPercentage: fx?.retention_percentage ?? 0,
         retentionAmountUsd: fx?.retention_amount_usd ?? 0,
         fcyAccountNumber: fx?.fcy_account_number || '',
         retentionStatus: fx?.retention_status || 'PENDING',
-        expiryDate: fx?.expiry_date || null,
+        expiryDate: ledgerRow?.expiryDate || fx?.expiry_date || null,
         requestDate: fx?.request_date || null,
-        allocationDate: fx?.allocation_date || null,
+        allocationDate: ledgerRow?.allocationDate || fx?.allocation_date || null,
         utilizationDate: fx?.utilization_date || null,
-        nbeApprovalRef: fx?.nbe_approval_ref || '',
-        nbeOfficer: fx?.nbe_officer || '',
+        // Allocation writes the canonical reference to the ledger and to
+        // approval_ref. Prefer ledger truth; legacy PG rows may only have
+        // one of nbe_approval_ref / approval_ref populated.
+        nbeApprovalRef: ledgerRow?.nbeApprovalRef || fx?.nbe_approval_ref || fx?.approval_ref || '',
+        nbeOfficer: ledgerRow?.nbeOfficer || fx?.nbe_officer || fx?.confirmed_by || '',
         verifiedBy: fx?.verified_by || '',
         verifiedByMSP: fx?.verified_by_msp || '',
         comments: fx?.comments || '',
@@ -1147,6 +1165,7 @@ router.post('/:forexId/confirm', authMiddleware, requireRole(['NBE', 'NBE_ADMIN'
            SET status = 'CONFIRMED',
                updated_at = CURRENT_TIMESTAMP,
                confirmed_by = $1,
+               nbe_officer = $1,
                confirmed_at = CURRENT_TIMESTAMP
            WHERE allocation_id = $2 OR forex_id = $2`,
           [confirmedBy || 'NBE Officer', forexId]
@@ -1486,47 +1505,84 @@ router.post('/:forexID/allocate', authMiddleware, requireRole(['BANKS', 'BANK_AD
 });
 
 // POST /api/v1/forex/utilize
-router.post('/utilize', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN', 'BANK OFFICER', 'FOREX OFFICER', 'NBE', 'NBE_ADMIN', 'NBE OFFICER']), async (req, res) => {
+router.post('/utilize',
+  authMiddleware,
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK OFFICER', 'FOREX OFFICER', 'NBE', 'NBE_ADMIN', 'NBE OFFICER']),
+  [
+    body('forexId').notEmpty().withMessage('forexId is required'),
+    body('utilizedAmount').isFloat({ gt: 0 }).withMessage('utilizedAmount must be greater than zero'),
+  ],
+  validateRequest,
+  async (req, res) => {
   try {
     const { forexId, utilizedAmount } = req.body;
     const user = (req as any).user;
     const role = String(user?.role || '').toUpperCase();
     
-    // ✅ WORKFLOW ENFORCEMENT: Check if shipment exists before utilization
-    // UCP 600 requires: LC → Forex Allocated → Shipment Created → Document Examination → Forex Utilized
-    try {
-      // Get the LC associated with this forex allocation
-      const forexQuery = await postgresDb.query(
-        'SELECT lc_id, contract_id FROM forex_allocations WHERE forex_id = $1',
-        [forexId]
-      );
-      
-      if (forexQuery.rows.length > 0) {
-        const { lc_id, contract_id } = forexQuery.rows[0];
-        
-        // Check if a shipment exists for this contract/LC
-        const shipmentQuery = await postgresDb.query(
-          'SELECT shipment_id FROM shipments WHERE contract_id = $1 OR lc_id = $2 LIMIT 1',
-          [contract_id, lc_id]
-        );
-        
-        if (shipmentQuery.rows.length === 0) {
-          logger.warn(`Forex utilization blocked: No shipment exists for forex ${forexId}, LC ${lc_id}, contract ${contract_id}`);
-          return res.status(400).json({ 
-            success: false, 
-            error: { 
-              code: 'SHIPMENT_REQUIRED', 
-              message: 'Forex cannot be utilized before shipment creation. Please create a shipment first to comply with UCP 600 workflow requirements.' 
-            }, 
-            timestamp: new Date().toISOString() 
-          });
-        }
-        
-        logger.info(`Forex utilization validation passed: Shipment exists for forex ${forexId}`);
-      }
-    } catch (validationError) {
-      logger.error('Shipment validation error (continuing with utilization):', validationError);
-      // Continue if validation check fails - don't block legitimate operations
+    // This is a workflow prerequisite, so check the Fabric ledger and fail
+    // closed. A missing/stale PostgreSQL mirror or a failed lookup must not
+    // silently bypass shipment existence validation.
+    const forexResult = await fabricService.queryChaincode('ReadForex', [String(forexId || '')]);
+    if (!forexResult.success || !forexResult.data) {
+      const notFound = forexResult.success;
+      return res.status(notFound ? 404 : 503).json({
+        success: false,
+        error: {
+          code: notFound ? 'FOREX_NOT_FOUND' : 'FOREX_STATUS_UNAVAILABLE',
+          message: notFound
+            ? `Forex allocation ${forexId || ''} was not found on the ledger.`
+            : `Could not verify forex allocation ${forexId || ''} on the ledger.`,
+        },
+        timestamp: new Date().toISOString(),
+      });
+    }
+    const forexRecord = forexResult.data as any;
+    const contractId = String(forexRecord.contractId || forexRecord.ContractID || '').trim();
+    const lcId = String(forexRecord.lcId || forexRecord.LCID || '').trim();
+    if (lcId) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'LC_FOREX_UTILIZATION_FOLLOWS_PAYMENT_SETTLEMENT',
+          message: `LC-backed forex ${forexId} is recorded as utilized atomically when its linked MT103 and bank payment settlement complete.`,
+        },
+        timestamp: new Date().toISOString(),
+      });
+    }
+    if (!contractId && !lcId) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'FOREX_SHIPMENT_LINK_MISSING', message: `Forex allocation ${forexId} has no contract or LC link to validate its shipment.` },
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const shipmentsResult = await fabricService.queryChaincode('QueryAllShipments', []);
+    if (!shipmentsResult.success || !Array.isArray(shipmentsResult.data)) {
+      return res.status(503).json({
+        success: false,
+        error: { code: 'SHIPMENT_LOOKUP_FAILED', message: 'Could not verify shipment existence on the ledger; forex was not utilized.' },
+        timestamp: new Date().toISOString(),
+      });
+    }
+    const normalizedContractId = contractId.toLowerCase();
+    const normalizedLcId = lcId.toLowerCase();
+    const linkedShipment = (shipmentsResult.data as any[]).find((shipment: any) => {
+      const shipmentContractId = String(shipment.contractId || shipment.ContractID || '').trim().toLowerCase();
+      const shipmentLcId = String(shipment.lcId || shipment.LCID || '').trim().toLowerCase();
+      return (normalizedContractId && shipmentContractId === normalizedContractId) ||
+        (normalizedLcId && shipmentLcId === normalizedLcId);
+    });
+    if (!linkedShipment) {
+      logger.warn(`Forex utilization blocked: no ledger shipment for forex ${forexId}, LC ${lcId}, contract ${contractId}`);
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'SHIPMENT_REQUIRED',
+          message: 'Forex cannot be utilized until a shipment linked to this contract or LC is recorded on the ledger.',
+        },
+        timestamp: new Date().toISOString(),
+      });
     }
     
     await fabricService.connectAsOrg(role.startsWith('NBE') ? 'NBEMSP' : 'BanksMSP');

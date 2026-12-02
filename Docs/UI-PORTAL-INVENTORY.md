@@ -1,5 +1,7 @@
 # UI Portal Inventory — GoCBC Frontend (`ui/src`)
 
+> **Historical source snapshot:** this inventory predates the current ledger-backed LC payment flow. Its post-delivery action descriptions and endpoint references are not current operator instructions. Use [Canonical LC Payment Workflow](CANONICAL-LC-PAYMENT-WORKFLOW.md) for the active route order; retired shipment-level payment, forex, and LC settlement mutations return HTTP 410.
+
 **Scope:** static inventory of the Next.js frontend at `~/workspace/GoCBC/ui/src`, branch `features`.
 **Method:** read each portal component plus the sub-components it imports, and verified every
 endpoint claim against `api/src/routes/*.ts` and every status value against `chaincodes/coffee/*.go`.

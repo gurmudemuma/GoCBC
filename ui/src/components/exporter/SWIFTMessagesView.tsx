@@ -41,6 +41,9 @@ dayjs.extend(relativeTime);
 const { Option } = Select;
 const { TabPane } = Tabs;
 
+const getLcIssuedDate = (lc: any): string | undefined =>
+  lc?.issuedDate || lc?.issueDate || lc?.IssueDate || lc?.issue_date || lc?.IssuedDate || undefined;
+
 interface SWIFTMessage {
   messageId: string;
   messageType: string;
@@ -53,6 +56,8 @@ interface SWIFTMessage {
   createdAt: string;
   sentDate?: string;
   receivedDate?: string;
+  receivedBy?: string;
+  processedBy?: string;
   beneficiary?: string;
 }
 
@@ -70,9 +75,10 @@ interface LCStatus {
 interface SWIFTMessagesViewProps {
   initialLcStatuses?: any[];
   exporterId?: string;
+  onRefresh?: () => void | Promise<void>;
 }
 
-const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses, exporterId: propsExporterId }) => {
+const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses, exporterId: propsExporterId, onRefresh }) => {
   const [lcStatuses, setLcStatuses] = useState<LCStatus[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedLC, setSelectedLC] = useState<LCStatus | null>(null);
@@ -83,7 +89,7 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
   const exporterId = propsExporterId || localStorage.getItem('userId');
 
   useEffect(() => {
-    // If initial LC data is provided, use it; otherwise load from API
+    // Render parent data immediately, then refresh from the ledger-backed API.
     if (initialLcStatuses && initialLcStatuses.length > 0) {
       console.log('[SWIFT VIEW] Using initial LC data from parent:', initialLcStatuses.length);
       // Map the initial data to include empty messages array if not present
@@ -93,14 +99,13 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
         amount: lc.amount || 0,
         currency: lc.currency || 'USD',
         status: lc.status || 'REQUESTED',
-        issuedDate: lc.issuedDate,
+        issuedDate: getLcIssuedDate(lc),
         expiryDate: lc.expiryDate,
         messages: lc.messages || [],
       }));
       setLcStatuses(mappedLCs);
-    } else {
-      loadLCStatuses();
     }
+    loadLCStatuses();
     
     // Refresh every 60 seconds
     const interval = setInterval(loadLCStatuses, 60000);
@@ -122,21 +127,49 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
         
         // For each LC, get related SWIFT messages
         const lcStatusesPromises = lcs.map(async (lc: any) => {
+          let issuedDate = getLcIssuedDate(lc);
+          const lcStatus = String(lc.status || lc.Status || '').trim().toUpperCase();
+          // The list endpoint normally repairs a missing issue date from
+          // Fabric. For older rows or a temporarily stale list response,
+          // ask the single-LC endpoint before displaying "-" for an LC that
+          // has already been issued. Never substitute CreatedAt, because
+          // that is not the legal issuance date for a requested LC.
+          if (!issuedDate && ['ISSUED', 'AMENDED', 'FOREX_ALLOCATED', 'UTILIZED', 'PAYMENT_RELEASED', 'SETTLED'].includes(lcStatus)) {
+            try {
+              const detailResponse = await axios.get(
+                `${API_BASE_URL}/banking/lc/${encodeURIComponent(lc.lcId)}`,
+                { headers: { Authorization: `Bearer ${localStorage.getItem('authToken')}` } }
+              );
+              if (detailResponse.data?.success) {
+                issuedDate = getLcIssuedDate(detailResponse.data.data);
+              }
+            } catch (error) {
+              console.warn(`[SWIFT VIEW] Could not recover issued date for LC ${lc.lcId}:`, error);
+            }
+          }
+
           try {
             const messagesResponse = await axios.get(`${API_BASE_URL}/swift/messages`, {
               params: { lcId: lc.lcId },
               headers: { Authorization: `Bearer ${localStorage.getItem('authToken')}` }
             });
             
+            const messages = messagesResponse.data.success ? messagesResponse.data.data : [];
+            const ledgerMessages = (Array.isArray(messages) ? messages : []).map((message: any) => ({
+              ...message,
+              receivedBy: message.receivedBy || message.ReceivedBy || '',
+              processedBy: message.processedBy || message.ProcessedBy || '',
+            }));
+
             return {
               lcId: lc.lcId,
               lcNumber: lc.lcNumber || lc.lcId,
               amount: lc.amount,
               currency: lc.currency || 'USD',
-              status: lc.status,
-              issuedDate: lc.issuedDate,
+              status: lcStatus || lc.status,
+              issuedDate,
               expiryDate: lc.expiryDate,
-              messages: messagesResponse.data.success ? messagesResponse.data.data : [],
+              messages: ledgerMessages,
             };
           } catch (error) {
             console.error(`Failed to load messages for LC ${lc.lcId}:`, error);
@@ -145,8 +178,8 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
               lcNumber: lc.lcNumber || lc.lcId,
               amount: lc.amount,
               currency: lc.currency || 'USD',
-              status: lc.status,
-              issuedDate: lc.issuedDate,
+              status: lcStatus || lc.status,
+              issuedDate,
               expiryDate: lc.expiryDate,
               messages: [],
             };
@@ -155,6 +188,9 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
 
         const lcStatuses = await Promise.all(lcStatusesPromises);
         setLcStatuses(lcStatuses);
+        setSelectedLC((current) => current
+          ? lcStatuses.find((lc) => lc.lcId === current.lcId) || current
+          : current);
       }
     } catch (error) {
       console.error('Failed to load LC statuses:', error);
@@ -198,14 +234,16 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
     return colors[type] || 'default';
   };
 
-  const getPaymentProgress = (messages: SWIFTMessage[]): number => {
-    const stages = ['MT700', 'MT710', 'MT754', 'MT752', 'MT103', 'MT910'];
-    const completedStages = messages
-      .filter(m => stages.includes(m.messageType))
-      .map(m => m.messageType);
-    
-    const uniqueStages = new Set(completedStages);
-    return (uniqueStages.size / stages.length) * 100;
+  const getPaymentProgress = (lc: LCStatus): number => {
+    // SWIFT message types such as MT710, MT752, and MT754 are conditional;
+    // counting them as six mandatory stages made drafts inflate progress and
+    // settled payments appear incomplete. The LC ledger status is the
+    // authoritative end-to-end workflow milestone.
+    const workflowStages = ['REQUESTED', 'APPROVED', 'ISSUED', 'FOREX_ALLOCATED', 'UTILIZED', 'PAYMENT_RELEASED', 'SETTLED'];
+    const status = String(lc.status || '').trim().toUpperCase();
+    const normalizedStatus = status === 'AMENDED' ? 'ISSUED' : status;
+    const stageIndex = workflowStages.indexOf(normalizedStatus);
+    return stageIndex <= 0 ? 0 : Math.round((stageIndex / (workflowStages.length - 1)) * 100);
   };
 
   const viewLCDetails = (lc: LCStatus) => {
@@ -244,10 +282,10 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
       ),
     },
     {
-      title: 'Payment Progress',
+      title: 'Workflow Progress',
       key: 'progress',
       render: (_: any, record: LCStatus) => {
-        const progress = getPaymentProgress(record.messages);
+        const progress = getPaymentProgress(record);
         return (
           <Progress
             percent={progress}
@@ -318,7 +356,9 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
         extra={
           <Button
             icon={<ReloadOutlined />}
-            onClick={loadLCStatuses}
+            onClick={async () => {
+              await Promise.all([loadLCStatuses(), onRefresh?.()]);
+            }}
             loading={loading}
           >
             Refresh
@@ -418,10 +458,10 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
               </Descriptions>
 
               <div style={{ marginTop: 16 }}>
-                <strong>Payment Progress:</strong>
+                <strong>Workflow Progress:</strong>
                 <Progress
-                  percent={getPaymentProgress(selectedLC.messages)}
-                  status={getPaymentProgress(selectedLC.messages) === 100 ? 'success' : 'active'}
+                  percent={getPaymentProgress(selectedLC)}
+                  status={getPaymentProgress(selectedLC) === 100 ? 'success' : 'active'}
                   style={{ marginTop: 8 }}
                 />
               </div>
@@ -453,7 +493,18 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
                       title: 'Status',
                       dataIndex: 'status',
                       key: 'status',
-                      render: (status: string) => <Tag>{status}</Tag>,
+                      render: (status: string, record: SWIFTMessage) => (
+                        <Space size={4} wrap>
+                          <Tag>{status}</Tag>
+                          {String(record.receivedBy || '').startsWith('SIMULATED_BUYER_BANK:') && (
+                            <Tooltip title={String(record.processedBy || '').startsWith('SIMULATED_BANK_PROCESSOR:')
+                              ? 'This is a legacy full-exchange simulation. The ledger statuses do not prove SWIFT transmission or funds settlement.'
+                              : 'Only the buyer-bank acknowledgement was simulated. This is not a SWIFT network receipt or proof that funds were credited or settled.'}>
+                              <Tag color="orange">{String(record.processedBy || '').startsWith('SIMULATED_BANK_PROCESSOR:') ? 'Legacy simulated exchange' : 'Simulated buyer-bank ACK'}</Tag>
+                            </Tooltip>
+                          )}
+                        </Space>
+                      ),
                     },
                     {
                       title: 'Date',
@@ -572,6 +623,7 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
           </Tabs>
         )}
       </Modal>
+
     </div>
   );
 };

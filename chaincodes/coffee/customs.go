@@ -376,11 +376,10 @@ func (c *CoffeeContract) SubmitCustomsDeclaration(ctx contractapi.TransactionCon
 	// so this is a forward move or a no-op). Best-effort: the declaration
 	// is already stored.
 	if shipmentID != "" {
-		if err := c.UpdateShipmentStatus(ctx, shipmentID, "CUSTOMS_DECLARED"); err != nil {
-			log.Printf("WARNING: Failed to update shipment status: %v", err)
-		} else {
-			fmt.Printf("SubmitCustomsDeclaration: Shipment %s status updated to CUSTOMS_DECLARED\n", shipmentID)
+		if err := c.updateShipmentStatusInternal(ctx, shipmentID, "CUSTOMS_DECLARED"); err != nil {
+			return fmt.Errorf("SubmitCustomsDeclaration: could not advance shipment to CUSTOMS_DECLARED: %w", err)
 		}
+		fmt.Printf("SubmitCustomsDeclaration: Shipment %s status updated to CUSTOMS_DECLARED\n", shipmentID)
 	}
 
 	return nil
@@ -695,13 +694,11 @@ func (c *CoffeeContract) ClearDeclaration(ctx contractapi.TransactionContextInte
 
 	// Update shipment status to CUSTOMS_CLEARED
 	if declaration.ShipmentID != "" {
-		err = c.UpdateShipmentStatus(ctx, declaration.ShipmentID, "CUSTOMS_CLEARED")
+		err = c.updateShipmentStatusInternal(ctx, declaration.ShipmentID, "CUSTOMS_CLEARED")
 		if err != nil {
-			// Log but don't fail — declaration is already cleared
-			log.Printf("WARNING: Failed to update shipment status: %v", err)
-		} else {
-			fmt.Printf("ClearDeclaration: Shipment %s status updated to CUSTOMS_CLEARED\n", declaration.ShipmentID)
+			return fmt.Errorf("ClearDeclaration: could not advance shipment to CUSTOMS_CLEARED: %w", err)
 		}
+		fmt.Printf("ClearDeclaration: Shipment %s status updated to CUSTOMS_CLEARED\n", declaration.ShipmentID)
 	}
 
 	// ✅ CREATE CRYPTOGRAPHIC AUDIT TRAIL
@@ -804,12 +801,10 @@ func (c *CoffeeContract) ClearCustomsDeclaration(ctx contractapi.TransactionCont
 	// the clearance. Declarations created by SubmitDeclaration carry no
 	// ShipmentID, so the cascade cannot fire for them.
 	if declaration.ShipmentID != "" {
-		if err := c.UpdateShipmentStatus(ctx, declaration.ShipmentID, "CUSTOMS_CLEARED"); err != nil {
-			// Log but don't fail — declaration is already cleared
-			log.Printf("WARNING: Failed to update shipment status: %v", err)
-		} else {
-			fmt.Printf("ClearCustomsDeclaration: Shipment %s status updated to CUSTOMS_CLEARED\n", declaration.ShipmentID)
+		if err := c.updateShipmentStatusInternal(ctx, declaration.ShipmentID, "CUSTOMS_CLEARED"); err != nil {
+			return fmt.Errorf("ClearCustomsDeclaration: could not advance shipment to CUSTOMS_CLEARED: %w", err)
 		}
+		fmt.Printf("ClearCustomsDeclaration: Shipment %s status updated to CUSTOMS_CLEARED\n", declaration.ShipmentID)
 	}
 
 	return nil
@@ -880,13 +875,11 @@ func (c *CoffeeContract) RejectDeclaration(ctx contractapi.TransactionContextInt
 
 	// Update shipment status to CUSTOMS_REJECTED
 	if declaration.ShipmentID != "" {
-		err = c.UpdateShipmentStatus(ctx, declaration.ShipmentID, "CUSTOMS_REJECTED")
+		err = c.updateShipmentStatusInternal(ctx, declaration.ShipmentID, "CUSTOMS_REJECTED")
 		if err != nil {
-			// Log but don't fail — declaration is already rejected
-			log.Printf("WARNING: Failed to update shipment status: %v", err)
-		} else {
-			fmt.Printf("RejectDeclaration: Shipment %s status updated to CUSTOMS_REJECTED\n", declaration.ShipmentID)
+			return fmt.Errorf("RejectDeclaration: could not advance shipment to CUSTOMS_REJECTED: %w", err)
 		}
+		fmt.Printf("RejectDeclaration: Shipment %s status updated to CUSTOMS_REJECTED\n", declaration.ShipmentID)
 	}
 
 	return nil
@@ -955,13 +948,11 @@ func (c *CoffeeContract) RejectCustomsDeclaration(ctx contractapi.TransactionCon
 
 	// Update shipment status to CUSTOMS_REJECTED
 	if declaration.ShipmentID != "" {
-		err = c.UpdateShipmentStatus(ctx, declaration.ShipmentID, "CUSTOMS_REJECTED")
+		err = c.updateShipmentStatusInternal(ctx, declaration.ShipmentID, "CUSTOMS_REJECTED")
 		if err != nil {
-			// Log but don't fail — declaration is already rejected
-			log.Printf("WARNING: Failed to update shipment status: %v", err)
-		} else {
-			fmt.Printf("RejectCustomsDeclaration: Shipment %s status updated to CUSTOMS_REJECTED\n", declaration.ShipmentID)
+			return fmt.Errorf("RejectCustomsDeclaration: could not advance shipment to CUSTOMS_REJECTED: %w", err)
 		}
+		fmt.Printf("RejectCustomsDeclaration: Shipment %s status updated to CUSTOMS_REJECTED\n", declaration.ShipmentID)
 	}
 
 	return nil

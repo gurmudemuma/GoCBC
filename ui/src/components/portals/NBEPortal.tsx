@@ -141,6 +141,7 @@ const NBE_LIVE_TYPES = new Set([
   'contract_registered', 'contract_approved', 'contract_rejected', 'contract_resubmitted',
   'forex_allocated', 'forex_requested', 'forex_utilised',
   'repatriation_recorded',
+  'payment_swift_initiated', 'payment_swift_received',
   'lc_issued', 'lc_approved', 'lc_rejected', 'lc_amended', 'lc_examined',
   'payment_received', 'payment_settled', 'payment_released',
   'swift_message_created', 'swift_received', 'swift_nbe_approved', 'swift_approved', 'swift_sent',
@@ -174,6 +175,8 @@ const NBEPortal: React.FC = () => {
   const [lettersOfCredit, setLettersOfCredit] = useState<LetterOfCredit[]>([]);
   const [deliveredShipments, setDeliveredShipments] = useState<any[]>([]);
   const [allForexAllocations, setAllForexAllocations] = useState<ForexAllocation[]>([]);
+  const [forexRepatriationHistory, setForexRepatriationHistory] = useState<any[]>([]);
+  const [repatriationRefreshToken, setRepatriationRefreshToken] = useState(0);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
   const [coffeeRetentionPolicy, setCoffeeRetentionPolicy] = useState<{ retentionRate: number; surrenderRate: number } | null>(null);
   const [swiftMessages, setSwiftMessages] = useState<any[]>([]);
@@ -248,14 +251,14 @@ const NBEPortal: React.FC = () => {
   });
   const [settingPolicy, setSettingPolicy] = useState(false);
 
-  // LEG3 M-5 — Payment Release tab (index 9). POST /payments/:id/release,
-  // PUT /payments/:id/confirm and POST /payments/:id/convert-retention
-  // all existed server-side with ZERO UI callers, so the tail of the
-  // flow (60% release, settlement confirmation, retention conversion)
-  // could only be driven by curl. GET /payments/pending-release is the
-  // list source (VERIFIED payments awaiting release).
+  // Payment Release tab (index 9). The bank settles first. NBE confirms the
+  // settlement, records the non-retained proceeds release and retention
+  // conversion, then records payment-level forex repatriation with evidence.
   const [pendingRelease, setPendingRelease] = useState<any[]>([]);
   const [loadingPendingRelease, setLoadingPendingRelease] = useState(false);
+  const [confirmedSettlements, setConfirmedSettlements] = useState<any[]>([]);
+  const [loadingConfirmedSettlements, setLoadingConfirmedSettlements] = useState(false);
+  const [confirmedSettlementsLedgerReady, setConfirmedSettlementsLedgerReady] = useState(false);
   const [convertDialogOpen, setConvertDialogOpen] = useState(false);
   const [convertingRetention, setConvertingRetention] = useState(false);
   const [convertTarget, setConvertTarget] = useState<any>(null);
@@ -265,6 +268,16 @@ const NBEPortal: React.FC = () => {
     conversionRef: '',
     conversionDate: new Date().toISOString().split('T')[0],
   });
+  const [paymentRepatriationDialogOpen, setPaymentRepatriationDialogOpen] = useState(false);
+  const [paymentRepatriationTarget, setPaymentRepatriationTarget] = useState<any>(null);
+  const [recordingPaymentRepatriation, setRecordingPaymentRepatriation] = useState(false);
+  const [paymentRepatriationForm, setPaymentRepatriationForm] = useState({
+    amount: '',
+    currency: 'USD',
+    exchangeRate: '',
+    swiftReference: '',
+    nbeApprovalRef: '',
+  });
   // LEG3 M-5 — NBE forex repatriation form (tab 4). POST
   // /nbe/forex/:forexId/repatriation had no UI caller either.
   const [repatForm, setRepatForm] = useState({
@@ -272,6 +285,7 @@ const NBEPortal: React.FC = () => {
     repatriationAmount: '',
     repatriationDate: new Date().toISOString().split('T')[0],
     bankReference: '',
+    bankCertificate: '',
     repatriationMethod: 'Wire Transfer',
   });
   const [recordingRepat, setRecordingRepat] = useState(false);
@@ -295,6 +309,33 @@ const NBEPortal: React.FC = () => {
     }
   };
 
+  // The pending-release endpoint intentionally removes payments after all
+  // NBE actions are complete. Keep their confirmed settlements visible in a
+  // separate ledger-backed history list on the same tab.
+  const loadConfirmedSettlements = async () => {
+    setLoadingConfirmedSettlements(true);
+    try {
+      const response = await apiFetch('/payments?status=CONFIRMED', { method: 'GET' });
+      const result = await response.json();
+      if (response.ok && result.success) {
+        const ledgerReady = result.blockchainPowered === true || result.source === 'blockchain';
+        setConfirmedSettlementsLedgerReady(ledgerReady);
+        const nbeConfirmed = (result.data || []).filter((payment: any) =>
+          String(payment.confirmationType || payment.ConfirmationType || '').toUpperCase() === 'NBE_APPROVAL'
+        );
+        setConfirmedSettlements(nbeConfirmed);
+      } else {
+        setConfirmedSettlementsLedgerReady(false);
+        console.warn('[NBE] Could not load confirmed settlement history:', result.error);
+      }
+    } catch (err) {
+      setConfirmedSettlementsLedgerReady(false);
+      console.warn('[NBE] Could not load confirmed settlement history:', err);
+    } finally {
+      setLoadingConfirmedSettlements(false);
+    }
+  };
+
   const handleReleasePayment = async (payment: any) => {
     const paymentId = payment.paymentId || payment.PaymentID || payment.payment_id;
     const exporterId = payment.exporterId || payment.ExporterID || payment.exporter_id;
@@ -307,8 +348,8 @@ const NBEPortal: React.FC = () => {
       const result = await response.json();
       if (result.success) {
         const released = result.data?.releaseAmount ?? result.data?.release_amount;
-        setApprovalNotification({ open: true, success: true, message: `Payment ${paymentId} released: ${released ?? amount} USD to exporter ${exporterId} (60% NBE release).${txSuffix(result)}` });
-        loadPendingRelease();
+        setApprovalNotification({ open: true, success: true, message: `Payment ${paymentId}: ${released ?? amount} USD non-retained proceeds recorded for exporter ${exporterId}.${txSuffix(result)}` });
+        void Promise.all([loadPendingRelease(), loadConfirmedSettlements()]);
       } else {
         setApprovalNotification({ open: true, success: false, message: result.error?.message || 'Payment release failed' });
       }
@@ -331,7 +372,7 @@ const NBEPortal: React.FC = () => {
       const result = await response.json();
       if (result.success) {
         setApprovalNotification({ open: true, success: true, message: `Settlement confirmed for payment ${paymentId}.${txSuffix(result)}` });
-        loadPendingRelease();
+        void Promise.all([loadPendingRelease(), loadConfirmedSettlements()]);
       } else {
         setApprovalNotification({ open: true, success: false, message: result.error?.message || 'Settlement confirmation failed' });
       }
@@ -341,8 +382,13 @@ const NBEPortal: React.FC = () => {
   };
 
   const openConvertRetention = async (payment: any) => {
-    const amount = Number(payment.amount ?? payment.Amount ?? payment.amount_usd ?? 0);
-    const retentionUsd = Math.round(amount * 0.4 * 100) / 100;
+    const status = String(payment.status || payment.Status || '').toUpperCase();
+    const retentionUsd = Number(payment.retainedAmount ?? payment.RetainedAmount ?? 0);
+    const retentionRate = Number(payment.retentionRate ?? payment.RetentionRate ?? 0);
+    if (status !== 'CONFIRMED' || !(retentionUsd > 0) || !(retentionRate > 0)) {
+      setApprovalNotification({ open: true, success: false, message: 'Retention conversion needs an NBE-confirmed settlement with a retention amount recorded on the ledger.' });
+      return;
+    }
     const paymentId = payment.paymentId || payment.PaymentID || payment.payment_id;
     // Live NBE rate first (same reader the repatriation dialog uses);
     // fall back to the rates table already loaded by loadData.
@@ -393,7 +439,7 @@ const NBEPortal: React.FC = () => {
         setApprovalNotification({ open: true, success: true, message: `Retention converted for ${paymentId}: ${amountBirr} Birr @ ${exchangeRate}.${txSuffix(result)}` });
         setConvertDialogOpen(false);
         setConvertTarget(null);
-        loadPendingRelease();
+        void Promise.all([loadPendingRelease(), loadConfirmedSettlements()]);
       } else {
         setApprovalNotification({ open: true, success: false, message: result.error?.message || 'Retention conversion failed' });
       }
@@ -404,10 +450,109 @@ const NBEPortal: React.FC = () => {
     }
   };
 
+  const openPaymentRepatriation = async (payment: any) => {
+    const paymentId = String(payment.paymentId || payment.PaymentID || payment.payment_id || '').trim();
+    const status = String(payment.status || payment.Status || '').toUpperCase();
+    const confirmationType = String(payment.confirmationType || payment.ConfirmationType || '').toUpperCase();
+    const proceedsReleased = Boolean(payment.retentionReleased ?? payment.RetentionReleased);
+    const retentionConverted = Boolean(payment.retentionConverted ?? payment.RetentionConverted);
+    const alreadyRecorded = Number(payment.repatriationAmount ?? payment.RepatriationAmount ?? 0) > 0;
+    if (!confirmedSettlementsLedgerReady) {
+      setApprovalNotification({ open: true, success: false, message: 'The payment list is not confirmed against Fabric. Refresh when the ledger is available; no repatriation action can be submitted from mirror data.' });
+      return;
+    }
+    if (!paymentId || status !== 'CONFIRMED' || confirmationType !== 'NBE_APPROVAL' || !proceedsReleased || !retentionConverted || alreadyRecorded) {
+      setApprovalNotification({ open: true, success: false, message: 'This payment is not eligible. Confirm NBE settlement, proceeds release, and retention conversion first; an existing repatriation cannot be recorded twice.' });
+      return;
+    }
+
+    const currency = String(payment.currency || payment.Currency || 'USD').toUpperCase();
+    const linkedSwiftReference = String(
+      payment.repatriationSwiftReference || payment.RepatriationSWIFTReference ||
+      payment.swiftReference || payment.SWIFTReference ||
+      payment.swiftDetails?.swiftReference || payment.SWIFTDetails?.swiftReference || ''
+    ).trim();
+    const approvalReference = String(
+      payment.repatriationNbeApprovalRef || payment.RepatriationNBEApprovalRef || ''
+    ).trim();
+    const retainedConversionRate = Number(payment.retentionExchangeRate ?? payment.RetentionExchangeRate ?? 0);
+    const settledRate = Number(payment.exchangeRate ?? payment.ExchangeRate ?? 0);
+    let exchangeRate = retainedConversionRate > 0 ? String(retainedConversionRate) : settledRate > 0 ? String(settledRate) : '';
+
+    // Prefer the active NBE rate only when the payment ledger has no rate
+    // snapshot. Never overwrite a historical rate already recorded for it.
+    if (!exchangeRate) {
+      try {
+        const rateResponse = await apiFetch(`/forex/rates/${encodeURIComponent(currency)}/current`, { method: 'GET' });
+        const rateResult = await rateResponse.json();
+        const liveRate = Number(rateResult?.data?.midRate ?? rateResult?.data?.MidRate);
+        if (Number.isFinite(liveRate) && liveRate > 0) exchangeRate = String(liveRate);
+      } catch { /* the rate can be entered from the approved transaction evidence */ }
+    }
+
+    setPaymentRepatriationTarget(payment);
+    setPaymentRepatriationForm({
+      amount: String(Number(payment.amount ?? payment.Amount ?? payment.amount_usd ?? 0) || ''),
+      currency,
+      exchangeRate,
+      swiftReference: linkedSwiftReference,
+      nbeApprovalRef: approvalReference,
+    });
+    setPaymentRepatriationDialogOpen(true);
+  };
+
+  const handleRecordPaymentRepatriation = async () => {
+    if (!paymentRepatriationTarget) return;
+    const paymentId = String(paymentRepatriationTarget.paymentId || paymentRepatriationTarget.PaymentID || paymentRepatriationTarget.payment_id || '').trim();
+    const amount = Number(paymentRepatriationForm.amount);
+    const paymentAmount = Number(paymentRepatriationTarget.amount ?? paymentRepatriationTarget.Amount ?? paymentRepatriationTarget.amount_usd ?? 0);
+    const exchangeRate = Number(paymentRepatriationForm.exchangeRate);
+    const expectedCurrency = String(paymentRepatriationTarget.currency || paymentRepatriationTarget.Currency || '').toUpperCase();
+    const currency = paymentRepatriationForm.currency.trim().toUpperCase();
+    if (!paymentId || !(amount > 0) || amount > paymentAmount || !(exchangeRate > 0) ||
+        !paymentRepatriationForm.swiftReference.trim() || !paymentRepatriationForm.nbeApprovalRef.trim() ||
+        currency !== expectedCurrency) {
+      setApprovalNotification({ open: true, success: false, message: 'Enter the actual positive repatriated amount (not above the ledger payment), the matching payment currency, a positive approved exchange rate, the SWIFT evidence reference, and the NBE approval reference.' });
+      return;
+    }
+
+    setRecordingPaymentRepatriation(true);
+    try {
+      const response = await apiFetch(`/payments/${encodeURIComponent(paymentId)}/forex-repatriation`, {
+        method: 'POST',
+        body: JSON.stringify({
+          repatriationAmount: amount,
+          repatriationCurrency: currency,
+          exchangeRate,
+          swiftReference: paymentRepatriationForm.swiftReference.trim(),
+          nbeApprovalRef: paymentRepatriationForm.nbeApprovalRef.trim(),
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        setApprovalNotification({ open: true, success: false, message: result.error?.message || 'Payment forex repatriation was not recorded.' });
+        return;
+      }
+
+      setApprovalNotification({
+        open: true,
+        success: true,
+        message: `Payment-level forex repatriation recorded for ${paymentId}: ${amount.toLocaleString()} ${currency} @ ${exchangeRate}.${txSuffix(result)}`,
+      });
+      setPaymentRepatriationDialogOpen(false);
+      setPaymentRepatriationTarget(null);
+      void loadConfirmedSettlements();
+    } catch (err: any) {
+      setApprovalNotification({ open: true, success: false, message: err?.message || 'Payment forex repatriation was not recorded.' });
+    } finally {
+      setRecordingPaymentRepatriation(false);
+    }
+  };
+
   const handleRecordForexRepatriation = async () => {
     const amount = Number(repatForm.repatriationAmount);
-    if (!repatForm.forexId || !(amount > 0)) {
-      setApprovalNotification({ open: true, success: false, message: 'Select a forex allocation and enter a repatriation amount greater than 0.' });
+    if (!repatForm.forexId || !(amount > 0) || !repatForm.bankReference.trim() || !repatForm.bankCertificate.trim()) {
+      setApprovalNotification({ open: true, success: false, message: 'Select a forex allocation, enter a positive repatriation amount, and provide both the SWIFT bank reference and bank certificate required for ledger recording.' });
       return;
     }
     setRecordingRepat(true);
@@ -417,15 +562,21 @@ const NBEPortal: React.FC = () => {
         body: JSON.stringify({
           repatriationAmount: amount,
           repatriationDate: repatForm.repatriationDate,
-          bankReference: repatForm.bankReference || undefined,
+          bankReference: repatForm.bankReference,
+          bankCertificate: repatForm.bankCertificate,
           repatriationMethod: repatForm.repatriationMethod,
         }),
       });
       const result = await response.json();
       if (result.success) {
-        setApprovalNotification({ open: true, success: true, message: `Forex repatriation recorded for ${repatForm.forexId}: ${amount} USD.${txSuffix(result)}` });
-        setRepatForm({ forexId: '', repatriationAmount: '', repatriationDate: new Date().toISOString().split('T')[0], bankReference: '', repatriationMethod: 'Wire Transfer' });
-        loadData();
+        const ledgerSynced = result.data?.blockchainSynced === true;
+        const syncNotice = ledgerSynced
+          ? `Forex repatriation recorded for ${repatForm.forexId}: ${amount} USD.`
+          : `Forex repatriation for ${repatForm.forexId} is saved as pending. Ledger sync needs attention: ${result.data?.blockchainWarning || 'not confirmed'}.`;
+        setApprovalNotification({ open: true, success: ledgerSynced, message: `${syncNotice}${txSuffix(result)}` });
+        setRepatForm({ forexId: '', repatriationAmount: '', repatriationDate: new Date().toISOString().split('T')[0], bankReference: '', bankCertificate: '', repatriationMethod: 'Wire Transfer' });
+        setRepatriationRefreshToken((token) => token + 1);
+        void loadData();
       } else {
         setApprovalNotification({ open: true, success: false, message: result.error?.message || 'Forex repatriation failed' });
       }
@@ -449,6 +600,7 @@ const NBEPortal: React.FC = () => {
     // moved User Management / Audit Trail tabs — see allTabs above).
     if (tabValue === 9) {
       loadPendingRelease();
+      loadConfirmedSettlements();
     }
   }, [tabValue]);
 
@@ -606,6 +758,20 @@ const NBEPortal: React.FC = () => {
         console.warn('[NBE] Could not load delivered shipments:', err);
       }
 
+      // Keep every NBE forex-repatriation submission visible in this
+      // portal, including records whose ledger synchronization is pending.
+      try {
+        const repatriationResponse = await apiFetch('/nbe/forex/repatriations', { method: 'GET' });
+        const repatriationResult = await repatriationResponse.json();
+        if (repatriationResponse.ok && repatriationResult.success) {
+          setForexRepatriationHistory(repatriationResult.data || []);
+        } else {
+          console.warn('[NBE] Could not load forex repatriation history:', repatriationResult.error);
+        }
+      } catch (err) {
+        console.warn('[NBE] Could not load forex repatriation history:', err);
+      }
+
     } catch (error) {
       console.error('Failed to load data:', error);
     } finally {
@@ -624,6 +790,7 @@ const NBEPortal: React.FC = () => {
     refetch: () => {
       void loadData();
       void loadPendingRelease();
+      void loadConfirmedSettlements();
     },
     isRelevant: (row: LiveNotificationRow) => NBE_LIVE_TYPES.has(row.type),
   });
@@ -1022,7 +1189,7 @@ const NBEPortal: React.FC = () => {
       { index: 1, label: `LC Monitoring`, icon: <AccountBalance sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer', 'Forex Officer'] },
       { index: 2, label: `Exchange Rates`, icon: <TrendingUp sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer', 'Exchange Rate Officer'] },
       { index: 3, label: 'SWIFT Monitoring', icon: <FlightTakeoff sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer', 'Settlement Officer'] },
-      { index: 4, label: 'Forex Repatriation', icon: <CheckCircle sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer', 'Forex Officer', 'Settlement Officer'] },
+      { index: 4, label: 'Forex Allocation Repatriation', icon: <CheckCircle sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer', 'Forex Officer', 'Settlement Officer'] },
       { index: 5, label: 'Policy & Compliance', icon: <Gavel sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer', 'Compliance Officer', 'Screening Officer'] },
       // Analytics & Admin Tabs
       { index: 6, label: 'Analytics', icon: <Assessment sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer'] },
@@ -1306,6 +1473,45 @@ const NBEPortal: React.FC = () => {
           )}
         </Box>
       ),
+    },
+  ];
+
+  const forexRepatriationColumns: GridColDef[] = [
+    { field: 'forexAllocationId', headerName: 'Forex Allocation', minWidth: 190, flex: 1 },
+    { field: 'contractId', headerName: 'Contract', minWidth: 170, flex: 1 },
+    { field: 'exporterId', headerName: 'Exporter', minWidth: 125 },
+    {
+      field: 'repatriationAmount',
+      headerName: 'Amount',
+      minWidth: 130,
+      renderCell: (params) => formatCurrency(Number(params.value || 0), params.row.currency || 'USD'),
+    },
+    { field: 'repatriationDate', headerName: 'Recorded Date', minWidth: 130, renderCell: (params) => formatDate(params.value) },
+    { field: 'bankReference', headerName: 'Bank Reference', minWidth: 150, renderCell: (params) => params.value || '—' },
+    { field: 'bankCertificate', headerName: 'Certificate Evidence', minWidth: 165, renderCell: (params) => params.value || '—' },
+    {
+      field: 'status',
+      headerName: 'Record Status',
+      minWidth: 135,
+      renderCell: (params) => <StatusChip status={params.value || 'PENDING'} />,
+    },
+    {
+      field: 'blockchainSynced',
+      headerName: 'Ledger Status',
+      minWidth: 145,
+      renderCell: (params) => (
+        <Chip
+          size="small"
+          color={params.value ? 'success' : 'warning'}
+          label={params.value ? 'LEDGER SYNCED' : 'SYNC PENDING'}
+        />
+      ),
+    },
+    {
+      field: 'blockchainTxId',
+      headerName: 'Blockchain TX',
+      minWidth: 150,
+      renderCell: (params) => params.value ? <BlockchainTxChip txId={params.value} /> : '—',
     },
   ];
   return (
@@ -1985,12 +2191,29 @@ const NBEPortal: React.FC = () => {
         </PortalTabPanel>
 
         <PortalTabPanel value={tabValue} index={4}>
-          {/* Forex Repatriation Tab */}
-          <RepatriationManagementTab />
-          {/* LEG3 M-5: record a forex repatriation against an allocation.
-              POST /nbe/forex/:forexId/repatriation had no UI caller. */}
+          {/* Allocation-level compliance is distinct from a payment settlement. */}
+          <Alert severity="info" sx={{ mb: 2 }}>
+            This tab records forex allocation-level repatriation evidence. For a delivered LC shipment payment, use Payment Release to confirm the settled payment, record proceeds release and retention conversion, then record payment-level repatriation.
+          </Alert>
+          <RepatriationManagementTab refreshToken={repatriationRefreshToken} />
           <Box sx={{ mt: 3 }}>
-            <PortalCard brand="NBE" title="Record Forex Repatriation">
+            <PortalCard brand="NBE" title="Forex Allocation Repatriation History">
+              <PortalDataGrid
+                brand="NBE"
+                rows={forexRepatriationHistory}
+                columns={forexRepatriationColumns}
+                getRowId={(row) => row.id}
+                loading={loading}
+                autoHeight
+                pageSizeOptions={[5, 10, 25]}
+                initialState={{ pagination: { paginationModel: { pageSize: 10 } } }}
+              />
+            </PortalCard>
+          </Box>
+          {/* Record the bank evidence and keep the submitted action visible,
+              including when ledger synchronization needs follow-up. */}
+          <Box sx={{ mt: 3 }}>
+            <PortalCard brand="NBE" title="Record Forex Allocation Repatriation">
               <Grid container spacing={2} sx={{ p: 2 }}>
                 <Grid item xs={12} md={4}>
                   <FormControl fullWidth>
@@ -2000,7 +2223,7 @@ const NBEPortal: React.FC = () => {
                       label="Forex Allocation"
                       onChange={(e) => setRepatForm({ ...repatForm, forexId: e.target.value })}
                     >
-                      {forexAllocations.filter((f) => ['ALLOCATED', 'UTILIZED'].includes(f.status)).map((f) => (
+                      {allForexAllocations.filter((f) => ['ALLOCATED', 'UTILIZED'].includes(f.status)).map((f) => (
                         <MenuItem key={f.forexId || (f as any).allocationId} value={f.forexId || (f as any).allocationId}>
                           {(f.forexId || (f as any).allocationId) + ' — ' + (f as any).lcId + ' (' + f.status + ')'}
                         </MenuItem>
@@ -2030,10 +2253,21 @@ const NBEPortal: React.FC = () => {
                 </Grid>
                 <Grid item xs={12} md={2}>
                   <PortalField
-                    label="Bank Reference"
+                    label="SWIFT Bank Reference *"
                     value={repatForm.bankReference}
                     onChange={(e) => setRepatForm({ ...repatForm, bankReference: e.target.value })}
                     fullWidth
+                    required
+                  />
+                </Grid>
+                <Grid item xs={12} md={4}>
+                  <PortalField
+                    label="Bank Certificate Reference *"
+                    value={repatForm.bankCertificate}
+                    onChange={(e) => setRepatForm({ ...repatForm, bankCertificate: e.target.value })}
+                    helperText="Required evidence for the on-ledger repatriation record."
+                    fullWidth
+                    required
                   />
                 </Grid>
                 <Grid item xs={12} md={2}>
@@ -2052,7 +2286,7 @@ const NBEPortal: React.FC = () => {
                 </Grid>
                 <Grid item xs={12}>
                   <PrimaryButton brand="NBE" onClick={handleRecordForexRepatriation} loading={recordingRepat} loadingLabel="Recording…" ledgerWrite disabled={recordingRepat}>
-                    Record Repatriation
+                    Record Allocation Repatriation
                   </PrimaryButton>
                 </Grid>
               </Grid>
@@ -2150,36 +2384,157 @@ const NBEPortal: React.FC = () => {
         </PortalTabPanel>
 
         <PortalTabPanel value={tabValue} index={9}>
-          {/* LEG3 M-5: Payment Release Tab — the tail of the flow.
-              VERIFIED payments awaiting the NBE 60% release, with
-              Confirm Settlement and Convert Retention alongside. */}
+          {/* NBE payment actions follow bank settlement and remain visible
+              until the non-retained proceeds and policy retention are both recorded. */}
           <Box sx={{ p: 3 }}>
-            <Typography variant="h6" gutterBottom>Payments Pending Release</Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, mb: 1 }}>
+              <Typography variant="h6" fontWeight={700}>Payments Awaiting NBE Actions</Typography>
+              <Chip size="small" color="warning" label={`${pendingRelease.length} awaiting`} />
+            </Box>
             <Typography variant="body2" color="textSecondary" sx={{ mb: 2 }}>
-              Verified payments awaiting the NBE 60% release to the exporter. Release settles the payment on-chain when needed and records the 60% release; Confirm Settlement moves a settled payment to CONFIRMED; Convert Retention converts the retained 40% to Birr at the live NBE rate.
+              Bank settlement must be complete first. NBE confirms each SETTLED payment, then records the exporter’s non-retained proceeds and converts the policy retention to Birr. Both records must be complete before payment-level forex repatriation.
             </Typography>
-            <Box sx={{ height: 520, width: '100%' }}>
+            <Box sx={{ width: '100%' }}>
               <PortalDataGrid
                 brand="NBE"
                 rows={pendingRelease}
                 getRowId={(row: any) => row.paymentId || row.PaymentID || row.payment_id}
                 loading={loadingPendingRelease}
+                disableRowSelectionOnClick
+                rowHeight={52}
+                columnHeaderHeight={48}
+                localeText={{ noRowsLabel: 'No payments are awaiting NBE action.' }}
                 columns={[
-                  { field: 'paymentId', headerName: 'Payment ID', width: 190, valueGetter: (params: any) => params.row.paymentId || params.row.PaymentID || params.row.payment_id },
-                  { field: 'contractId', headerName: 'Contract', width: 180, valueGetter: (params: any) => params.row.contractId || params.row.ContractID || params.row.contract_id },
-                  { field: 'exporterId', headerName: 'Exporter', width: 150, valueGetter: (params: any) => params.row.exporterId || params.row.ExporterID || params.row.exporter_id },
-                  { field: 'lcId', headerName: 'LC', width: 170, valueGetter: (params: any) => params.row.lcId || params.row.LCID || params.row.lc_id },
-                  { field: 'amount', headerName: 'Amount (USD)', width: 130, type: 'number', valueGetter: (params: any) => Number(params.row.amount ?? params.row.Amount ?? params.row.amount_usd ?? 0) },
-                  { field: 'status', headerName: 'Status', width: 120, valueGetter: (params: any) => params.row.status || params.row.Status },
+                  { field: 'paymentId', headerName: 'Payment ID', minWidth: 220, flex: 1, valueGetter: (params: any) => params.row.paymentId || params.row.PaymentID || params.row.payment_id },
+                  { field: 'contractId', headerName: 'Contract', minWidth: 210, flex: 1, valueGetter: (params: any) => params.row.contractId || params.row.ContractID || params.row.contract_id },
+                  { field: 'exporterId', headerName: 'Exporter', minWidth: 150, flex: 1, valueGetter: (params: any) => params.row.exporterId || params.row.ExporterID || params.row.exporter_id },
+                  { field: 'lcId', headerName: 'Letter of Credit', minWidth: 205, flex: 1, valueGetter: (params: any) => params.row.lcId || params.row.LCID || params.row.lc_id },
+                  { field: 'amount', headerName: 'Amount (USD)', minWidth: 145, flex: 1, type: 'number', headerAlign: 'right', align: 'right', valueGetter: (params: any) => Number(params.row.amount ?? params.row.Amount ?? params.row.amount_usd ?? 0), renderCell: (params: any) => formatCurrency(Number(params.value || 0), params.row.currency || 'USD') },
+                  { field: 'status', headerName: 'Status', minWidth: 140, flex: 1, align: 'center', headerAlign: 'center', valueGetter: (params: any) => params.row.status || params.row.Status, renderCell: (params: any) => <StatusChip status={params.value} /> },
                   {
-                    field: 'actions', headerName: 'Actions', width: 420, sortable: false,
-                    renderCell: (params: any) => (
-                      <Box sx={{ display: 'flex', gap: 1 }}>
-                        <PrimaryButton brand="NBE" size="small" loadingLabel="Releasing…" ledgerWrite onClick={() => handleReleasePayment(params.row)}>Release 60%</PrimaryButton>
-                        <SecondaryButton brand="NBE" size="small" loadingLabel="Confirming…" ledgerWrite onClick={() => handleConfirmSettlement(params.row)}>Confirm Settlement</SecondaryButton>
-                        <GhostButton brand="NBE" size="small" onClick={() => openConvertRetention(params.row)}>Convert Retention</GhostButton>
-                      </Box>
-                    ),
+                    field: 'actions', headerName: 'Next Action', minWidth: 360, flex: 1, align: 'center', headerAlign: 'center', sortable: false,
+                    renderCell: (params: any) => {
+                      const row = params.row;
+                      const status = String(row.status || row.Status || '').toUpperCase();
+                      const released = Boolean(row.retentionReleased ?? row.RetentionReleased);
+                      const converted = Boolean(row.retentionConverted ?? row.RetentionConverted);
+                      return (
+                        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                          {status === 'SETTLED' && (
+                            <SecondaryButton brand="NBE" size="small" loadingLabel="Confirming…" ledgerWrite onClick={() => handleConfirmSettlement(row)}>Confirm Settlement</SecondaryButton>
+                          )}
+                          {status === 'CONFIRMED' && !released && (
+                            <PrimaryButton brand="NBE" size="small" loadingLabel="Recording…" ledgerWrite onClick={() => handleReleasePayment(row)}>Record Proceeds Release</PrimaryButton>
+                          )}
+                          {status === 'CONFIRMED' && !converted && (
+                            <GhostButton brand="NBE" size="small" onClick={() => openConvertRetention(row)}>Convert Retention</GhostButton>
+                          )}
+                          {status === 'SETTLED' && <Chip size="small" label="NBE confirmation required" />}
+                          {released && <Chip size="small" color="success" label="Proceeds release recorded" />}
+                          {converted && <Chip size="small" color="success" label="Retention converted" />}
+                        </Box>
+                      );
+                    },
+                  },
+                ]}
+                initialState={{ pagination: { paginationModel: { pageSize: 10 } } }}
+                pageSizeOptions={[10, 25, 50]}
+                autoHeight
+              />
+            </Box>
+            <Divider sx={{ my: 4 }} />
+            <Box>
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, mb: 1 }}>
+                <Typography variant="h6" fontWeight={700}>Confirmed Settlements</Typography>
+                <Chip size="small" color="success" label={`${confirmedSettlements.length} confirmed`} />
+              </Box>
+              <Typography variant="body2" color="textSecondary" sx={{ mb: 2 }}>
+                NBE-confirmed settlements remain listed here. After proceeds release and retention conversion are recorded, submit payment-level forex repatriation using the bank evidence here. This action completes the NBE payment milestone for ECTA’s final audit.
+              </Typography>
+              {!confirmedSettlementsLedgerReady && !loadingConfirmedSettlements && (
+                <Alert severity="warning" sx={{ mb: 2 }}>
+                  The settlement list is not backed by a current Fabric read. Repatriation actions are disabled until the canonical ledger records load.
+                </Alert>
+              )}
+              <PortalDataGrid
+                brand="NBE"
+                rows={confirmedSettlements}
+                getRowId={(row: any) => row.paymentId || row.PaymentID || row.payment_id}
+                loading={loadingConfirmedSettlements}
+                disableRowSelectionOnClick
+                rowHeight={52}
+                columnHeaderHeight={48}
+                localeText={{ noRowsLabel: 'No NBE-confirmed settlements have been recorded.' }}
+                columns={[
+                  { field: 'paymentId', headerName: 'Payment ID', minWidth: 220, flex: 1, valueGetter: (params: any) => params.row.paymentId || params.row.PaymentID || params.row.payment_id },
+                  { field: 'contractId', headerName: 'Contract', minWidth: 220, flex: 1, valueGetter: (params: any) => params.row.contractId || params.row.ContractID || params.row.contract_id },
+                  { field: 'exporterId', headerName: 'Exporter', minWidth: 150, flex: 1, valueGetter: (params: any) => params.row.exporterId || params.row.ExporterID || params.row.exporter_id },
+                  { field: 'amount', headerName: 'Amount', minWidth: 140, flex: 1, type: 'number', headerAlign: 'right', align: 'right', valueGetter: (params: any) => Number(params.row.amount ?? params.row.Amount ?? params.row.amount_usd ?? 0), renderCell: (params: any) => formatCurrency(Number(params.value || 0), params.row.currency || 'USD') },
+                  { field: 'status', headerName: 'Settlement', minWidth: 140, flex: 1, align: 'center', headerAlign: 'center', valueGetter: (params: any) => params.row.status || params.row.Status || 'CONFIRMED', renderCell: (params: any) => <StatusChip status={params.value || 'CONFIRMED'} /> },
+                  { field: 'confirmationDate', headerName: 'Confirmed At', minWidth: 165, flex: 1, valueGetter: (params: any) => params.row.confirmationDate || params.row.ConfirmationDate, renderCell: (params: any) => formatDate(params.value) },
+                  {
+                    field: 'retentionReleased',
+                    headerName: 'Proceeds Released',
+                    minWidth: 165,
+                    flex: 1,
+                    align: 'center',
+                    headerAlign: 'center',
+                    renderCell: (params: any) => {
+                      const recorded = Boolean(params.value ?? params.row.RetentionReleased);
+                      return <Chip size="small" label={recorded ? 'RECORDED' : 'PENDING'} sx={recorded
+                        ? { bgcolor: '#e8f5e9', color: '#1b5e20', border: '1px solid #a5d6a7', fontWeight: 700 }
+                        : { bgcolor: '#fff8e1', color: '#8a5a00', border: '1px solid #ffe082', fontWeight: 700 }} />;
+                    },
+                  },
+                  {
+                    field: 'retentionConverted',
+                    headerName: 'Retention Converted',
+                    minWidth: 180,
+                    flex: 1,
+                    align: 'center',
+                    headerAlign: 'center',
+                    renderCell: (params: any) => {
+                      const recorded = Boolean(params.value ?? params.row.RetentionConverted);
+                      return <Chip size="small" label={recorded ? 'RECORDED' : 'PENDING'} sx={recorded
+                        ? { bgcolor: '#e8f5e9', color: '#1b5e20', border: '1px solid #a5d6a7', fontWeight: 700 }
+                        : { bgcolor: '#fff8e1', color: '#8a5a00', border: '1px solid #ffe082', fontWeight: 700 }} />;
+                    },
+                  },
+                  {
+                    field: 'paymentForexRepatriation',
+                    headerName: 'Payment Forex Repatriation',
+                    minWidth: 260,
+                    flex: 1.4,
+                    sortable: false,
+                    renderCell: (params: any) => {
+                      const row = params.row;
+                      const amount = Number(row.repatriationAmount ?? row.RepatriationAmount ?? 0);
+                      const currency = String(row.repatriationCurrency || row.RepatriationCurrency || row.currency || row.Currency || 'USD').toUpperCase();
+                      if (amount > 0) {
+                        return (
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                            <Chip size="small" color="success" label="RECORDED" />
+                            <Typography variant="caption">{amount.toLocaleString()} {currency}</Typography>
+                          </Box>
+                        );
+                      }
+                      const ready = Boolean(row.retentionReleased ?? row.RetentionReleased) &&
+                        Boolean(row.retentionConverted ?? row.RetentionConverted) &&
+                        String(row.status || row.Status || '').toUpperCase() === 'CONFIRMED' &&
+                        String(row.confirmationType || row.ConfirmationType || '').toUpperCase() === 'NBE_APPROVAL';
+                      if (!ready) return <Chip size="small" variant="outlined" label="Awaiting proceeds actions" />;
+                      return (
+                        <PrimaryButton
+                          brand="NBE"
+                          size="small"
+                          ledgerWrite
+                          disabled={!confirmedSettlementsLedgerReady}
+                          onClick={() => void openPaymentRepatriation(row)}
+                        >
+                          Record Payment Repatriation
+                        </PrimaryButton>
+                      );
+                    },
                   },
                 ]}
                 initialState={{ pagination: { paginationModel: { pageSize: 10 } } }}
@@ -2207,8 +2562,8 @@ const NBEPortal: React.FC = () => {
           {approvalNotification.message}
         </Alert>
       </Snackbar>
-      {/* LEG3 M-5: Convert Retention dialog — converts the retained 40%
-          of a VERIFIED+ payment to Birr at the live NBE rate. */}
+      {/* Convert the exact settled retention amount to Birr after NBE
+          confirms the bank settlement. */}
       <PortalDialog
         brand="NBE"
         open={convertDialogOpen}
@@ -2226,9 +2581,9 @@ const NBEPortal: React.FC = () => {
           <Grid container spacing={2}>
             <Grid item xs={12}>
               <Typography variant="body2" color="textSecondary">
-                Retained amount: 40% of ${Number(convertTarget?.amount ?? convertTarget?.Amount ?? 0).toLocaleString()} USD
-                = ${(Number(convertTarget?.amount ?? convertTarget?.Amount ?? 0) * 0.4).toLocaleString()} USD.
-                The Birr amount defaults to retained USD × live rate; adjust it if the booked rate differs.
+                Retained amount: {Number(convertTarget?.retentionRate ?? convertTarget?.RetentionRate ?? 0)}% of the settled payment
+                = ${Number(convertTarget?.retainedAmount ?? convertTarget?.RetainedAmount ?? 0).toLocaleString()} USD.
+                The Birr amount defaults to the ledger retained amount × live NBE rate.
               </Typography>
             </Grid>
             <Grid item xs={12} md={6}>
@@ -2238,7 +2593,7 @@ const NBEPortal: React.FC = () => {
                 value={convertForm.exchangeRate}
                 onChange={(e) => {
                   const rate = e.target.value;
-                  const retentionUsd = Number(convertTarget?.amount ?? convertTarget?.Amount ?? 0) * 0.4;
+                  const retentionUsd = Number(convertTarget?.retainedAmount ?? convertTarget?.RetainedAmount ?? 0);
                   setConvertForm({
                     ...convertForm,
                     exchangeRate: rate,
@@ -2280,6 +2635,90 @@ const NBEPortal: React.FC = () => {
                 onChange={(e) => setConvertForm({ ...convertForm, conversionDate: e.target.value })}
                 fullWidth
                 InputLabelProps={{ shrink: true }}
+              />
+            </Grid>
+          </Grid>
+        </Box>
+      </PortalDialog>
+
+      {/* This is the payment-level ledger transaction. It is distinct from
+          the forex-allocation repatriation record in the Forex tab. */}
+      <PortalDialog
+        brand="NBE"
+        open={paymentRepatriationDialogOpen}
+        onClose={() => {
+          if (!recordingPaymentRepatriation) setPaymentRepatriationDialogOpen(false);
+        }}
+        maxWidth="sm"
+        title={<>Record Payment Forex Repatriation {paymentRepatriationTarget ? `— ${paymentRepatriationTarget.paymentId || paymentRepatriationTarget.PaymentID}` : ''}</>}
+        actions={<>
+          <GhostButton brand="NBE" onClick={() => setPaymentRepatriationDialogOpen(false)} disabled={recordingPaymentRepatriation}>Cancel</GhostButton>
+          <PrimaryButton brand="NBE" onClick={handleRecordPaymentRepatriation} loading={recordingPaymentRepatriation} loadingLabel="Recording…" ledgerWrite disabled={recordingPaymentRepatriation || !confirmedSettlementsLedgerReady}>
+            Record Repatriation
+          </PrimaryButton>
+        </>}
+      >
+        <Box sx={{ pt: 2 }}>
+          <Alert severity="info" sx={{ mb: 2 }}>
+            This records the foreign currency repatriation against the canonical settled payment. Proceeds release and retention conversion must already be complete. Enter the actual amount, rate, SWIFT evidence reference, and NBE approval reference from the transaction records.
+          </Alert>
+          <Grid container spacing={2}>
+            <Grid item xs={12}>
+              <Typography variant="body2" color="textSecondary">
+                Ledger payment total: {formatCurrency(Number(paymentRepatriationTarget?.amount ?? paymentRepatriationTarget?.Amount ?? paymentRepatriationTarget?.amount_usd ?? 0), paymentRepatriationTarget?.currency || paymentRepatriationTarget?.Currency || 'USD')}
+              </Typography>
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <PortalField
+                label="Actual Repatriated Amount *"
+                type="number"
+                value={paymentRepatriationForm.amount}
+                onChange={(e) => setPaymentRepatriationForm((prev) => ({ ...prev, amount: e.target.value }))}
+                inputProps={{ min: 0.01, max: Number(paymentRepatriationTarget?.amount ?? paymentRepatriationTarget?.Amount ?? paymentRepatriationTarget?.amount_usd ?? 0), step: '0.01' }}
+                helperText="Verify against the bank’s inward-remittance evidence; cannot exceed the payment total."
+                fullWidth
+                required
+              />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <PortalField
+                label="Payment Currency"
+                value={paymentRepatriationForm.currency}
+                disabled
+                helperText="Read from the canonical ledger payment."
+                fullWidth
+              />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <PortalField
+                label={`Applied Exchange Rate (ETB/${paymentRepatriationForm.currency || 'USD'}) *`}
+                type="number"
+                value={paymentRepatriationForm.exchangeRate}
+                onChange={(e) => setPaymentRepatriationForm((prev) => ({ ...prev, exchangeRate: e.target.value }))}
+                inputProps={{ min: 0.0001, step: '0.0001' }}
+                helperText="Prefilled from this payment’s recorded NBE conversion/rate evidence; correct it only to match the transaction record."
+                fullWidth
+                required
+              />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <PortalField
+                label="SWIFT Evidence Reference *"
+                value={paymentRepatriationForm.swiftReference}
+                onChange={(e) => setPaymentRepatriationForm((prev) => ({ ...prev, swiftReference: e.target.value }))}
+                helperText="Prefilled from the linked payment where available."
+                fullWidth
+                required
+              />
+            </Grid>
+            <Grid item xs={12}>
+              <PortalField
+                label="NBE Approval Reference *"
+                value={paymentRepatriationForm.nbeApprovalRef}
+                onChange={(e) => setPaymentRepatriationForm((prev) => ({ ...prev, nbeApprovalRef: e.target.value }))}
+                helperText="Enter the NBE approval or settlement reference for this repatriation."
+                fullWidth
+                required
               />
             </Grid>
           </Grid>

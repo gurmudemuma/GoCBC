@@ -1,3 +1,5 @@
+> **Historical workflow document:** this text predates the canonical ledger-backed LC payment path and may describe retired shipment-level mutations. Do not use its old action/endpoint sequence. Follow [Canonical LC Payment Workflow](CANONICAL-LC-PAYMENT-WORKFLOW.md); retired shipment payment/forex/LC-settlement mutations return HTTP 410.
+
 # 🚀 Banks Portal - Testing Execution Guide
 
 **Quick Reference for Complete Testing**  

@@ -3,11 +3,11 @@
  * Tests the entire LC lifecycle from creation to settlement
  * 
  * Workflow:
- * 1. Tab 0: Create LC
- * 2. Tab 3: Examine documents
- * 3. Tab 4: Release payment
+ * 1. Payment Methods: issue the approved LC
+ * 2. Document Examination: review exporter-submitted payment files
+ * 3. Payment Release: release the verified canonical payment
  * 4. (External) Ship and deliver goods
- * 5. Tab 8: Post-delivery settlement
+ * 5. LC Settlements: review read-only workflow status; settle from canonical payment details
  * 
  * Run: node test/test-banks-portal-complete-workflow.js
  */
@@ -367,7 +367,7 @@ async function simulateShipmentAndDelivery() {
           deliveryDate: new Date().toISOString()
         };
         
-        warn('Using mock shipment - Tab 8 may not show real data');
+        warn('Using mock shipment - LC Settlements may not show ledger-backed data');
         return true;
       }
     } else {
@@ -381,11 +381,11 @@ async function simulateShipmentAndDelivery() {
 }
 
 async function testTab8PostDeliveryWorkflow() {
-  section('STEP 7: Tab 8 - LC Settlements (Post-Delivery)');
+  section('STEP 7: LC Settlements status view');
   
   try {
     if (!testData.shipment) {
-      warn('No shipment available for Tab 8 testing');
+      warn('No shipment available for LC Settlements status check');
       return false;
     }
     
@@ -418,93 +418,55 @@ async function testTab8PostDeliveryWorkflow() {
       warn(`Status check returned: ${statusResponse.status}`);
     }
     
-    // Test 2: Record payment (Step 1)
-    info('Test 7.2: Recording payment received...');
-    const paymentResponse = await apiRequest(
-      'POST',
-      `/post-delivery/${shipmentId}/payment`,
-      {
-        paymentAmount: 100000,
-        paymentCurrency: 'USD',
-        swiftReference: `SWIFT-AUTO-${testData.timestamp}`
-      },
-      testData.authTokens.bank
-    );
-    
-    if (paymentResponse.status === 200) {
-      pass('Payment recorded successfully (Step 1/5)');
-    } else if (paymentResponse.status === 400) {
-      warn('Payment already recorded or validation error');
-      info(JSON.stringify(paymentResponse.data, null, 2));
-    } else {
-      warn(`Payment recording returned: ${paymentResponse.status}`);
+    // The former shipment-level mutations are retired. They must return 410
+    // and leave the canonical payment state to Bank/NBE portal actions.
+    for (const [label, route, token] of [
+      ['shipment payment', `/post-delivery/${shipmentId}/payment`, testData.authTokens.bank],
+      ['shipment forex', `/post-delivery/${shipmentId}/forex`, testData.authTokens.bank],
+      ['shipment LC settlement', `/post-delivery/${shipmentId}/lc-settlement`, testData.authTokens.bank],
+    ]) {
+      info(`Checking retired ${label} route...`);
+      const response = await apiRequest('POST', route, {}, token);
+      if (response.status === 410 && response.data?.error?.code === 'LEGACY_WORKFLOW_PATH_RETIRED') {
+        pass(`Retired ${label} route returns 410 without creating a second workflow`);
+      } else {
+        fail(`Retired ${label} route returned unexpected HTTP ${response.status}`);
+        info(JSON.stringify(response.data, null, 2));
+      }
     }
-    
-    await wait(1000); // Wait for DB update
-    
-    // Test 3: Record LC settlement (Step 3)
-    info('Test 7.3: Recording LC settlement...');
-    const lcSettlementResponse = await apiRequest(
-      'POST',
-      `/post-delivery/${shipmentId}/lc-settlement`,
-      {
-        lcReference: testData.lc?.lcId || `LC-AUTO-${testData.timestamp}`
-      },
-      testData.authTokens.bank
-    );
-    
-    if (lcSettlementResponse.status === 200) {
-      pass('LC settlement recorded successfully (Step 3/5)');
-    } else if (lcSettlementResponse.status === 400) {
-      warn('LC settlement validation error');
-      info(JSON.stringify(lcSettlementResponse.data, null, 2));
-    } else {
-      warn(`LC settlement returned: ${lcSettlementResponse.status}`);
-    }
-    
-    await wait(1000); // Wait for DB update
-    
-    // Test 4: Check updated status
-    info('Test 7.4: Verifying updated status...');
+
+    // Read the ledger-backed workflow after rejecting the old mutation aliases.
+    info('Test 7.4: Verifying the read-only post-delivery status...');
     const updatedStatusResponse = await apiRequest(
       'GET',
       `/post-delivery/${shipmentId}/status`,
       null,
       testData.authTokens.bank
     );
-    
-    if (updatedStatusResponse.status === 200) {
+    if (updatedStatusResponse.status === 200 && updatedStatusResponse.data?.success) {
       const updatedStatus = updatedStatusResponse.data.data;
-      pass('Updated status retrieved');
-      info(`Payment Received: ${updatedStatus.paymentReceived ? '✅' : '⏳'}`);
-      info(`LC Settled: ${updatedStatus.lcSettled ? '✅' : '⏳'}`);
+      pass('Ledger-backed post-delivery status retrieved');
+      info(`Bank payment + linked LC settled: ${updatedStatus.paymentReceived && (!updatedStatus.lcUsed || updatedStatus.lcSettled) ? 'yes' : 'pending'}`);
+      info(`NBE payment-level repatriation: ${updatedStatus.forexRepatriated ? 'complete' : 'pending'}`);
+      info(`ECTA final audit: ${updatedStatus.ectaAuditCompleted ? updatedStatus.ectaAuditResult : 'pending'}`);
       info(`Completion: ${updatedStatus.completionPercentage || 0}%`);
-      
-      if (updatedStatus.completionPercentage >= 40) {
-        pass(`Workflow progressed to ${updatedStatus.completionPercentage}%`);
-      }
-    }
-    
-    // Test 5: Test dashboard endpoint
-    info('Test 7.5: Testing post-delivery dashboard...');
-    const dashboardResponse = await apiRequest(
-      'GET',
-      '/post-delivery/dashboard',
-      null,
-      testData.authTokens.bank
-    );
-    
-    if (dashboardResponse.status === 200) {
-      pass('Post-delivery dashboard endpoint working');
-      const dashboard = dashboardResponse.data.data;
-      info(`Summary data available: ${Object.keys(dashboard).length} sections`);
     } else {
-      warn(`Dashboard returned: ${dashboardResponse.status}`);
+      warn(`Status check returned: ${updatedStatusResponse.status}`);
     }
-    
+
+    // The former aggregate dashboard route is retired in favor of this
+    // shipment status and the owner portal work queues.
+    info('Test 7.5: Verifying the retired aggregate dashboard route...');
+    const dashboardResponse = await apiRequest('GET', '/post-delivery/dashboard', null, testData.authTokens.bank);
+    if (dashboardResponse.status === 410 && dashboardResponse.data?.error?.code === 'LEGACY_WORKFLOW_PATH_RETIRED') {
+      pass('Retired dashboard route directs clients to the current per-shipment status');
+    } else {
+      fail(`Retired dashboard route returned unexpected HTTP ${dashboardResponse.status}`);
+    }
+
     return true;
   } catch (error) {
-    fail(`Tab 8 test failed: ${error.message}`);
+    fail(`LC Settlements status check failed: ${error.message}`);
     return false;
   }
 }
@@ -518,7 +480,7 @@ async function testUIAccessibility() {
         if (res.statusCode === 200) {
           pass('UI is accessible');
           info(`URL: ${UI_BASE}`);
-          info('Manual test: Login as bank_admin and check Tab 8');
+          info('Manual test: Login as bank_admin and open LC Settlements by name');
           resolve(true);
         } else {
           warn(`UI returned status: ${res.statusCode}`);
@@ -592,15 +554,15 @@ async function generateTestReport() {
   log('2. Login as: bank_admin / Bank@2024', 'cyan');
   log('3. Navigate to Banks Portal', 'cyan');
   log('4. Check all tabs load correctly:', 'cyan');
-  log('   - Tab 0: Payment Methods', 'cyan');
-  log('   - Tab 3: Document Examination', 'cyan');
-  log('   - Tab 4: Payment Release', 'cyan');
-  log('   - Tab 8: LC Settlements ⭐', 'cyan');
-  log('5. In Tab 8, verify:', 'cyan');
+  log('   - Payment Methods', 'cyan');
+  log('   - Document Examination', 'cyan');
+  log('   - Payment Release', 'cyan');
+  log('   - LC Settlements (status view) ⭐', 'cyan');
+  log('5. In LC Settlements, verify:', 'cyan');
   log('   - PostDeliveryWorkflowPanel displays', 'cyan');
   log('   - Progress bar shows correct percentage', 'cyan');
-  log('   - Can click "Record Payment" button', 'cyan');
-  log('   - Can click "Record LC Settlement" button', 'cyan');
+  log('   - No shipment-level Record Payment or LC-only settlement action is shown', 'cyan');
+  log('   - Complete bank settlement from the canonical payment after its linked MT103 is SETTLED', 'cyan');
   log('6. Press F12 and check console for errors', 'cyan');
   
   log('\n');

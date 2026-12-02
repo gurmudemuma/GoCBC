@@ -5,6 +5,7 @@ import {
   FormControlLabel, TextField, Typography,
 } from '@mui/material';
 import { AccountBalance, CheckCircle, Description, Refresh, Settings } from '@mui/icons-material';
+import { PortalCard } from '@/components/shared/portal';
 import api from '@/utils/api';
 
 type Portal = 'EXPORTER' | 'ECTA' | 'ECX' | 'BANKS';
@@ -176,16 +177,12 @@ export default function ServiceChargesPanel({ portal, active = true, onInvoiceRe
   };
 
   return (
-    <Box>
-      <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
-        <Box>
-          <Typography variant="h5" fontWeight={700}>Service charges</Typography>
-          <Typography variant="body2" color="text.secondary">
-            Fees are set by the service owner. Pay by bank transfer and submit the reference for staff verification.
-          </Typography>
-        </Box>
-        <Button onClick={() => void load()} startIcon={<Refresh />} disabled={loading}>Refresh</Button>
-      </Stack>
+    <PortalCard
+      brand={portal}
+      title="Service Charges"
+      subtitle="Fees are set by the service owner. Pay by bank transfer and submit the reference for staff verification."
+      headerActions={<Button size="small" onClick={() => void load()} startIcon={<Refresh />} disabled={loading}>Refresh</Button>}
+    >
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
       {success && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>{success}</Alert>}
@@ -304,6 +301,6 @@ export default function ServiceChargesPanel({ portal, active = true, onInvoiceRe
           <Button onClick={() => void saveFee()} variant="contained" disabled={saving}>{saving ? 'Saving…' : 'Save fee'}</Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </PortalCard>
   );
 }

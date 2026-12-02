@@ -1,5 +1,13 @@
 #!/bin/bash
 
+# ARCHIVED LEGACY WORKFLOW TEST: this script uses the retired bank-created
+# payment receipt path. It can mutate a live ledger with obsolete sequence
+# assumptions. See Docs/CANONICAL-LC-PAYMENT-WORKFLOW.md for the current flow.
+if [[ "${RUN_ARCHIVED_LEGACY_WORKFLOW_TEST:-0}" != "1" ]]; then
+  echo "Refusing to run archived legacy workflow test. Set RUN_ARCHIVED_LEGACY_WORKFLOW_TEST=1 only to reproduce the old flow against an isolated environment."
+  exit 2
+fi
+
 # ============================================================================
 # COMPLETE END-TO-END WORKFLOW TEST WITH PROPER ERROR HANDLING
 # ============================================================================

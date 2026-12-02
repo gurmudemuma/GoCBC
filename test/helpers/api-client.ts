@@ -275,41 +275,41 @@ export class BanksAPI extends GoCBCApiClient {
     return this.post('/forex/allocate', forexData);
   }
 
-  async examineDocuments(lcId: string, examination: any): Promise<any> {
-    // Was POST /banking/lc/:id/examine — that path exists as a redirect
-    // shim (banking.ts:3790), but the canonical route is
-    // POST /banking/lc/:id/examine-documents (banking.ts:3268).
-    return this.post(`/banking/lc/${lcId}/examine-documents`, examination);
+  async getPayments(): Promise<any[]> {
+    const response = await this.get('/payments');
+    if (Array.isArray(response)) return response;
+    if (Array.isArray(response?.data)) return response.data;
+    return [];
   }
 
-  async releasePayment(lcId: string, paymentData: any): Promise<any> {
-    return this.post(`/banking/lc/${lcId}/release-payment`, paymentData);
-  }
-
-  async settleLC(lcId: string, settleData: any = {}): Promise<any> {
-    // Was POST /banking/lc/:id/settle (does not exist). Settlement is
-    // per-payment: POST /banking/payment/:paymentID/settle (banking.ts:2588).
-    // Look the payment up by LC first (GET /payments returns lcId per row,
-    // payments.ts:1007), then settle it. Defaults mirror the NBE policy
-    // (40% retention) and the CBE test values used by the shell suites.
-    const payments = await this.get('/payments');
-    const list = Array.isArray(payments) ? payments : payments?.data || [];
-    const payment = list.find((p: any) => (p.lcId || p.lc_id) === lcId);
-    if (!payment) {
-      throw new Error(`settleLC: no payment found for LC ${lcId} — run the payment flow first`);
+  async verifyPaymentDocuments(paymentId: string, review: { verifiedBy: string; comments?: string }): Promise<any> {
+    if (!paymentId || !review?.verifiedBy?.trim()) {
+      throw new Error('verifyPaymentDocuments requires a canonical payment ID and the reviewing bank officer.');
     }
-    const paymentId = payment.paymentId || payment.payment_id || payment.id;
-    return this.post(`/banking/payment/${paymentId}/settle`, {
-      exchangeRate: 57.5,
-      retentionRate: 40,
-      payingBank: 'Commercial Bank of Ethiopia',
-      payingBankBIC: 'CBETETAA',
-      swiftReference: `SWIFT-${Date.now()}`,
-      // LEG3 M-9: /banking/payment/:id/settle now requires
-      // nbeApprovalRef, like /payments/:id/settle.
-      nbeApprovalRef: `NBE-APPR-${Date.now()}`,
-      ...settleData,
-    });
+    return this.post(`/payments/${encodeURIComponent(paymentId)}/verify`, review);
+  }
+
+  async releasePayment(lcId: string, paymentData: { paymentID: string; amount: number | string; currency: string }): Promise<any> {
+    if (!lcId || !paymentData?.paymentID || paymentData.amount === undefined || !paymentData.currency) {
+      throw new Error('releasePayment requires the LC ID and the verified canonical shipment payment ID, amount, and currency.');
+    }
+    return this.post(`/banking/lc/${encodeURIComponent(lcId)}/release-payment`, paymentData);
+  }
+
+  async settlePayment(paymentId: string, settlement: {
+    exchangeRate: number;
+    retentionRate: number;
+    payingBank: string;
+    payingBankBIC: string;
+    swiftReference: string;
+    nbeApprovalRef: string;
+  }): Promise<any> {
+    const required = ['payingBank', 'payingBankBIC', 'swiftReference', 'nbeApprovalRef'] as const;
+    if (!paymentId || !settlement || !Number.isFinite(settlement.exchangeRate) || !Number.isFinite(settlement.retentionRate) ||
+      required.some((field) => !String(settlement[field] || '').trim())) {
+      throw new Error('settlePayment requires the payment ID and actual NBE forex terms, paying bank, linked settled MT103 reference, and NBE approval reference.');
+    }
+    return this.post(`/payments/${encodeURIComponent(paymentId)}/settle`, settlement);
   }
 
   async getSWIFTMessages(): Promise<any> {

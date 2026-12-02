@@ -42,6 +42,7 @@ ui/logs/
 # will delete the clean tracked copies on pull; restore them afterwards.)
 api/.env.blockchain
 api/.env.blockchain.fixed
+api/.env.ipfs
 
 # Local SQLite databases — legacy test artefacts, no code reads them
 *.db

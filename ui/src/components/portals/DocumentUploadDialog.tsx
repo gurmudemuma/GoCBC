@@ -63,6 +63,7 @@ const DOCUMENT_CATEGORIES = [
   { value: 'PACKING_LIST', label: 'Packing List' },
   { value: 'CERTIFICATE_OF_ORIGIN', label: 'Certificate of Origin' },
   { value: 'INSURANCE_CERTIFICATE', label: 'Insurance Certificate' },
+  { value: 'CUSTOMS_DECLARATION', label: 'Customs Declaration / Clearance' },
   { value: 'PHYTOSANITARY_CERTIFICATE', label: 'Phytosanitary Certificate' },
   { value: 'INSPECTION_CERTIFICATE', label: 'Inspection Certificate' },
   { value: 'ICO_CERTIFICATE', label: 'ICO Certificate' },
@@ -102,7 +103,8 @@ const getDocumentCategoriesForEntity = (entityType?: string) => {
       return DOCUMENT_CATEGORIES.filter(cat => 
         ['BILL_OF_LADING', 'COMMERCIAL_INVOICE', 'PACKING_LIST', 'QUALITY_CERTIFICATE',
          'PHYTOSANITARY_CERTIFICATE', 'CERTIFICATE_OF_ORIGIN', 'INSURANCE_CERTIFICATE',
-         'ICO_CERTIFICATE', 'EXPORT_PERMIT', 'EUDR_STATEMENT', 'OTHER'].includes(cat.value)
+         'INSPECTION_CERTIFICATE', 'CUSTOMS_DECLARATION', 'ICO_CERTIFICATE', 'EXPORT_PERMIT',
+         'EUDR_STATEMENT', 'OTHER'].includes(cat.value)
       );
     
     case 'LC':

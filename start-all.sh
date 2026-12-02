@@ -8,10 +8,9 @@
 # 1. Checks all system prerequisites (incl. a strong JWT_SECRET in api/.env —
 #    the API refuses to start without one since the auth fixes)
 # 2. Validates environment configuration
-# 3. **DETECTS PROCESSES ON REQUIRED PORTS — but never kills a healthy
-#    API/UI it will not restart** (cleanup_ports skips ports 3000/3001
-#    when the live API answers /health with "healthy" or the UI answers;
-#    API/UI startup stays manual — see main())
+# 3. Detects processes on required ports and preserves healthy API/UI
+#    processes during cleanup. A host API is gracefully restarted later only
+#    when it lacks the IPFS configuration this startup is responsible for.
 # 4. Starts Hyperledger Fabric blockchain network (WITHOUT wiping data:
 #    volumes are preserved unless --clean is passed)
 # 5. Verifies and smoke-tests the committed chaincode
@@ -20,23 +19,15 @@
 # 6. Verifies the database is reachable (the API runs the tracked
 #    migrations itself on startup — this script does not re-apply them,
 #    and the final banner says SKIPPED when no migrations ran here)
-# 7. Sets NBE data ONLY if the API is already healthy and current approved
-#    USD buying/selling rates were supplied; otherwise prints the manual
-#    steps. The API never runs NBE initialization on startup.
-# 8. Checks IPFS (reports plainly that no IPFS service is defined) and
-#    the Let's Encrypt certificate for nginx (check only — never starts
-#    or configures nginx; cert-first step is printed when missing).
-# 9. Prints manual startup instructions for the API and UI servers.
-#    The auto-start calls are commented out in main() below — start
-#    API/UI by hand in their own terminals.
-# 10. (With the calls uncommented: starts API/UI and runs health checks)
+# 7. Starts IPFS and the API/UI services, then asks for current approved
+#    USD buy/sell rates and applies the NBE exchange rate and retention policy.
+# 8. Uses an existing Let's Encrypt certificate to configure/start nginx;
+#    it never requests or renews certificates.
 #
 # Port Cleanup Feature:
 # - Scans the API/UI ports (3000, 3001) and the blockchain ports
-# - NEVER kills a healthy API/UI: if port 3001 answers /health with
-#   "healthy", or port 3000 answers as the UI, that process is left
-#   running (this script does not auto-start API/UI, so a re-run must
-#   not take down a live stack it cannot bring back up)
+# - Preserves a healthy API/UI during port cleanup; later, a host API may be
+#   gracefully restarted once to load missing IPFS settings
 # - Terminates only stale/unhealthy processes on those ports
 # - Cleans up orphaned PID files (except for a healthy live service)
 # - Ensures clean startup every time
@@ -58,13 +49,16 @@ set -e  # Exit on error
 # its flag false and the banner prints SKIPPED, never a checkmark.
 BLOCKCHAIN_STARTED=false   # Phase 3: peers up AND count gate passed
 CHAINCODE_DEPLOYED=false   # Phase 5: deploy + committed check + smoke test all passed
-DATABASE_REACHABLE=false   # Phase 6: psql SELECT 1 succeeded
+DATABASE_REACHABLE=false   # Phase 6: PostgreSQL readiness/connection check passed
 DATABASE_MIGRATED=false    # Phase 6: migrations actually ran in the API container
 NBE_STATUS="not attempted" # Phase 7: applied | api-not-running | rate-input-missing | failed | script-missing
-API_ALREADY_RUNNING=false  # Phase 1.5: healthy API found on 3001, left running
+API_ALREADY_RUNNING=false  # Phase 1.5: healthy API found during port cleanup
 UI_ALREADY_RUNNING=false   # Phase 1.5: live UI found on 3000, left running
+API_STARTED=false          # API healthy after Phase 7 startup
+UI_STARTED=false           # UI healthy after Phase 7 startup
+API_IPFS_CONFIGURED=false  # API process was started with IPFS settings
 IPFS_STATUS="not checked"  # Phase 8 (IPFS/nginx check): no-service | healthy | unreachable
-NGINX_CERT_STATUS="not checked" # Phase 8: present | missing
+NGINX_CERT_STATUS="not checked" # Phase 8: running | missing | unavailable | failed
 
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -299,16 +293,47 @@ wait_for_http() {
     return 1
 }
 
-# Is the live API healthy? True only when /health answers with
-# status "healthy" — any other response (including a bare TCP connect
-# or a shutting_down body) is NOT healthy. Used by cleanup_ports (never
-# kill a healthy API) and by Phase 7 (only run the NBE script when the
+# Is the live API healthy? True only when /health reports a healthy status
+# and its database dependency is connected. Used by cleanup_ports, the
+# conditional IPFS reconfiguration, and Phase 7 (NBE initialization).
 # API is really up). /health body (api/src/server.ts): {"status":
 # "healthy", "services": {"database": bool, "blockchain": bool, ...}}.
 is_api_healthy() {
     local body
     body=$(curl -s --max-time 2 "http://localhost:${API_PORT}/health" 2>/dev/null) || return 1
-    printf '%s' "$body" | grep -q '"status"[[:space:]]*:[[:space:]]*"healthy"'
+    printf '%s' "$body" | grep -q '"status"[[:space:]]*:[[:space:]]*"healthy"' && \
+        printf '%s' "$body" | grep -q '"database"[[:space:]]*:[[:space:]]*true'
+}
+
+# Is the current host API process using the persistent IPFS configuration?
+is_api_ipfs_configured() {
+    local body
+    body=$(curl -s --max-time 2 "http://localhost:${API_PORT}/health" 2>/dev/null) || return 1
+    printf '%s' "$body" | grep -q '"ipfs"[[:space:]]*:[[:space:]]*true'
+}
+
+# Gracefully stop only the API process already verified by its /health route.
+# This is needed once to load newly generated IPFS settings into an old host
+# process; never force-kill it if it does not shut down cleanly.
+stop_host_api_for_reconfiguration() {
+    local pids pid attempt
+    pids=$(lsof -ti:"$API_PORT" 2>/dev/null || true)
+    if [ -z "$pids" ]; then
+        write_error "API answered health checks, but its listener PID could not be identified"
+        return 1
+    fi
+    for pid in $pids; do
+        kill -TERM "$pid" 2>/dev/null || true
+    done
+    for attempt in $(seq 1 30); do
+        if ! test_port "$API_PORT"; then
+            rm -f "$PROJECT_ROOT/.api.pid"
+            return 0
+        fi
+        sleep 1
+    done
+    write_error "The host API did not stop gracefully; it was left running"
+    return 1
 }
 
 # Is the live UI answering? True when port 3000 returns an HTTP
@@ -356,6 +381,7 @@ verify_peer_external_builders() {
                 for script in detect build release run; do
                     test -x "/builders/ccaas/bin/$script" || exit 1
                 done
+                grep -Fq "chaincode/server/connection.json" /builders/ccaas/bin/release || exit 1
             ' >/dev/null 2>&1; then
                 all_ready=false
                 break
@@ -367,7 +393,7 @@ verify_peer_external_builders() {
         sleep 1
     done
 
-    write_error "External builders unavailable or not executable after 15 seconds"
+    write_error "External builders unavailable, not executable, or using an invalid CCAAS release path after 15 seconds"
     for peer in "${peers[@]}"; do
         write_info "$peer /builders/ccaas/bin contents:"
         docker exec "$peer" sh -c 'ls -la /builders/ccaas/bin 2>&1' || true
@@ -725,7 +751,7 @@ check_prerequisites() {
 cleanup_ports() {
     write_header "Phase 1.5: Cleaning Up Ports"
     
-    # Focus on API and UI ports for manual startup
+    # Focus on API and UI ports before managed startup
     local CRITICAL_PORTS=(
         $API_PORT          # 3001 - API Server
         $UI_PORT           # 3000 - UI Server
@@ -741,8 +767,7 @@ cleanup_ports() {
     local ports_left_running=0
 
     write_step "Checking critical ports (API & UI)..."
-    write_info "A healthy API/UI is NEVER killed here: this script does not auto-start"
-    write_info "API/UI (see main()), so a re-run must not take down a live stack."
+    write_info "Healthy API/UI processes are preserved during port cleanup; host API is restarted later only if IPFS settings are missing."
 
     # Clean critical ports first (API and UI) — but skip a port whose
     # occupant is the healthy live service. Anything else on the port
@@ -760,14 +785,14 @@ cleanup_ports() {
         if [ "$CLEAN" != true ]; then
             if [ "$port" -eq "$API_PORT" ] && is_api_healthy; then
                 write_warning "Port $port is in use by the HEALTHY live API (PID(s): $pids) — leaving it running"
-                write_info "  └─ Re-run will NOT restart it; the API stays up. (API/UI startup is manual.)"
+                write_info "  └─ Existing API stays up; startup will not interrupt it."
                 API_ALREADY_RUNNING=true
                 ports_left_running=$((ports_left_running + 1))
                 continue
             fi
             if [ "$port" -eq "$UI_PORT" ] && is_ui_running; then
                 write_warning "Port $port is in use by the live UI (PID(s): $pids) — leaving it running"
-                write_info "  └─ Re-run will NOT restart it; the UI stays up. (API/UI startup is manual.)"
+                write_info "  └─ Existing UI stays up; startup will not interrupt it."
                 UI_ALREADY_RUNNING=true
                 ports_left_running=$((ports_left_running + 1))
                 continue
@@ -796,7 +821,7 @@ cleanup_ports() {
         # Verify port is now free
         sleep 1
         if ! lsof -ti:$port &>/dev/null; then
-            write_success "  └─ Port $port is now FREE and ready for manual startup"
+            write_success "  └─ Port $port is now FREE and ready for managed startup"
             ports_cleaned=$((ports_cleaned + 1))
         else
             write_warning "  └─ Port $port may still be in use - trying force kill..."
@@ -1239,16 +1264,27 @@ echo "RELEASE: RELEASE_OUTPUT_DIR=$RELEASE_OUTPUT_DIR" >&2
 echo "RELEASE: Contents of BUILD_OUTPUT_DIR:" >&2
 ls -la "$BUILD_OUTPUT_DIR" >&2 || true
 
-# Copy everything from build output to release output
-if [ -d "$BUILD_OUTPUT_DIR" ] && [ "$(ls -A $BUILD_OUTPUT_DIR)" ]; then
-    cp -a "$BUILD_OUTPUT_DIR"/* "$RELEASE_OUTPUT_DIR/"
-    echo "RELEASE: Files copied successfully" >&2
-    ls -la "$RELEASE_OUTPUT_DIR" >&2 || true
-    exit 0
-else
-    echo "RELEASE ERROR: BUILD_OUTPUT_DIR is empty or doesn't exist" >&2
+# Fabric 2.5 reads CCAAS connection metadata from this exact release path.
+if [ ! -d "$BUILD_OUTPUT_DIR" ] || [ ! -f "$BUILD_OUTPUT_DIR/connection.json" ]; then
+    echo "RELEASE ERROR: connection.json is missing from BUILD_OUTPUT_DIR=$BUILD_OUTPUT_DIR" >&2
     exit 1
 fi
+
+mkdir -p "$RELEASE_OUTPUT_DIR/chaincode/server"
+cp "$BUILD_OUTPUT_DIR/connection.json" \
+    "$RELEASE_OUTPUT_DIR/chaincode/server/connection.json"
+
+# Keep additional builder output (for example META-INF) at the release root,
+# while avoiding a duplicate connection.json at the wrong location.
+shopt -s nullglob dotglob
+for item in "$BUILD_OUTPUT_DIR"/*; do
+    [ -e "$item" ] || continue
+    [ "$(basename "$item")" = "connection.json" ] && continue
+    cp -a "$item" "$RELEASE_OUTPUT_DIR/"
+done
+
+echo "RELEASE: CCAAS connection metadata installed at chaincode/server/connection.json" >&2
+ls -la "$RELEASE_OUTPUT_DIR/chaincode/server" >&2
 BUILDER_EOF
     
     # Create run script - for CCAAS, this doesn't launch anything (chaincode runs externally)
@@ -1292,6 +1328,10 @@ BUILDER_EOF
             missing=1
         fi
     done
+    if ! grep -Fq 'chaincode/server/connection.json' "$builders_dir/release"; then
+        write_error "CCAAS release builder does not write connection.json to chaincode/server/"
+        missing=1
+    fi
     
     if [ $missing -eq 0 ]; then
         write_success "External builders configured at ./builders/ccaas/bin/"
@@ -1404,8 +1444,8 @@ initialize_chaincode() {
     # (e.g. v2.2 seq 21 committed, source now carries the v2.3 fixes).
     # deploy-chaincode.sh hashes the Go sources plus connection.json and
     # metadata.json and skips an unchanged definition. If the committed
-    # definition does not match the local source marker, it stops safely
-    # so a lifecycle upgrade can be performed without wiping volumes.
+    # definition does not match the local source marker, it advances the
+    # Fabric lifecycle version/sequence and upgrades without wiping volumes.
     if [ -f "$PROJECT_ROOT/deploy-chaincode.sh" ]; then
         write_step "Checking the committed chaincode definition and source..."
         # Test the command directly: the old `bash ...; if [ $? -eq 0 ]`
@@ -1436,7 +1476,7 @@ initialize_chaincode() {
         echo "  • Name: coffee"
         echo "  • Version: $CURRENT_VERSION"
         echo "  • Sequence: $CURRENT_SEQUENCE"
-        log_verbose "deploy-chaincode.sh skips unchanged chaincode and stops safely when an upgrade is needed"
+        log_verbose "deploy-chaincode.sh skips unchanged chaincode and performs a lifecycle upgrade when source changes"
     else
         write_error "No chaincode committed on coffeechannel after deploy"
         return 1
@@ -1462,7 +1502,7 @@ initialize_chaincode() {
 # ID after an upgrade. QueryAllLCs returns [] on an empty ledger, which is
 # a pass — only a connection/endorsement error is a failure.
 # RETRY (F6, 2026-11-19): the server takes ~25s to start and register after
-# a rebuild and connection.json dial_timeout is 10s, so a single query fired
+# a rebuild and connection.json dial_timeout is 61s, so a single query fired
 # immediately after deploy-chaincode.sh returns races the still-starting
 # server and fails even when everything is correct. Retry for ~90s and
 # succeed on the first good response. On final failure, print the real
@@ -1535,7 +1575,30 @@ test_chaincode_basic() {
 initialize_database() {
     write_header "Phase 6: Initializing Database & Running Migrations"
     
-    # Check if database is accessible
+    # Start and wait for PostgreSQL before any API process begins. A TCP port
+    # check alone is not enough because Postgres may still be initializing.
+    write_step "Starting PostgreSQL and waiting for it to accept queries..."
+    if ! $COMPOSE -f "$PROJECT_ROOT/docker-compose-fabric.yml" up -d postgres; then
+        write_error "Could not start the PostgreSQL Compose service"
+        return 1
+    fi
+    local db_attempt db_ready=false
+    for db_attempt in $(seq 1 60); do
+        if docker exec cecbs-postgres pg_isready -U cecbs -d cecbs >/dev/null 2>&1; then
+            db_ready=true
+            DATABASE_REACHABLE=true
+            break
+        fi
+        sleep 2
+    done
+    if [ "$db_ready" != true ]; then
+        write_error "PostgreSQL did not become ready within 120 seconds"
+        docker logs cecbs-postgres --tail 40 2>&1 || true
+        return 1
+    fi
+    write_success "PostgreSQL is accepting connections"
+
+    # Check if database is accessible from the host migration/seed helper.
     write_step "Checking database connection..."
 
     # Honesty note (audit gap 4): on the normal manual path there is no
@@ -1752,7 +1815,7 @@ MIGRATION_EOF
             write_info "They run when the API starts (api/src/server.ts runMigrations) — start the API for migrations to apply"
         fi
     else
-        write_info "psql not installed, skipping database check"
+        write_info "psql is not installed; Docker pg_isready confirmed PostgreSQL is accepting connections"
         write_info "Migrations were NOT applied by this script: they run when the API starts — start the API for migrations to apply"
     fi
 }
@@ -1763,6 +1826,16 @@ MIGRATION_EOF
 
 start_api_server() {
     write_header "Phase 7: Starting API Server"
+
+    # Prefer a healthy API already bound to the configured port, whether it
+    # is host-managed or in Docker. This also avoids starting a stopped legacy
+    # API container over a correctly configured host API.
+    if is_api_healthy; then
+        write_success "API server is healthy on http://localhost:$API_PORT"
+        API_STARTED=true
+        if is_api_ipfs_configured; then API_IPFS_CONFIGURED=true; fi
+        return 0
+    fi
     
     # Check if API container exists and use it
     if docker ps -a --format '{{.Names}}' | grep -q '^cecbs-api$'; then
@@ -1773,13 +1846,12 @@ start_api_server() {
             write_info "API container is already running"
             
             # Check if it's healthy
-            if curl -s --max-time 2 "http://localhost:$API_PORT/health" 2>/dev/null | grep -q '"status"'; then
+            if is_api_healthy; then
                 write_success "API server is already healthy on http://localhost:$API_PORT"
+                API_STARTED=true
                 return 0
             else
-                write_warning "API container is running but not healthy, restarting..."
-                docker restart cecbs-api >/dev/null 2>&1
-                sleep 5
+                write_info "API container is starting; waiting for its health check without restarting it..."
             fi
         else
             write_step "Starting API container..."
@@ -1796,8 +1868,9 @@ start_api_server() {
         local interval=2
         
         while [ $attempt -lt $max_attempts ]; do
-            if curl -s --max-time 2 "http://localhost:$API_PORT/health" >/dev/null 2>&1; then
+            if is_api_healthy; then
                 write_success "API server is running on http://localhost:$API_PORT (Docker)"
+                API_STARTED=true
                 return 0
             fi
             sleep $interval
@@ -1822,8 +1895,9 @@ start_api_server() {
     
     # Host-based API startup (if container doesn't exist or failed)
     write_step "Checking if API server is already running on host..."
-    if curl -s --max-time 2 "http://localhost:$API_PORT/health" 2>/dev/null | grep -q '"status"'; then
+    if is_api_healthy; then
         write_success "API server is already running on port $API_PORT"
+        API_STARTED=true
         return 0
     fi
     
@@ -1834,6 +1908,17 @@ start_api_server() {
     # Start API
     write_step "Starting API server on host..."
     cd "$API_DIR"
+
+    # Export the persistent IPFS host settings and encryption key. dotenv in
+    # the API does not override these values, and this environment keeps
+    # document encryption stable across host API restarts.
+    if [ -f "$API_DIR/.env.ipfs" ]; then
+        set -a
+        # The generated env file contains simple KEY=value lines only.
+        . "$API_DIR/.env.ipfs"
+        set +a
+        API_IPFS_CONFIGURED=true
+    fi
     
     # Create logs directory
     mkdir -p "$PROJECT_ROOT/logs"
@@ -1856,15 +1941,18 @@ start_api_server() {
     cd "$PROJECT_ROOT"
     
     # Wait for API to be ready
-    wait_for_http "http://localhost:$API_PORT/health" "API Server" 60
-    
-    if [ $? -eq 0 ]; then
+    local attempt
+    for attempt in $(seq 1 30); do
+        if is_api_healthy; then
         write_success "API server is running on http://localhost:$API_PORT"
-    else
-        write_error "API server failed to start"
-        write_info "Check logs: tail -f logs/api.log"
-        return 1
-    fi
+            API_STARTED=true
+            return 0
+        fi
+        sleep 2
+    done
+    write_error "API server failed to become healthy after 60 seconds"
+    write_info "Check logs: tail -f logs/api.log"
+    return 1
 }
 
 ################################################################################
@@ -1878,6 +1966,7 @@ start_ui_server() {
     write_step "Checking if UI server is already running..."
     if curl -s --max-time 2 -I "http://localhost:$UI_PORT" 2>/dev/null | grep -qi "Next.js\|x-powered-by"; then
         write_success "UI server is already running on port $UI_PORT"
+        UI_STARTED=true
         return 0
     fi
     
@@ -1910,10 +1999,9 @@ start_ui_server() {
     cd "$PROJECT_ROOT"
     
     # Wait for UI to be ready
-    wait_for_http "http://localhost:$UI_PORT" "UI Server" 60
-    
-    if [ $? -eq 0 ]; then
+    if wait_for_http "http://localhost:$UI_PORT" "UI Server" 60; then
         write_success "UI server is running on http://localhost:$UI_PORT"
+        UI_STARTED=true
     else
         write_error "UI server failed to start"
         write_info "Check logs: tail -f logs/ui.log"
@@ -2018,34 +2106,164 @@ run_health_checks() {
 # PHASE 7: Initialize NBE Data (If API is Running)
 ################################################################################
 
+prepare_ipfs_and_api() {
+    write_header "Phase 6.5: Starting IPFS and API"
+
+    local ipfs_env="$API_DIR/.env.ipfs"
+    local encryption_key
+
+    # Persist one encryption key across API restarts. Generating a new key on
+    # every run would make previously encrypted documents unreadable.
+    if [ ! -f "$ipfs_env" ]; then
+        encryption_key=$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))') || {
+            write_error "Could not create the persistent document encryption key"
+            return 1
+        }
+        (
+            umask 077
+            cat > "$ipfs_env" <<EOF
+USE_IPFS=true
+IPFS_HOST=localhost
+IPFS_PORT=5001
+IPFS_GATEWAY=${IPFS_GATEWAY:-http://localhost:8080/ipfs/}
+DOCUMENT_ENCRYPTION_KEY=$encryption_key
+EOF
+        ) || {
+            write_error "Could not create $ipfs_env"
+            return 1
+        }
+        write_success "Created private IPFS settings and a persistent document encryption key"
+    fi
+
+    if ! grep -q '^USE_IPFS=true$' "$ipfs_env"; then
+        printf '\nUSE_IPFS=true\n' >> "$ipfs_env"
+    fi
+    if ! grep -q '^IPFS_HOST=' "$ipfs_env"; then
+        printf 'IPFS_HOST=localhost\n' >> "$ipfs_env"
+    fi
+    if ! grep -q '^IPFS_PORT=' "$ipfs_env"; then
+        printf 'IPFS_PORT=5001\n' >> "$ipfs_env"
+    fi
+    if ! grep -q '^IPFS_GATEWAY=' "$ipfs_env"; then
+        printf 'IPFS_GATEWAY=%s\n' "${IPFS_GATEWAY:-http://localhost:8080/ipfs/}" >> "$ipfs_env"
+    fi
+    if ! grep -q '^DOCUMENT_ENCRYPTION_KEY=' "$ipfs_env"; then
+        encryption_key=$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))') || return 1
+        printf 'DOCUMENT_ENCRYPTION_KEY=%s\n' "$encryption_key" >> "$ipfs_env"
+    fi
+    chmod 600 "$ipfs_env" 2>/dev/null || true
+
+    write_step "Starting IPFS and configuring the API to use it..."
+    cd "$PROJECT_ROOT"
+    local api_is_host_managed=false
+    if is_api_healthy && ! docker ps --format '{{.Names}}' | grep -q '^cecbs-api$'; then
+        api_is_host_managed=true
+    fi
+    if [ "$api_is_host_managed" = true ]; then
+        write_info "A healthy host API is already running; its IPFS setting will be checked after the daemon is ready."
+        if ! $COMPOSE -f docker-compose-fabric.yml up -d ipfs; then
+            IPFS_STATUS="unreachable"
+            write_error "Could not start the IPFS Compose service"
+            return 1
+        fi
+    elif ! $COMPOSE -f docker-compose-fabric.yml up -d ipfs cecbs-api; then
+        IPFS_STATUS="unreachable"
+        write_error "Could not start IPFS/API Compose services"
+        return 1
+    fi
+
+    local attempt ipfs_ready=false
+    for attempt in $(seq 1 30); do
+        if curl -fsS --max-time 3 -X POST http://127.0.0.1:5001/api/v0/id >/dev/null 2>&1; then
+            IPFS_STATUS="healthy"
+            write_success "IPFS API is responding on 127.0.0.1:5001"
+            ipfs_ready=true
+            break
+        fi
+        sleep 2
+    done
+
+    if [ "$ipfs_ready" != true ]; then
+        IPFS_STATUS="unreachable"
+        write_error "IPFS did not become ready on port 5001 after 60 seconds"
+        $COMPOSE -f docker-compose-fabric.yml logs --tail 40 ipfs 2>&1 || true
+        return 1
+    fi
+
+    if [ "$api_is_host_managed" = true ]; then
+        if is_api_ipfs_configured; then
+            API_IPFS_CONFIGURED=true
+            write_success "The running host API already has IPFS enabled"
+            return 0
+        fi
+
+        write_warning "Restarting the healthy host API gracefully so it loads the persistent IPFS settings"
+        if ! stop_host_api_for_reconfiguration; then
+            write_error "IPFS is ready, but the API could not be restarted to load its configuration"
+            return 1
+        fi
+        API_ALREADY_RUNNING=false
+        if docker ps -a --format '{{.Names}}' | grep -q '^cecbs-api$'; then
+            if ! $COMPOSE -f docker-compose-fabric.yml up -d ipfs cecbs-api; then
+                write_error "Could not recreate the existing API container with the IPFS settings"
+                return 1
+            fi
+            API_IPFS_CONFIGURED=true
+        fi
+        if ! start_api_server; then
+            write_error "Host API did not recover after loading IPFS settings"
+            return 1
+        fi
+        if ! is_api_ipfs_configured; then
+            write_error "API restarted but /health does not report IPFS enabled"
+            return 1
+        fi
+        API_IPFS_CONFIGURED=true
+        return 0
+    fi
+
+    if ! start_api_server; then
+        write_error "API did not become healthy after its dependencies started"
+        return 1
+    fi
+    if ! is_api_ipfs_configured; then
+        write_error "API is healthy but /health does not report IPFS enabled"
+        return 1
+    fi
+    API_IPFS_CONFIGURED=true
+    return 0
+}
+
 initialize_nbe_data() {
     write_header "Phase 7: Initializing NBE Exchange Rate & Retention Policy"
 
     # One source of truth (audit gap 1): NBE data is set ONLY by running
     # scripts/set-nbe-initial-data.sh, and ONLY this phase runs it — and
-    # only when the API is already up and healthy. The API does NOT run
-    # it on startup: there is no startup hook for it anywhere in
-    # api/src, and initializeDefaultRates() has no callers. The old
-    # wording ("The API will run ... on first startup") was false and
-    # is deleted here and in the final instructions below.
-    write_info "NBE data is set by scripts/set-nbe-initial-data.sh — run by this phase"
-    write_info "only when the API is already healthy, otherwise by hand after the API starts."
+    # NBE data remains an explicit operator-approved input. Start the API
+    # first, collect the current rates interactively when they were not passed
+    # in the environment, then let the fail-loud initializer post and verify.
     echo ""
 
-    write_step "Checking if API is already running and healthy..."
+    write_step "Starting API server..."
+    if ! start_api_server; then
+        NBE_STATUS="api-not-running"
+        write_error "API did not become healthy; NBE data was not changed"
+        return 1
+    fi
 
-    # Healthy only: is_api_healthy() requires /health to answer
-    # {"status":"healthy"} — a bare TCP connect is not enough.
     if is_api_healthy; then
         if [ -z "${NBE_USD_BUYING_RATE:-}" ] || [ -z "${NBE_USD_SELLING_RATE:-}" ]; then
+            if [ -t 0 ]; then
+                write_info "Enter today's approved USD transaction rates. The script will not substitute an indicative or stale rate."
+                read -rp "Current approved USD buying rate (ETB): " NBE_USD_BUYING_RATE
+                read -rp "Current approved USD selling rate (ETB): " NBE_USD_SELLING_RATE
+                export NBE_USD_BUYING_RATE NBE_USD_SELLING_RATE
+            fi
+        fi
+        if [ -z "${NBE_USD_BUYING_RATE:-}" ] || [ -z "${NBE_USD_SELLING_RATE:-}" ]; then
             NBE_STATUS="rate-input-missing"
-            write_warning "API is healthy, but current approved USD buying/selling rates were not supplied - no exchange rate was changed."
-            write_info "Use the required manual steps after confirming today's approved transaction rates:"
-            echo "  read -rp 'Current approved USD buying rate: ' NBE_USD_BUYING_RATE"
-            echo "  read -rp 'Current approved USD selling rate: ' NBE_USD_SELLING_RATE"
-            echo "  export NBE_USD_BUYING_RATE NBE_USD_SELLING_RATE"
-            echo "  bash scripts/set-nbe-initial-data.sh"
-            return 0
+            write_error "Current approved USD buying and selling rates are required; no forex rate was changed."
+            return 1
         fi
 
         write_success "API is running and healthy - applying supplied current NBE data..."
@@ -2073,74 +2291,152 @@ initialize_nbe_data() {
         fi
     else
         NBE_STATUS="api-not-running"
-        write_warning "API is not running (or not healthy) — NBE data was NOT set by this phase"
-        write_info "Nothing will set it automatically: the API has no startup hook for it."
-        echo ""
-        write_step "REQUIRED manual step — run AFTER starting the API:"
-        echo "  cd $PROJECT_ROOT"
-        echo "  read -rp 'Current approved USD buying rate: ' NBE_USD_BUYING_RATE"
-        echo "  read -rp 'Current approved USD selling rate: ' NBE_USD_SELLING_RATE"
-        echo "  export NBE_USD_BUYING_RATE NBE_USD_SELLING_RATE"
-        echo "  bash scripts/set-nbe-initial-data.sh"
-        echo ""
-        write_info "Required for banks to allocate forex. Skipping it causes forex-allocation failures later."
+        write_error "API health check failed; NBE data was NOT set"
+        return 1
     fi
 }
 
 ################################################################################
-# PHASE 8: IPFS + nginx/certificate check (checks and instructions ONLY)
+# PHASE 8: Start nginx HTTPS only when an existing certificate is available
 ################################################################################
 
 check_ipfs_and_nginx() {
-    write_header "Phase 8: Checking IPFS + nginx / Certificate"
+    write_header "Phase 8: Verifying IPFS and Starting HTTPS"
 
-    # --- IPFS (audit gap 7) ---
-    # There is NO IPFS service in docker-compose-fabric.yml (grep ipfs
-    # returns nothing) and none is started by this script. Say so
-    # plainly instead of silently passing: document/IPFS features will
-    # not work until an IPFS service exists. If one is ever added to the
-    # compose file, health-check its gateway (8080) and API (5001).
-    if grep -qi "ipfs" "$PROJECT_ROOT/docker-compose-fabric.yml" 2>/dev/null; then
-        write_info "An IPFS service is defined in docker-compose-fabric.yml — checking it..."
-        local ipfs_ok=true
-        test_port 8080 || { write_warning "IPFS gateway (8080) is not listening"; ipfs_ok=false; }
-        test_port 5001 || { write_warning "IPFS API (5001) is not listening"; ipfs_ok=false; }
-        if [ "$ipfs_ok" = true ]; then
-            write_success "IPFS gateway (8080) and API (5001) are listening"
-            IPFS_STATUS="healthy"
-        else
-            write_warning "IPFS is defined but not fully reachable — document/IPFS features may fail"
-            IPFS_STATUS="unreachable"
-        fi
+    local gateway_code
+    gateway_code=$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ 2>/dev/null || true)
+    # Kubo's gateway root normally returns 404 because a CID/path is required;
+    # any HTTP response below 500 proves the gateway listener is responding.
+    if curl -fsS --max-time 3 -X POST http://127.0.0.1:5001/api/v0/id >/dev/null 2>&1 && \
+       [[ "$gateway_code" =~ ^[234][0-9][0-9]$ ]]; then
+        write_success "IPFS API and gateway are responding (ports 5001 and 8080)"
+        IPFS_STATUS="healthy"
     else
-        write_warning "No IPFS service is defined in docker-compose-fabric.yml — IPFS is NOT part of this stack"
-        write_info "Document/IPFS features (gateway 8080, API 5001) will not work until an IPFS service is added"
-        IPFS_STATUS="no-service"
+        write_error "IPFS API/gateway health check failed; document uploads may fall back to local storage"
+        IPFS_STATUS="unreachable"
     fi
 
-    # --- nginx + Let's Encrypt certificate (audit gap 8) ---
-    # Check ONLY: this script never starts, reloads, or configures
-    # nginx. HTTPS on 443 needs a certificate first, so verify the
-    # Let's Encrypt cert exists and tell the operator the exact step
-    # when it does not.
     echo ""
-    write_step "Checking nginx certificate..."
-    local cert_file="/etc/letsencrypt/live/coffeex.cbe.com.et/fullchain.pem"
-    if [ -f "$cert_file" ]; then
-        write_success "Let's Encrypt certificate present: $cert_file"
-        if command -v openssl &>/dev/null; then
-            local cert_expiry
-            cert_expiry=$(openssl x509 -in "$cert_file" -noout -enddate 2>/dev/null | cut -d= -f2- || echo "unknown")
-            write_info "Certificate expires: ${cert_expiry:-unknown}"
-        fi
-        NGINX_CERT_STATUS="present"
-    else
-        write_warning "No Let's Encrypt certificate at $cert_file — nginx HTTPS (443) will NOT start"
-        write_info "Get the certificate first (run from the repo root, on the host):"
-        echo "  nginx-configs/deploy-cecbs-nginx.sh --ssl letsencrypt"
-        write_info "This script does not start or configure nginx itself."
-        NGINX_CERT_STATUS="missing"
+    write_step "Checking existing TLS certificate and nginx configuration..."
+    local domain="${NGINX_DOMAIN:-coffeex.cbe.com.et}"
+    local cert_file="/etc/letsencrypt/live/$domain/fullchain.pem"
+    local key_file="/etc/letsencrypt/live/$domain/privkey.pem"
+    local source_config="$PROJECT_ROOT/nginx-configs/cecbs-production.conf"
+    local target_config enabled_link temp_config backup_config had_config=false link_existed=false previous_link_target=""
+
+    if [[ ! "$domain" =~ ^[A-Za-z0-9.-]+$ ]]; then
+        write_error "NGINX_DOMAIN must be a DNS name; got '$domain'"
+        NGINX_CERT_STATUS="failed"
+        return 1
     fi
+    if [ ! -f "$cert_file" ] || [ ! -f "$key_file" ]; then
+        write_warning "Existing certificate/key pair not found for $domain; HTTPS was not configured and no certificate was requested"
+        write_info "Install or restore $cert_file and $key_file, then rerun start-all.sh"
+        NGINX_CERT_STATUS="missing"
+        return 0
+    fi
+    if command -v openssl >/dev/null 2>&1; then
+        if ! openssl x509 -in "$cert_file" -noout -checkend 0 >/dev/null 2>&1 || \
+           ! openssl x509 -in "$cert_file" -noout -checkhost "$domain" >/dev/null 2>&1; then
+            write_error "Existing certificate is expired or does not cover $domain; HTTPS was not enabled"
+            NGINX_CERT_STATUS="failed"
+            return 1
+        fi
+    else
+        write_warning "OpenSSL is unavailable, so certificate validity cannot be checked; HTTPS was not enabled"
+        NGINX_CERT_STATUS="unavailable"
+        return 0
+    fi
+    if ! command -v nginx >/dev/null 2>&1 || ! command -v systemctl >/dev/null 2>&1; then
+        write_warning "Certificate exists, but nginx/systemctl is unavailable on this host; HTTPS was not started"
+        NGINX_CERT_STATUS="unavailable"
+        return 0
+    fi
+    if [ "$EUID" -ne 0 ]; then
+        write_warning "Certificate exists, but root is required to configure/start nginx; HTTPS was not changed"
+        NGINX_CERT_STATUS="unavailable"
+        return 0
+    fi
+    if [ ! -f "$source_config" ]; then
+        write_error "nginx source configuration is missing: $source_config"
+        NGINX_CERT_STATUS="failed"
+        return 1
+    fi
+
+    if [ -d /etc/nginx/sites-available ] && [ -d /etc/nginx/sites-enabled ]; then
+        target_config="/etc/nginx/sites-available/cecbs"
+        enabled_link="/etc/nginx/sites-enabled/cecbs"
+    else
+        mkdir -p /etc/nginx/conf.d
+        target_config="/etc/nginx/conf.d/cecbs.conf"
+        enabled_link=""
+    fi
+
+    temp_config=$(mktemp) || { write_error "Could not stage nginx configuration"; return 1; }
+    backup_config=$(mktemp) || { rm -f "$temp_config"; write_error "Could not back up nginx configuration"; return 1; }
+    if [ -f "$target_config" ]; then
+        cp -p "$target_config" "$backup_config"
+        had_config=true
+    fi
+    if [ -n "$enabled_link" ] && [ -e "$enabled_link" -o -L "$enabled_link" ]; then
+        link_existed=true
+        previous_link_target=$(readlink "$enabled_link" 2>/dev/null || true)
+    fi
+
+    if ! sed -E \
+        -e "s/coffeex\\.cbe\\.com\\.et/$domain/g" \
+        -e "s/^[[:space:]]*server_name[[:space:]]+[^;]+;/    server_name $domain;/" \
+        "$source_config" > "$temp_config"; then
+        rm -f "$temp_config" "$backup_config"
+        write_error "Could not render nginx configuration for $domain"
+        NGINX_CERT_STATUS="failed"
+        return 1
+    fi
+    cp "$temp_config" "$target_config"
+    rm -f "$temp_config"
+    if [ -n "$enabled_link" ]; then
+        ln -sfn "$target_config" "$enabled_link"
+    fi
+
+    if ! nginx -t; then
+        if [ "$had_config" = true ]; then cp -p "$backup_config" "$target_config"; else rm -f "$target_config"; fi
+        if [ -n "$enabled_link" ]; then
+            if [ "$link_existed" = false ]; then
+                rm -f "$enabled_link"
+            elif [ -n "$previous_link_target" ]; then
+                ln -sfn "$previous_link_target" "$enabled_link"
+            fi
+        fi
+        rm -f "$backup_config"
+        write_error "nginx configuration validation failed; previous target config was restored"
+        NGINX_CERT_STATUS="failed"
+        return 1
+    fi
+    rm -f "$backup_config"
+
+    if ! systemctl enable --now nginx; then
+        write_error "Could not enable/start nginx"
+        NGINX_CERT_STATUS="failed"
+        return 1
+    fi
+    if ! systemctl is-active --quiet nginx; then
+        write_error "nginx is not active after startup"
+        NGINX_CERT_STATUS="failed"
+        return 1
+    fi
+    if ! curl -fsS --max-time 15 --resolve "$domain:443:127.0.0.1" "https://$domain/" -o /dev/null; then
+        write_error "nginx is active, but the HTTPS site did not pass its local request check"
+        NGINX_CERT_STATUS="failed"
+        return 1
+    fi
+
+    write_success "nginx is active and HTTPS is responding with the existing certificate for $domain"
+    if command -v openssl >/dev/null 2>&1; then
+        local cert_expiry
+        cert_expiry=$(openssl x509 -in "$cert_file" -noout -enddate 2>/dev/null | cut -d= -f2- || echo "unknown")
+        write_info "Certificate expires: ${cert_expiry:-unknown}"
+    fi
+    NGINX_CERT_STATUS="running"
 }
 
 ################################################################################
@@ -2177,13 +2473,16 @@ main() {
     create_channel
     initialize_chaincode
     initialize_database
-    initialize_nbe_data
-    check_ipfs_and_nginx
-
-    # SKIP AUTOMATIC API AND UI STARTUP - start them manually
-    # start_api_server    # COMMENTED OUT - Manual startup
-    # start_ui_server     # COMMENTED OUT - Manual startup
-    # run_health_checks   # COMMENTED OUT - Run after manual startup
+    prepare_ipfs_and_api
+    if ! initialize_nbe_data; then
+        write_warning "NBE initialization did not complete; see Phase 7 and rerun after correcting its reported cause."
+    fi
+    if ! start_ui_server; then
+        write_warning "UI startup did not complete; see the UI logs for details."
+    fi
+    if ! check_ipfs_and_nginx; then
+        write_warning "HTTPS setup did not complete; see the nginx error above."
+    fi
 
     show_manual_startup_instructions
     
@@ -2228,26 +2527,26 @@ show_manual_startup_instructions() {
     else
         write_info "⏭ SKIPPED: Database migrations not verified (see Phase 6 output — the API applies them on startup)"
     fi
-    if [ "$API_ALREADY_RUNNING" = true ] && [ "$UI_ALREADY_RUNNING" = true ]; then
-        write_success "✅ API (port $API_PORT) and UI (port $UI_PORT) were already running — left untouched, still up"
-    elif [ "$API_ALREADY_RUNNING" = true ]; then
-        write_success "✅ API (port $API_PORT) was already running — left untouched, still up"
-        write_success "✅ Port $UI_PORT is FREE and ready"
-    elif [ "$UI_ALREADY_RUNNING" = true ]; then
-        write_success "✅ UI (port $UI_PORT) was already running — left untouched, still up"
-        write_success "✅ Port $API_PORT is FREE and ready"
+    if [ "$API_STARTED" = true ] && [ "$UI_STARTED" = true ]; then
+        write_success "✅ API (port $API_PORT) and UI (port $UI_PORT) are running"
+    elif [ "$API_STARTED" = true ]; then
+        write_success "✅ API (port $API_PORT) is running"
+        write_warning "⚠ UI (port $UI_PORT) did not start"
+    elif [ "$UI_STARTED" = true ]; then
+        write_success "✅ UI (port $UI_PORT) is running"
+        write_warning "⚠ API (port $API_PORT) did not start"
     else
-        write_success "✅ Ports ${API_PORT} and ${UI_PORT} are FREE and ready"
+        write_warning "⚠ API and UI are not confirmed running"
     fi
     case "$NBE_STATUS" in
         applied)
             write_success "✅ NBE data set by Phase 7"
             ;;
         api-not-running)
-            write_info "⏭ SKIPPED: NBE data NOT set — after starting the API, supply current approved USD buy/sell rates and run scripts/set-nbe-initial-data.sh."
+            write_error "✗ NBE data NOT set — API did not become healthy during startup"
             ;;
         rate-input-missing)
-            write_info "⏭ SKIPPED: NBE data NOT set — supply current approved USD buy/sell rates and rerun scripts/set-nbe-initial-data.sh."
+            write_error "✗ NBE data NOT set — rerun start-all.sh interactively and enter approved USD buy/sell rates"
             ;;
         failed|script-missing)
             write_error "✗ NBE data NOT set (Phase 7 status: $NBE_STATUS) — re-run bash scripts/set-nbe-initial-data.sh after fixing the cause"
@@ -2259,6 +2558,11 @@ show_manual_startup_instructions() {
     case "$IPFS_STATUS" in
         healthy)
             write_success "✅ IPFS gateway (8080) and API (5001) are listening"
+            if [ "$API_IPFS_CONFIGURED" = true ]; then
+                write_success "✅ API is configured to store documents in IPFS"
+            else
+                write_warning "⚠ Existing host API was preserved and has not loaded IPFS settings; restart it to enable IPFS-backed documents"
+            fi
             ;;
         no-service)
             write_info "⏭ SKIPPED: No IPFS service in docker-compose-fabric.yml — IPFS features will not work"
@@ -2271,11 +2575,17 @@ show_manual_startup_instructions() {
             ;;
     esac
     case "$NGINX_CERT_STATUS" in
-        present)
-            write_success "✅ Let's Encrypt certificate present for coffeex.cbe.com.et"
+        running)
+            write_success "✅ nginx HTTPS is active with the existing certificate"
             ;;
         missing)
-            write_info "⏭ SKIPPED: No Let's Encrypt certificate — run nginx-configs/deploy-cecbs-nginx.sh --ssl letsencrypt before nginx HTTPS will work"
+            write_info "⏭ HTTPS skipped: no existing certificate/key pair; startup does not request certificates"
+            ;;
+        unavailable)
+            write_warning "⚠ HTTPS not started: nginx/systemd or root access is unavailable on this host"
+            ;;
+        failed)
+            write_error "✗ HTTPS setup failed — review the nginx error above"
             ;;
         *)
             write_info "⏭ SKIPPED: nginx certificate not checked ($NGINX_CERT_STATUS)"
@@ -2294,57 +2604,23 @@ show_manual_startup_instructions() {
         echo ""
     fi
     
-    write_step "Next steps - Start API and UI manually:"
+    write_step "Application services and access points"
     echo ""
-    
-    echo -e "${COLOR_CYAN}${COLOR_BOLD}Terminal 1 - Start API Server:${COLOR_RESET}"
-    echo -e "  ${COLOR_YELLOW}cd $API_DIR${COLOR_RESET}"
-    echo -e "  ${COLOR_YELLOW}npm run dev${COLOR_RESET}"
-    echo ""
-    echo -e "  ${COLOR_MAGENTA}Expected output:${COLOR_RESET}"
-    echo -e "  ${COLOR_GREEN}✅ Successfully connected to Hyperledger Fabric network${COLOR_RESET}"
-    echo -e "  ${COLOR_GREEN}🚀 CECBS API Gateway started on port ${API_PORT}${COLOR_RESET}"
-    echo ""
-    
-    echo -e "${COLOR_CYAN}${COLOR_BOLD}Terminal 2 - Start UI Server:${COLOR_RESET}"
-    echo -e "  ${COLOR_YELLOW}cd $UI_DIR${COLOR_RESET}"
-    echo -e "  ${COLOR_YELLOW}npm run dev${COLOR_RESET}"
-    echo ""
-    echo -e "  ${COLOR_MAGENTA}Expected output:${COLOR_RESET}"
-    echo -e "  ${COLOR_GREEN}▲ Next.js 14.x.x${COLOR_RESET}"
-    echo -e "  ${COLOR_GREEN}- Local:        http://localhost:${UI_PORT}${COLOR_RESET}"
-    echo ""
-    
-    echo -e "${COLOR_CYAN}${COLOR_BOLD}Access Points:${COLOR_RESET}"
-    echo -e "  ${COLOR_BLUE}UI:${COLOR_RESET}              http://localhost:${UI_PORT}"
-    echo -e "  ${COLOR_BLUE}API:${COLOR_RESET}             http://localhost:${API_PORT}"
-    echo -e "  ${COLOR_BLUE}API Health:${COLOR_RESET}      http://localhost:${API_PORT}/health"
-    echo -e "  ${COLOR_BLUE}API Docs:${COLOR_RESET}        http://localhost:${API_PORT}/api-docs"
-    echo ""
-    
-    # NBE step — one source of truth with Phase 7 (audit gap 1): if
-    # Phase 7 already applied it (API was up), say so; otherwise the
-    # manual steps below are REQUIRED when Phase 7 skipped; the script
-    # requires current approved USD buying/selling inputs and calculates
-    # the midpoint rather than embedding a stale exchange rate.
-    if [ "$NBE_STATUS" = "applied" ]; then
-        echo -e "${COLOR_CYAN}${COLOR_BOLD}NBE Data: already set by Phase 7 (API was running):${COLOR_RESET}"
-        echo -e "  ${COLOR_GREEN}No action needed. To refresh later, supply current approved USD buying/selling rates before rerunning the initializer.${COLOR_RESET}"
-    else
-        echo -e "${COLOR_CYAN}${COLOR_BOLD}After API starts - Initialize NBE Data (REQUIRED, not automatic):${COLOR_RESET}"
-        echo -e "  ${COLOR_YELLOW}read -rp 'Current approved USD buying rate: ' NBE_USD_BUYING_RATE${COLOR_RESET}"
-        echo -e "  ${COLOR_YELLOW}read -rp 'Current approved USD selling rate: ' NBE_USD_SELLING_RATE${COLOR_RESET}"
-        echo -e "  ${COLOR_YELLOW}export NBE_USD_BUYING_RATE NBE_USD_SELLING_RATE${COLOR_RESET}"
-        echo -e "  ${COLOR_YELLOW}bash scripts/set-nbe-initial-data.sh${COLOR_RESET}"
-        echo -e "  ${COLOR_MAGENTA}Use current approved transaction buy/sell rates. The script calculates the midpoint; NBE's indicative rate alone is not a transaction quote.${COLOR_RESET}"
-        echo -e "  ${COLOR_MAGENTA}The API does NOT run this on startup — run it by hand once the API is healthy.${COLOR_RESET}"
+    echo -e "  ${COLOR_CYAN}${COLOR_BOLD}API:${COLOR_RESET} http://localhost:${API_PORT}"
+    echo -e "  ${COLOR_CYAN}${COLOR_BOLD}UI:${COLOR_RESET}  http://localhost:${UI_PORT}"
+    echo -e "  ${COLOR_CYAN}${COLOR_BOLD}Health:${COLOR_RESET} http://localhost:${API_PORT}/health"
+    echo -e "  ${COLOR_CYAN}${COLOR_BOLD}API Docs:${COLOR_RESET} http://localhost:${API_PORT}/api-docs"
+    if [ "$NGINX_CERT_STATUS" = "running" ]; then
+        echo -e "  ${COLOR_CYAN}${COLOR_BOLD}HTTPS:${COLOR_RESET} https://${NGINX_DOMAIN:-coffeex.cbe.com.et}"
     fi
-    echo -e "  ${COLOR_MAGENTA}This sets:${COLOR_RESET}"
-    echo -e "    • Exchange Rate: current USD buy/sell input; midpoint calculated by the script"
-    echo -e "    • Retention Policy: 40% USD, 60% ETB"
-    echo -e "  ${COLOR_MAGENTA}Required for banks to allocate forex${COLOR_RESET}"
     echo ""
-    
+    if [ "$NBE_STATUS" = "applied" ]; then
+        echo -e "  ${COLOR_GREEN}NBE USD exchange rate and COFFEE retention policy were posted and verified by Phase 7.${COLOR_RESET}"
+    else
+        echo -e "  ${COLOR_YELLOW}NBE data was not applied. Resolve the Phase 7 error and rerun start-all.sh interactively.${COLOR_RESET}"
+    fi
+    echo ""
+
     echo -e "${COLOR_CYAN}${COLOR_BOLD}Default Login Credentials:${COLOR_RESET}"
     echo -e "  ${COLOR_BLUE}Username:${COLOR_RESET} admin"
     echo -e "  ${COLOR_BLUE}Password:${COLOR_RESET} admin123"

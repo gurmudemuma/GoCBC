@@ -1,4 +1,6 @@
 # 🎉 Post-Delivery Workflow - Complete Implementation Summary
+> **Historical reference ? not the live workflow.** This document may describe shipment-level payment, forex, or LC-settlement actions that have since been retired. Use [CANONICAL-LC-PAYMENT-WORKFLOW.md](CANONICAL-LC-PAYMENT-WORKFLOW.md); retired mutations return HTTP 410 and do not write state.
+
 
 ## ✅ **IMPLEMENTATION STATUS: COMPLETE**
 

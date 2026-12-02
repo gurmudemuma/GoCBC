@@ -43,7 +43,7 @@ export async function testBanksWorkflow(baseURL: string = 'http://localhost:3001
 
     // ===== Payment Method 1: LC (Letter of Credit) =====
     logger.step('Step 4: Payment Method 1 - LC (Letter of Credit)');
-    logger.info('Status: REQUESTED → APPROVED → ISSUED → DOCUMENTS_PRESENTED → PAYMENT_RELEASED → SETTLED');
+    logger.info('Status: REQUESTED → APPROVED → ISSUED → FOREX_ALLOCATED → UTILIZED → PAYMENT_RELEASED → linked MT103 SETTLED → payment SETTLED');
     
     try {
       const lcRequests = await api.getLCRequests();
@@ -130,42 +130,31 @@ export async function testBanksWorkflow(baseURL: string = 'http://localhost:3001
     // CHILD 2: Document Examination
     // ===================
     logger.step('Step 8: Child Tab 2 - Document Examination');
-    logger.info('Status: DOCUMENTS_PRESENTED → DOCUMENTS_EXAMINED → APPROVED/DISCREPANT');
+    logger.info('Review the exporter-submitted documents on the canonical shipment payment: DOCUMENTS_SUBMITTED → VERIFIED/REJECTED');
     
     try {
-      const lcList = await api.getLCRequests();
-      const lcWithDocs = lcList.find((lc: any) => 
-        lc.status === 'DOCUMENTS_PRESENTED' || lc.status === 'documents_presented'
-      );
+      const paymentRows = await api.getPayments();
+      const submittedPayment = paymentRows.find((payment: any) => {
+        const paymentId = String(payment.paymentId || payment.PaymentID || payment.payment_id || '');
+        const shipmentId = String(payment.shipmentId || payment.ShipmentID || payment.shipment_id || '');
+        const method = String(payment.paymentMethod || payment.PaymentMethod || payment.payment_method || '').toUpperCase();
+        const status = String(payment.status || payment.Status || '').toUpperCase();
+        return method === 'LC' && status === 'DOCUMENTS_SUBMITTED' && shipmentId && paymentId === `PAY-${shipmentId}`;
+      });
       
-      if (lcWithDocs) {
-        const lcId = lcWithDocs.lcId || lcWithDocs.lc_id;
-        logger.success(`Found LC with documents presented: ${lcId}`);
-        
-        const examination = {
-          billOfLading: 'ACCEPTED',
-          commercialInvoice: 'ACCEPTED',
-          packingList: 'ACCEPTED',
-          qualityCertificate: 'ACCEPTED',
-          insuranceCertificate: 'ACCEPTED',
-          certificateOfOrigin: 'ACCEPTED',
-          examinerNotes: 'All documents are in order and comply with LC terms',
-        };
-        
+      if (submittedPayment) {
+        const paymentId = String(submittedPayment.paymentId || submittedPayment.PaymentID || submittedPayment.payment_id);
         try {
-          const examineResult = await api.examineDocuments(lcId, examination);
-          logger.success('Documents examined and accepted');
-          logger.data('Status', 'DOCUMENTS_ACCEPTED');
-          
-          // Validate transition
-          if (LCStatusValidator.validate('DOCUMENTS_PRESENTED', 'DOCUMENTS_EXAMINED')) {
-            logger.success('Status transition DOCUMENTS_PRESENTED → DOCUMENTS_EXAMINED is valid ✓');
-          }
+          await api.verifyPaymentDocuments(paymentId, {
+            verifiedBy: 'bank_officer',
+            comments: 'Workflow integration review of the uploaded, shipment-linked payment documents.',
+          });
+          logger.success(`Submitted documents reviewed on canonical payment ${paymentId}`);
         } catch (error: any) {
           logger.warn('Could not examine documents', error);
         }
       } else {
-        logger.info('No LCs with documents presented (simulating)');
+        logger.info('No canonical exporter payment is awaiting document examination; no LC-only examination was attempted.');
       }
     } catch (error: any) {
       logger.warn('Document examination test skipped', error);
@@ -175,38 +164,41 @@ export async function testBanksWorkflow(baseURL: string = 'http://localhost:3001
     // CHILD 3: Payment Release
     // ===================
     logger.step('Step 9: Child Tab 3 - Payment Release');
-    logger.info('Status: DOCUMENTS_ACCEPTED → PAYMENT_AUTHORIZED → PAYMENT_RELEASED');
+    logger.info('Bank releases the same VERIFIED exporter shipment payment after LC UTILIZED.');
     
     try {
       const lcList = await api.getLCRequests();
       const lcReady = lcList.find((lc: any) => 
-        lc.status === 'DOCUMENTS_ACCEPTED' || lc.status === 'documents_accepted'
+        String(lc.status || lc.Status || '').toUpperCase() === 'UTILIZED'
       );
       
       if (lcReady) {
         const lcId = lcReady.lcId || lcReady.lc_id;
-        logger.success(`Found LC ready for payment: ${lcId}`);
-        
-        const paymentData = {
-          paymentMethod: 'SWIFT MT103',
-          beneficiaryAccount: 'ACC-1234567890',
-          paymentReference: `PAY-${Date.now()}`,
-          remarks: 'Payment for export shipment',
-        };
-        
-        try {
-          const releaseResult = await api.releasePayment(lcId, paymentData);
-          logger.success('Payment released (MT103 sent)');
-          logger.data('Status', 'PAYMENT_RELEASED');
-          
-          if (releaseResult.blockchain_tx_id || releaseResult.blockchainTxId) {
-            logger.success('Payment release recorded on blockchain ✓');
+        const paymentRows = await api.getPayments();
+        const payment = paymentRows.find((row: any) => {
+          const paymentId = String(row.paymentId || row.PaymentID || row.payment_id || '');
+          const shipmentId = String(row.shipmentId || row.ShipmentID || row.shipment_id || '');
+          const linkedLcId = String(row.lcId || row.LCID || row.lc_id || '');
+          const method = String(row.paymentMethod || row.PaymentMethod || row.payment_method || '').toUpperCase();
+          const status = String(row.status || row.Status || '').toUpperCase();
+          return method === 'LC' && status === 'VERIFIED' && linkedLcId === lcId && shipmentId && paymentId === `PAY-${shipmentId}`;
+        });
+        if (!payment) {
+          logger.info(`LC ${lcId} has no canonical VERIFIED shipment payment in the release queue.`);
+        } else {
+          const paymentId = String(payment.paymentId || payment.PaymentID || payment.payment_id);
+          const amount = Number(payment.amount ?? payment.Amount);
+          const currency = String(payment.currency || payment.Currency || '');
+          if (!Number.isFinite(amount) || !currency) {
+            logger.warn(`Canonical payment ${paymentId} is missing its recorded amount or currency; release was not attempted.`);
+          } else {
+            const releaseResult = await api.releasePayment(lcId, { paymentID: paymentId, amount, currency });
+            logger.success(`Released verified shipment payment ${paymentId}; continue through the linked SWIFT message.`);
+            if (releaseResult.txId || releaseResult.blockchainTxId) logger.success('Payment release recorded on blockchain ✓');
           }
-        } catch (error: any) {
-          logger.warn('Could not release payment', error);
         }
       } else {
-        logger.info('No LCs ready for payment release (simulating)');
+        logger.info('No UTILIZED LCs are ready for payment release.');
       }
     } catch (error: any) {
       logger.warn('Payment release test skipped', error);
@@ -292,35 +284,8 @@ export async function testBanksWorkflow(baseURL: string = 'http://localhost:3001
     // CHILD 5: LC Settlements
     // ===================
     logger.step('Step 13: Child Tab 5 - LC Settlements');
-    logger.info('Status: PAYMENT_RELEASED → FOREX_REPATRIATED → SETTLED');
-    
-    try {
-      const lcList = await api.getLCRequests();
-      const lcForSettlement = lcList.find((lc: any) => 
-        lc.status === 'PAYMENT_RELEASED' || lc.status === 'payment_released'
-      );
-      
-      if (lcForSettlement) {
-        const lcId = lcForSettlement.lcId || lcForSettlement.lc_id;
-        logger.success(`Found LC ready for settlement: ${lcId}`);
-        
-        try {
-          const settleResult = await api.settleLC(lcId);
-          logger.success('LC settled');
-          logger.data('Status', 'SETTLED');
-          
-          if (settleResult.blockchain_tx_id || settleResult.blockchainTxId) {
-            logger.success('LC settlement finalized on blockchain ✓');
-          }
-        } catch (error: any) {
-          logger.warn('Could not settle LC', error);
-        }
-      } else {
-        logger.info('No LCs ready for settlement (simulating)');
-      }
-    } catch (error: any) {
-      logger.warn('LC settlement test skipped', error);
-    }
+    logger.info('The bank settles the exact payment only after its linked MT103 reaches SETTLED.');
+    logger.info('This workflow smoke test does not synthesize SWIFT receipt, NBE approval, or forex terms. Use POST /payments/:paymentID/settle with those recorded values.');
 
     // ===================
     // PARENT 3: Communication & Issues
@@ -333,7 +298,7 @@ export async function testBanksWorkflow(baseURL: string = 'http://localhost:3001
     // ===================
     logger.step('Step 15: Child Tab 4 - SWIFT Messages');
     logger.info('Message types: MT700 (LC), MT103 (Payment), MT799 (Free Format)');
-    logger.info('Status: DRAFT → SENT → ACKNOWLEDGED → SETTLED');
+    logger.info('Status: DRAFT → APPROVED → SENT → RECEIVED → PROCESSING → SETTLED; mock acknowledgments are explicitly simulated.');
     
     try {
       const swiftMessages = await api.getSWIFTMessages();

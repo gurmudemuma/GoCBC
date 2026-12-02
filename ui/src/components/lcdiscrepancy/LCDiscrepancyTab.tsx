@@ -3,9 +3,10 @@
 // Manages Letter of Credit discrepancies and resolution workflow
 
 import React, { useState, useEffect } from 'react';
-import { Box, Grid, Card, CardContent, Typography, Button, TextField, MenuItem, Chip, IconButton, Tooltip, Alert, Paper, InputAdornment } from '@mui/material';
-import { DataGrid, GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
+import { Box, Typography, Button, TextField, MenuItem, Chip, IconButton, Tooltip, InputAdornment } from '@mui/material';
+import { GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
 import { Visibility, Warning, CheckCircle, FilterList, Refresh } from '@mui/icons-material';
+import { PortalCard, PortalDataGrid } from '@/components/shared/portal';
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
 import { useNotification } from '@/hooks/useNotification';
 import DiscrepancyReportingDialog from './DiscrepancyReportingDialog';
@@ -207,63 +208,56 @@ const LCDiscrepancyTab: React.FC<LCDiscrepancyTabProps> = ({ onStatsUpdate }) =>
   ];
 
   return (
-    <Box sx={{ p: 3 }}>
+    <PortalCard brand="BANKS" title="LC Discrepancy Management">
       {/* KPI cards removed - data now shown in top-level portal KPIs above tabs */}
-      
-      <Card sx={{ mb: 3 }}>
-        <CardContent>
-          <Grid container spacing={2} alignItems="center">
-            <Grid item xs={12} sm={6} md={3}>
-              <TextField fullWidth size="small" label="Search" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="ID, LC, Description..." InputProps={{ startAdornment: <InputAdornment position="start"><FilterList /></InputAdornment> }} />
-            </Grid>
-            <Grid item xs={12} sm={6} md={2}>
-              <TextField fullWidth select size="small" label="Status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-                <MenuItem value="ALL">All Statuses</MenuItem>
-                <MenuItem value="OPEN">Open</MenuItem>
-                <MenuItem value="RESOLVED">Resolved</MenuItem>
-                <MenuItem value="WAIVED">Waived</MenuItem>
-                <MenuItem value="REJECTED">Rejected</MenuItem>
-              </TextField>
-            </Grid>
-            <Grid item xs={12} sm={6} md={2}>
-              <TextField fullWidth select size="small" label="Severity" value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)}>
-                <MenuItem value="ALL">All Severities</MenuItem>
-                <MenuItem value="MINOR">Minor</MenuItem>
-                <MenuItem value="MAJOR">Major</MenuItem>
-                <MenuItem value="CRITICAL">Critical</MenuItem>
-              </TextField>
-            </Grid>
-            <Grid item xs={12} sm={6} md={2}>
-              <Button fullWidth variant="outlined" startIcon={<Refresh />} onClick={fetchDiscrepancies} sx={{ borderColor: CBE_COLORS.purple, color: CBE_COLORS.purple }}>Refresh</Button>
-            </Grid>
-            <Grid item xs={12} sm={6} md={3}>
-              <Button fullWidth variant="contained" disabled={lcOptions.length === 0} onClick={() => setReportDialogOpen(true)} sx={{ bgcolor: CBE_COLORS.purple }}>+ Report Discrepancy</Button>
-            </Grid>
-          </Grid>
-        </CardContent>
-      </Card>
+      <Box sx={{ mb: 2, display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
+        <TextField
+          size="small"
+          label="Search"
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+          placeholder="ID, LC, description..."
+          sx={{ flex: '1 1 240px', minWidth: 220, maxWidth: 360 }}
+          InputProps={{ startAdornment: <InputAdornment position="start"><FilterList /></InputAdornment> }}
+        />
+        <TextField select size="small" label="Status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} sx={{ minWidth: 160 }}>
+          <MenuItem value="ALL">All Statuses</MenuItem>
+          <MenuItem value="OPEN">Open</MenuItem>
+          <MenuItem value="RESOLVED">Resolved</MenuItem>
+          <MenuItem value="WAIVED">Waived</MenuItem>
+          <MenuItem value="REJECTED">Rejected</MenuItem>
+        </TextField>
+        <TextField select size="small" label="Severity" value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)} sx={{ minWidth: 160 }}>
+          <MenuItem value="ALL">All Severities</MenuItem>
+          <MenuItem value="MINOR">Minor</MenuItem>
+          <MenuItem value="MAJOR">Major</MenuItem>
+          <MenuItem value="CRITICAL">Critical</MenuItem>
+        </TextField>
+        <Button size="small" variant="outlined" startIcon={<Refresh />} onClick={fetchDiscrepancies}>Refresh</Button>
+        <Button size="small" variant="contained" disabled={lcOptions.length === 0} onClick={() => setReportDialogOpen(true)}>Report Discrepancy</Button>
+        <Box sx={{ flexGrow: 1 }} />
+        <Typography variant="body2" color="text.secondary">Showing {filtered.length} discrepancies</Typography>
+      </Box>
 
-      <Paper sx={{ height: 600, width: '100%' }}>
-        <DataGrid 
+        <PortalDataGrid brand="BANKS"
           rows={filtered} 
           columns={columns} 
           getRowId={(r) => r.discrepancyId} 
           loading={loading} 
+          autoHeight
           paginationModel={{ page, pageSize }}
           onPaginationModelChange={(model) => {
             setPage(model.page);
             setPageSize(model.pageSize);
           }}
           pageSizeOptions={[5, 10, 25]} 
-          disableRowSelectionOnClick 
-          sx={{ '& .MuiDataGrid-columnHeaders': { backgroundColor: CBE_COLORS.purple, color: 'white', fontWeight: 600 } }} 
+          disableRowSelectionOnClick
         />
-      </Paper>
 
       <DiscrepancyReportingDialog open={reportDialogOpen} onClose={() => setReportDialogOpen(false)} lcId="" lcOptions={lcOptions} onSuccess={fetchDiscrepancies} />
       {selected && <DiscrepancyDetailsDialog open={detailsDialogOpen} onClose={() => { setDetailsDialogOpen(false); setSelected(null); }} discrepancy={selected} />}
       {selected && <DiscrepancyResolutionDialog open={resolutionDialogOpen} onClose={() => { setResolutionDialogOpen(false); setSelected(null); }} discrepancy={selected} onSuccess={fetchDiscrepancies} />}
-    </Box>
+    </PortalCard>
   );
 };
 

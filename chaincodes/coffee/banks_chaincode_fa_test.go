@@ -16,12 +16,9 @@ package main
 //      invoked with forexID "FOREX_<lcID>_REQUEST" and every forex
 //      read prefixes "FOREX_"). The zero-rate fallback was dead; the
 //      fix reads the key that actually exists.
-// F-D  SubmitLCDocuments attaches documents but deliberately does NOT
-//      set DOCUMENTS_SUBMITTED on the LC (that is a payment status,
-//      absent from validLCTransitions; examine/release require
-//      ISSUED/FOREX_ALLOCATED then UTILIZED). The test pins the
-//      actual behaviour: status stays FOREX_ALLOCATED, documents
-//      attached.
+// F-D  The legacy SubmitLCDocuments entrypoint is disabled. The canonical
+//      workflow stores exporter document IDs on the shipment payment, then
+//      lets the bank review that payment and advance the linked LC atomically.
 //
 // All tests run the real chaincode functions through the real
 // contractapi chaincode on a MockStub (same harness as
@@ -46,6 +43,7 @@ func invokeMsg(t *testing.T, stub *shimtest.MockStub, fn string, args ...string)
 	res := stub.MockInvoke("tx-"+fn, argv)
 	return res.Status, string(res.Payload), res.Message
 }
+
 const faContractJSON = `{
 	"contractId": "CONT-VERIFY-FA-1", "exporterId": "EXP-FA-1",
 	"buyerId": "BUYER-FA-1", "buyerName": "Buyer FA",
@@ -61,9 +59,9 @@ func faLCJSON(lcID, status string) string {
 		"exporterId": "EXP-FA-1", "issuingBank": "CBE",
 		"advisingBank": "CBE", "beneficiary": "Exporter FA",
 		"amount": 50000, "currency": "USD", "status": status,
-		"expiryDate": "2027-01-01",
+		"expiryDate":  "2027-01-01",
 		"requestDate": "2026-11-16T00:00:00Z",
-		"terms": "UCP600", "documents": []string{},
+		"terms":       "UCP600", "documents": []string{},
 		"amendments": []string{}, "amendmentCount": 0,
 		"discrepancies": []string{}, "discrepancyResolved": true,
 		"negotiationStatus": "NOT_STARTED",
@@ -136,41 +134,75 @@ const faForexJSON = `{
 	"exchangeRate": 57.25, "officialRate": 57.25, "marketRate": 57.25,
 	"retentionRate": 40, "retentionPercentage": 40,
 	"retentionAmountUsd": 20000, "status": "ALLOCATED",
+	"nbeApprovalRef": "NBE-FA-1", "exchangeRateId": "RATE-FA-1", "retentionPolicyId": "POLICY-FA-1",
 	"requestDate": "2026-11-16T00:00:00Z",
 	"screenedAgainst": []
 }`
+
+const faRateSnapshotJSON = `{"rateId":"RATE-FA-1","currency":"USD","midRate":57.25,"status":"ACTIVE"}`
+const faPolicySnapshotJSON = `{"policyId":"POLICY-FA-1","commodityType":"COFFEE","retentionRate":40,"status":"ACTIVE"}`
 
 // faPaymentJSON builds a VERIFIED bridge payment for the settle tests.
 func faPaymentJSON(paymentID, lcID string) string {
 	b, _ := json.Marshal(map[string]interface{}{
 		"paymentId": paymentID, "contractId": "CONT-VERIFY-FA-1",
 		"exporterId": "EXP-FA-1", "lcId": lcID,
+		"shipmentId": "SHIP-FA-1", "releasedAt": "2020-01-01T00:00:00Z",
 		"amount": 10000, "currency": "USD", "status": "VERIFIED",
 		"paymentMethod": "LC",
 	})
 	return string(b)
 }
 
-// TestSettlePaymentAutoMapsForexRates (F-AM): a rate-0 SettlePayment
-// must auto-map exchange/retention rates from the allocation stored
-// at the real double-prefixed key, instead of refusing
-// "exchange rate must be positive" (the old single-prefix lookup
-// never matched a stored allocation).
-func TestSettlePaymentAutoMapsForexRates(t *testing.T) {
+func faReleasedLCJSON(lcID string) string {
+	b, _ := json.Marshal(map[string]interface{}{
+		"lcId": lcID, "contractId": "CONT-VERIFY-FA-1",
+		"exporterId": "EXP-FA-1", "amount": 50000, "currency": "USD",
+		"status": "PAYMENT_RELEASED", "shipmentId": "SHIP-FA-1",
+	})
+	return string(b)
+}
+
+const faDeliveredShipmentJSON = `{
+	"shipmentId": "SHIP-FA-1", "contractId": "CONT-VERIFY-FA-1",
+	"exporterId": "EXP-FA-1", "status": "DELIVERED", "valueUsd": 10000
+}`
+
+func faSettledMT103JSON(paymentID, lcID string) string {
+	return faMT103JSON("MT103-FA-1", paymentID, lcID, SWIFT_STATUS_SETTLED)
+}
+
+func faMT103JSON(messageID, paymentID, lcID, status string) string {
+	b, _ := json.Marshal(map[string]interface{}{
+		"messageId": messageID, "messageType": MT103_SINGLE_CUSTOMER_CREDIT,
+		"swiftReference": "SWIFTFA1", "amount": 10000, "currency": "USD",
+		"status": status, "linkedPaymentId": paymentID, "linkedLcId": lcID,
+		"createdAt": "2020-01-02T00:00:00Z",
+	})
+	return string(b)
+}
+
+// SettlePayment uses the allocation's NBE rate and policy snapshot, and must
+// refuse to record settlement until the exact released shipment payment has
+// a matching linked MT103 in SETTLED state.
+func TestSettlePaymentRequiresSettledMT103AndUtilizesForex(t *testing.T) {
 	stub := newTestStub(t)
 	setTestCreator(t, stub, "BanksMSP")
-	seedState(t, stub, "PAYMENT_PAY-FA-1", faPaymentJSON("PAY-FA-1", "LC-VERIFY-FA-1"))
+	seedState(t, stub, "PAYMENT_PAY-SHIP-FA-1", faPaymentJSON("PAY-SHIP-FA-1", "LC-VERIFY-FA-1"))
 	seedState(t, stub, "FOREX_FOREX_LC-VERIFY-FA-1_REQUEST", faForexJSON)
-	// LC in the expected pre-settlement state so the cascade is exercised.
-	seedState(t, stub, "LC_LC-VERIFY-FA-1", faLCJSON("LC-VERIFY-FA-1", "PAYMENT_RELEASED"))
+	seedState(t, stub, "RATE_RATE-FA-1", faRateSnapshotJSON)
+	seedState(t, stub, "POLICY_POLICY-FA-1", faPolicySnapshotJSON)
+	seedState(t, stub, "LC_LC-VERIFY-FA-1", faReleasedLCJSON("LC-VERIFY-FA-1"))
+	seedState(t, stub, "SHIPMENT_SHIP-FA-1", faDeliveredShipmentJSON)
+	seedState(t, stub, "SWIFT_MT103-FA-1", faSettledMT103JSON("PAY-SHIP-FA-1", "LC-VERIFY-FA-1"))
 
-	status, payload := invoke(t, stub, "SettlePayment",
-		"PAY-FA-1", "0", "0", "Deutsche Bank", "DEUTDEFF", "SWIFT-FA-1", "NBE-FA-1")
+	status, payload, message := invokeMsg(t, stub, "SettlePayment",
+		"PAY-SHIP-FA-1", "0", "0", "Deutsche Bank", "DEUTDEFF", "SWIFTFA1", "NBE-FA-1")
 	if status != 200 {
-		t.Fatalf("SettlePayment with zero rates: status %d, payload %s (want 200 via auto-map)", status, payload)
+		t.Fatalf("SettlePayment with the matching settled MT103: status %d, payload %s, message %s", status, payload, message)
 	}
 
-	status, payload = invoke(t, stub, "ReadPayment", "PAY-FA-1")
+	status, payload = invoke(t, stub, "ReadPayment", "PAY-SHIP-FA-1")
 	if status != 200 {
 		t.Fatalf("ReadPayment: status %d, payload %s", status, payload)
 	}
@@ -188,28 +220,75 @@ func TestSettlePaymentAutoMapsForexRates(t *testing.T) {
 	if status != 200 || !strings.Contains(payload, `"status":"SETTLED"`) {
 		t.Fatalf("LC cascade to SETTLED did not happen: status %d, payload %s", status, payload)
 	}
+
+	status, payload = invoke(t, stub, "ReadForex", "FOREX_LC-VERIFY-FA-1_REQUEST")
+	if status != 200 || !strings.Contains(payload, `"status":"UTILIZED"`) || !strings.Contains(payload, `"utilizedAmount":10000`) {
+		t.Fatalf("forex utilization was not recorded with settlement: status %d, payload %s", status, payload)
+	}
 }
 
-// TestSettlePaymentZeroRateNoForexStillRefuses (F-AM guard): with no
-// allocation stored for the LC, a rate-0 settle must still fail
-// honestly instead of settling at a zero/default rate.
-func TestSettlePaymentZeroRateNoForexStillRefuses(t *testing.T) {
+// An otherwise valid LC settlement still refuses if the allocated forex
+// record is absent.
+func TestSettlePaymentWithoutForexAllocationRefuses(t *testing.T) {
 	stub := newTestStub(t)
 	setTestCreator(t, stub, "BanksMSP")
-	seedState(t, stub, "PAYMENT_PAY-FA-2", faPaymentJSON("PAY-FA-2", "LC-NOFOREX-1"))
+	seedState(t, stub, "PAYMENT_PAY-SHIP-FA-1", faPaymentJSON("PAY-SHIP-FA-1", "LC-NOFOREX-1"))
+	seedState(t, stub, "LC_LC-NOFOREX-1", faReleasedLCJSON("LC-NOFOREX-1"))
+	seedState(t, stub, "SHIPMENT_SHIP-FA-1", faDeliveredShipmentJSON)
+	seedState(t, stub, "SWIFT_MT103-FA-2", faSettledMT103JSON("PAY-SHIP-FA-1", "LC-NOFOREX-1"))
 
 	status, payload, message := invokeMsg(t, stub, "SettlePayment",
-		"PAY-FA-2", "0", "0", "Deutsche Bank", "DEUTDEFF", "SWIFT-FA-2", "NBE-FA-2")
+		"PAY-SHIP-FA-1", "0", "0", "Deutsche Bank", "DEUTDEFF", "SWIFTFA1", "NBE-FA-2")
 	if status == 200 {
 		t.Fatalf("SettlePayment with zero rates and no forex allocation succeeded (want refusal)")
 	}
-	if !strings.Contains(message, "exchange rate must be positive") {
-		t.Fatalf("refusal message is not the rate refusal: %s", message)
+	if !strings.Contains(message, "no allocated NBE forex record") {
+		t.Fatalf("refusal message is not the missing-allocation refusal: %s", message)
 	}
 	// And the payment must be untouched (still VERIFIED).
-	status, payload = invoke(t, stub, "ReadPayment", "PAY-FA-2")
+	status, payload = invoke(t, stub, "ReadPayment", "PAY-SHIP-FA-1")
 	if status != 200 || !strings.Contains(payload, `"status":"VERIFIED"`) {
 		t.Fatalf("refused payment changed state: status %d, payload %s", status, payload)
+	}
+}
+
+func TestSettlePaymentRejectsMultipleActiveMT103s(t *testing.T) {
+	stub := newTestStub(t)
+	setTestCreator(t, stub, "BanksMSP")
+	seedState(t, stub, "PAYMENT_PAY-SHIP-FA-1", faPaymentJSON("PAY-SHIP-FA-1", "LC-VERIFY-FA-1"))
+	seedState(t, stub, "FOREX_FOREX_LC-VERIFY-FA-1_REQUEST", faForexJSON)
+	seedState(t, stub, "RATE_RATE-FA-1", faRateSnapshotJSON)
+	seedState(t, stub, "POLICY_POLICY-FA-1", faPolicySnapshotJSON)
+	seedState(t, stub, "LC_LC-VERIFY-FA-1", faReleasedLCJSON("LC-VERIFY-FA-1"))
+	seedState(t, stub, "SHIPMENT_SHIP-FA-1", faDeliveredShipmentJSON)
+	seedState(t, stub, "SWIFT_MT103-FA-1", faSettledMT103JSON("PAY-SHIP-FA-1", "LC-VERIFY-FA-1"))
+	seedState(t, stub, "SWIFT_MT103-FA-2", faMT103JSON("MT103-FA-2", "PAY-SHIP-FA-1", "LC-VERIFY-FA-1", SWIFT_STATUS_PROCESSING))
+
+	status, _, message := invokeMsg(t, stub, "SettlePayment",
+		"PAY-SHIP-FA-1", "0", "0", "Deutsche Bank", "DEUTDEFF", "SWIFTFA1", "NBE-FA-1")
+	if status == 200 || !strings.Contains(message, "exactly one active linked MT103") {
+		t.Fatalf("SettlePayment should reject duplicate active MT103s: status %d, message %s", status, message)
+	}
+	status, payload := invoke(t, stub, "ReadPayment", "PAY-SHIP-FA-1")
+	if status != 200 || !strings.Contains(payload, `"status":"VERIFIED"`) {
+		t.Fatalf("ambiguous SWIFT records changed payment state: status %d, payload %s", status, payload)
+	}
+}
+
+func TestSettlePaymentRequiresNBERateAndPolicySnapshots(t *testing.T) {
+	stub := newTestStub(t)
+	setTestCreator(t, stub, "BanksMSP")
+	legacyForex := strings.Replace(faForexJSON, `"exchangeRateId": "RATE-FA-1", "retentionPolicyId": "POLICY-FA-1",`, "", 1)
+	seedState(t, stub, "PAYMENT_PAY-SHIP-FA-1", faPaymentJSON("PAY-SHIP-FA-1", "LC-VERIFY-FA-1"))
+	seedState(t, stub, "FOREX_FOREX_LC-VERIFY-FA-1_REQUEST", legacyForex)
+	seedState(t, stub, "LC_LC-VERIFY-FA-1", faReleasedLCJSON("LC-VERIFY-FA-1"))
+	seedState(t, stub, "SHIPMENT_SHIP-FA-1", faDeliveredShipmentJSON)
+	seedState(t, stub, "SWIFT_MT103-FA-1", faSettledMT103JSON("PAY-SHIP-FA-1", "LC-VERIFY-FA-1"))
+
+	status, _, message := invokeMsg(t, stub, "SettlePayment",
+		"PAY-SHIP-FA-1", "0", "0", "Deutsche Bank", "DEUTDEFF", "SWIFTFA1", "NBE-FA-1")
+	if status == 200 || !strings.Contains(message, "NBE rate or retention-policy snapshot reference") {
+		t.Fatalf("SettlePayment should reject an allocation without NBE snapshots: status %d, message %s", status, message)
 	}
 }
 
@@ -235,24 +314,24 @@ const faDocLCJSON = `{
 // them to the LC and leaves the status FOREX_ALLOCATED — it must NOT
 // become DOCUMENTS_SUBMITTED (a payment status; examine/release
 // require FOREX_ALLOCATED then UTILIZED).
-func TestSubmitLCDocumentsKeepsStatus(t *testing.T) {
+func TestSubmitLCDocumentsIsDisabled(t *testing.T) {
 	stub := newTestStub(t)
-	setTestCreator(t, stub, "BanksMSP")
+	setTestCreator(t, stub, "ECTAMSP")
 	seedState(t, stub, "LC_LC-FA-DOC-1", faDocLCJSON)
 
-	status, payload := invoke(t, stub, "SubmitLCDocuments", "LC-FA-DOC-1", `["DOC-FA-1","DOC-FA-2"]`)
-	if status != 200 {
-		t.Fatalf("SubmitLCDocuments: status %d, payload %s (want 200)", status, payload)
+	status, _, message := invokeMsg(t, stub, "SubmitLCDocuments", "LC-FA-DOC-1", `["DOC-FA-1","DOC-FA-2"]`)
+	if status == 200 || !strings.Contains(message, "disabled") {
+		t.Fatalf("SubmitLCDocuments should direct exporters to SubmitPaymentDocuments: status %d, message %s", status, message)
 	}
 
-	status, payload = invoke(t, stub, "ReadLC", "LC-FA-DOC-1")
+	status, payload := invoke(t, stub, "ReadLC", "LC-FA-DOC-1")
 	if status != 200 {
 		t.Fatalf("ReadLC: status %d, payload %s", status, payload)
 	}
 	if !strings.Contains(payload, `"status":"FOREX_ALLOCATED"`) {
-		t.Fatalf("LC status changed after document submission (want FOREX_ALLOCATED): %s", payload)
+		t.Fatalf("LC status changed after disabled legacy submission: %s", payload)
 	}
-	if !strings.Contains(payload, "DOC-FA-1") || !strings.Contains(payload, "DOC-FA-2") {
-		t.Fatalf("documents were not attached to the LC: %s", payload)
+	if strings.Contains(payload, "DOC-FA-1") || strings.Contains(payload, "DOC-FA-2") {
+		t.Fatalf("disabled LC document submission must not attach files to the LC: %s", payload)
 	}
 }

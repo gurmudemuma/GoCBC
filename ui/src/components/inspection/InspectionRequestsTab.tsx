@@ -22,9 +22,8 @@ import {
   Alert,
   CircularProgress,
   InputAdornment,
-  Paper,
 } from '@mui/material';
-import { DataGrid, GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
+import { GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
 import {
   Visibility,
   Schedule,
@@ -42,6 +41,7 @@ import {
 } from '@mui/icons-material';
 import { apiFetch, API_ENDPOINTS, getAuthHeaders } from '@/config/api.config';
 import { DashboardKPI } from '@/components/modern';
+import { PortalDataGrid } from '@/components/shared/portal';
 import { BlockchainStatusIcon, BlockchainTxChip } from '@/components/blockchain';
 import { useNotification } from '@/hooks/useNotification';
 
@@ -753,12 +753,12 @@ const InspectionRequestsTab: React.FC = () => {
       </Card>
 
       {/* Data Grid */}
-      <Paper sx={{ height: 600, width: '100%' }}>
-        <DataGrid
+      <PortalDataGrid brand="ECTA"
           rows={filteredInspections}
           columns={columns}
           getRowId={(row) => row.inspectionId}
           loading={loading}
+          autoHeight
           paginationModel={{ page, pageSize }}
           onPaginationModelChange={(model) => {
             setPage(model.page);
@@ -766,15 +766,7 @@ const InspectionRequestsTab: React.FC = () => {
           }}
           pageSizeOptions={[5, 10, 25, 50]}
           disableRowSelectionOnClick
-          sx={{
-            '& .MuiDataGrid-columnHeaders': {
-              backgroundColor: ECTA_COLORS.lightGreen,
-              color: 'white',
-              fontWeight: 600,
-            },
-          }}
         />
-      </Paper>
 
       {/* Scheduling Dialog — POST /inspection/:id/schedule
           {inspectorName, inspectorLicense, inspectionDate} */}

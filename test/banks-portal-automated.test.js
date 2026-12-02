@@ -1,6 +1,6 @@
 /**
  * Banks Portal - Automated Test Suite
- * Tests all 9 tabs including the new LC Settlements tab
+ * Tests Bank portal navigation and guards against retired post-delivery actions
  * 
  * Prerequisites:
  * - System running (START-SYSTEM.bat)
@@ -351,8 +351,8 @@ test.describe('Banks Portal - Complete Workflow Testing', () => {
   // TAB 8: LC SETTLEMENTS (NEW - POST-DELIVERY)
   // ====================
   
-  test('Tab 8.1: Load LC Settlements tab (NEW)', async ({ page }) => {
-    console.log('\n🎯 Testing Tab 8: LC Settlements (Post-Delivery) - NEW FEATURE');
+  test('LC Settlements: load status tab', async ({ page }) => {
+    console.log('\n🎯 Testing the LC Settlements status view');
     
     // Look for LC Settlements tab
     const settlementsTab = page.locator('text=LC Settlements, text=Settlement').first();
@@ -368,7 +368,7 @@ test.describe('Banks Portal - Complete Workflow Testing', () => {
     console.log('✅ LC Settlements tab clicked');
   });
 
-  test('Tab 8.2: Verify LC Settlements KPI cards', async ({ page }) => {
+  test('LC Settlements: verify KPI cards', async ({ page }) => {
     console.log('\n📊 Testing LC Settlements KPI Cards');
     
     await page.click('text=LC Settlements').catch(async () => {
@@ -397,7 +397,7 @@ test.describe('Banks Portal - Complete Workflow Testing', () => {
     console.log(`ℹ️  Total KPIs found: ${foundKPIs}/4`);
   });
 
-  test('Tab 8.3: Verify delivered shipments display', async ({ page }) => {
+  test('LC Settlements: verify delivered shipments display', async ({ page }) => {
     console.log('\n🚢 Testing Delivered Shipments Display');
     
     await page.click('text=LC Settlements').catch(() => {});
@@ -419,7 +419,7 @@ test.describe('Banks Portal - Complete Workflow Testing', () => {
     }
   });
 
-  test('Tab 8.4: Verify PostDeliveryWorkflowPanel renders', async ({ page }) => {
+  test('LC Settlements: verify status panel renders', async ({ page }) => {
     console.log('\n📋 Testing PostDeliveryWorkflowPanel Component');
     
     await page.click('text=LC Settlements').catch(() => {});
@@ -454,65 +454,15 @@ test.describe('Banks Portal - Complete Workflow Testing', () => {
     }
   });
 
-  test('Tab 8.5: Verify Record Payment button for Bank role', async ({ page }) => {
-    console.log('\n💵 Testing Record Payment Functionality');
-    
+  test('Retired shipment-level payment actions are absent', async ({ page }) => {
     await page.click('text=LC Settlements').catch(() => {});
     await page.waitForTimeout(3000);
-    
-    // Look for "Record Payment" button
-    const recordPaymentBtn = page.locator('button:has-text("Record Payment")');
-    const btnCount = await recordPaymentBtn.count();
-    
-    if (btnCount > 0) {
-      console.log(`✅ Found ${btnCount} "Record Payment" button(s)`);
-      
-      // Try to click first one to open dialog
-      await recordPaymentBtn.first().click();
-      await page.waitForTimeout(1000);
-      
-      // Check if dialog opened
-      const dialogOpen = await page.locator('[role="dialog"], .MuiDialog-root').count() > 0;
-      
-      if (dialogOpen) {
-        console.log('✅ Payment dialog opened successfully');
-        
-        // Check for form fields
-        const hasAmount = await page.locator('input[name*="amount"], input[label*="Amount"]').count() > 0;
-        const hasCurrency = await page.locator('select[name*="currency"], input[name*="currency"]').count() > 0;
-        const hasSwift = await page.locator('input[name*="swift"], input[name*="reference"]').count() > 0;
-        
-        console.log(`ℹ️  Form fields: Amount=${hasAmount}, Currency=${hasCurrency}, SWIFT=${hasSwift}`);
-        
-        // Close dialog
-        const closeBtn = page.locator('button:has-text("Cancel"), button:has-text("Close")').first();
-        await closeBtn.click().catch(() => {});
-      } else {
-        console.log('⚠️  Payment dialog did not open');
-      }
-    } else {
-      console.log('⚠️  "Record Payment" button not found (may be no pending payments)');
-    }
+    await expect(page.locator('button:has-text("Record Payment")')).toHaveCount(0);
+    await expect(page.locator('button:has-text("Record LC Settlement")')).toHaveCount(0);
+    await expect(page.locator('button:has-text("Record Settlement")')).toHaveCount(0);
   });
 
-  test('Tab 8.6: Verify Record LC Settlement button', async ({ page }) => {
-    console.log('\n🏦 Testing Record LC Settlement Functionality');
-    
-    await page.click('text=LC Settlements').catch(() => {});
-    await page.waitForTimeout(3000);
-    
-    // Look for "Record LC Settlement" button
-    const recordLCBtn = page.locator('button:has-text("Record LC Settlement"), button:has-text("Record Settlement")');
-    const btnCount = await recordLCBtn.count();
-    
-    if (btnCount > 0) {
-      console.log(`✅ Found ${btnCount} "Record LC Settlement" button(s)`);
-    } else {
-      console.log('ℹ️  LC Settlement buttons not visible (may require payment to be recorded first)');
-    }
-  });
-
-  test('Tab 8.7: Verify workflow progress indicators', async ({ page }) => {
+  test('LC Settlements: verify workflow progress indicators', async ({ page }) => {
     console.log('\n📈 Testing Workflow Progress Indicators');
     
     await page.click('text=LC Settlements').catch(() => {});
@@ -532,36 +482,15 @@ test.describe('Banks Portal - Complete Workflow Testing', () => {
     }
   });
 
-  test('Tab 8.8: Verify role-based permissions (Bank view)', async ({ page }) => {
-    console.log('\n🔐 Testing Role-Based Permissions');
-    
+  test('Bank portal exposes no retired post-delivery mutation actions', async ({ page }) => {
     await page.click('text=LC Settlements').catch(() => {});
     await page.waitForTimeout(3000);
-    
-    // Bank should have access to:
-    // - Record Payment button
-    // - Record LC Settlement button
-    // Bank should NOT have access to:
-    // - Record Forex button (NBE only)
-    // - Complete Audit button (ECTA only)
-    
-    const hasPaymentBtn = await page.locator('button:has-text("Record Payment")').count() > 0;
-    const hasLCBtn = await page.locator('button:has-text("Record LC Settlement"), button:has-text("Record Settlement")').count() > 0;
-    const hasForexBtn = await page.locator('button:has-text("Record Forex")').count() > 0;
-    const hasAuditBtn = await page.locator('button:has-text("Complete Audit")').count() > 0;
-    
-    console.log(`ℹ️  Bank permissions check:`);
-    console.log(`   - Record Payment: ${hasPaymentBtn ? '✅ Visible' : '❌ Hidden'}`);
-    console.log(`   - Record LC Settlement: ${hasLCBtn ? '✅ Visible' : '❌ Hidden'}`);
-    console.log(`   - Record Forex: ${hasForexBtn ? '❌ Should be hidden' : '✅ Correctly hidden'}`);
-    console.log(`   - Complete Audit: ${hasAuditBtn ? '❌ Should be hidden' : '✅ Correctly hidden'}`);
-    
-    // Verify Bank has appropriate buttons
-    if (!hasForexBtn && !hasAuditBtn) {
-      console.log('✅ Role-based permissions correctly enforced');
-    } else {
-      console.log('⚠️  Unexpected buttons visible for Bank role');
-    }
+
+    await expect(page.locator('button:has-text("Record Payment")')).toHaveCount(0);
+    await expect(page.locator('button:has-text("Record LC Settlement")')).toHaveCount(0);
+    await expect(page.locator('button:has-text("Record Settlement")')).toHaveCount(0);
+    await expect(page.locator('button:has-text("Record Forex")')).toHaveCount(0);
+    await expect(page.locator('button:has-text("Complete Audit")')).toHaveCount(0);
   });
 
   // ====================

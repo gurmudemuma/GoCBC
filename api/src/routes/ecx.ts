@@ -250,12 +250,27 @@ async function getLotsFromPG(): Promise<any[]> {
 }
 
 router.get('/lots', authMiddleware, async (req: Request, res: Response) => {
+  const user = (req as any).user || {};
+  const isExporter = String(user.role || '').toUpperCase() === 'EXPORTER';
+  const exporterId = String(user.exporterId || '').trim();
+  if (isExporter && !exporterId) {
+    return res.status(401).json({
+      success: false,
+      error: { code: 'UNAUTHORIZED', message: 'Exporter ID not found in token' },
+      timestamp: new Date().toISOString(),
+    });
+  }
+  const scopeLotsToExporter = (lots: any[]) => isExporter
+    ? lots.filter((lot) => String(lot.exporterId || lot.ExporterID || lot.exporter_id || '').trim().toLowerCase() === exporterId.toLowerCase())
+    : lots;
+
   try {
     const result = await fabricService.queryChaincode('QueryAllECXLots', []);
     if (result.success) {
       const data = Array.isArray(result.data) ? result.data : (result.data ? [result.data] : []);
       if (data.length > 0) {
-        return res.json({ success: true, data, source: 'blockchain', timestamp: new Date().toISOString() });
+        const scopedData = scopeLotsToExporter(data);
+        return res.json({ success: true, data: scopedData, count: scopedData.length, source: 'blockchain', timestamp: new Date().toISOString() });
       }
       // Chain returned no lots — fall through to the PG mirror below.
       logger.info('[ECX] QueryAllECXLots returned 0 lots, falling back to PostgreSQL mirror');
@@ -268,7 +283,8 @@ router.get('/lots', authMiddleware, async (req: Request, res: Response) => {
   }
   try {
     const pgLots = await getLotsFromPG();
-    return res.json({ success: true, data: pgLots, source: 'database', timestamp: new Date().toISOString() });
+    const scopedLots = scopeLotsToExporter(pgLots);
+    return res.json({ success: true, data: scopedLots, count: scopedLots.length, source: 'database', timestamp: new Date().toISOString() });
   } catch (pgErr: any) {
     logger.warn('ECX lots PostgreSQL fallback failed:', pgErr.message);
     return res.json({ success: true, data: [], message: 'ECX chaincode functions pending deployment', timestamp: new Date().toISOString() });
@@ -616,18 +632,29 @@ router.post('/lots/:lotId/release', authMiddleware, requireRole('ECX', 'ECX_ADMI
           blockchainTxId: result.txId || undefined,
           metadata: { blockchainTxId: result.txId || null },
         }, `ecx lot ${lotId} release`);
+        let lotOwner: any = null;
+        try {
+          lotOwner = await dbService.get(
+            'SELECT exporter_id, lot_number, contract_id FROM ecx_lots WHERE lot_id = $1',
+            [lotId]
+          );
+        } catch (ownerLookupError: any) {
+          logger.warn(`[ECX] Could not resolve exporter for release notification ${lotId}: ${ownerLookupError.message}`);
+        }
         // In-app notification (persisted feed + live WS broadcast).
-        // Lot release previously emitted nothing.
+        // Route the release to the owner as well as the ECTA quality queue.
         await notificationService.emitWorkflowEvent({
           type: 'ecx_lot_released',
-          title: `ECX lot ${lotId} released`,
-          message: `ECX lot ${lotId} was released. Open Quality Control for the next handoff; the inspection becomes actionable after the exporter registers a shipment and requests inspection.`,
+          title: `ECX lot ${lotOwner?.lot_number || lotId} released`,
+          message: `ECX lot ${lotOwner?.lot_number || lotId} was released for contract ${lotOwner?.contract_id || 'pending shipment registration'}. Register the shipment in the Exporter Portal so ECTA can schedule its quality inspection.`,
           entityType: 'ecx_lot', entityId: lotId, severity: 'success',
-          roles: ['ECX', 'ECTA'],
-          actionUrl: '/portals/ecx?tab=lots',
+          exporterId: lotOwner?.exporter_id || undefined,
+          roles: lotOwner?.exporter_id ? ['ECX', 'ECTA', 'EXPORTER'] : ['ECX', 'ECTA'],
+          actionUrl: '/portals/ecta?tab=quality',
           actionUrls: {
             ECX: '/portals/ecx?tab=lots',
             ECTA: '/portals/ecta?tab=quality',
+            EXPORTER: '/portals/exporter?tab=shipments',
           },
         });
         res.json({ success: true, data: { lotId }, txId: result.txId, timestamp: new Date().toISOString() });

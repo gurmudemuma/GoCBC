@@ -6,9 +6,10 @@ import SWIFTMessagesView from './SWIFTMessagesView';
 interface SWIFTMessagesViewWrapperProps {
   lcStatuses?: any[];
   exporterId?: string;
+  onRefresh?: () => void | Promise<void>;
 }
 
-const SWIFTMessagesViewWrapper: React.FC<SWIFTMessagesViewWrapperProps> = ({ lcStatuses, exporterId }) => {
+const SWIFTMessagesViewWrapper: React.FC<SWIFTMessagesViewWrapperProps> = ({ lcStatuses, exporterId, onRefresh }) => {
   return (
     <ConfigProvider
       theme={{
@@ -27,6 +28,7 @@ const SWIFTMessagesViewWrapper: React.FC<SWIFTMessagesViewWrapperProps> = ({ lcS
         <SWIFTMessagesView 
           initialLcStatuses={lcStatuses}
           exporterId={exporterId}
+          onRefresh={onRefresh}
         />
       </div>
     </ConfigProvider>

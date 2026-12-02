@@ -1,4 +1,11 @@
 #!/bin/bash
+# ARCHIVED LEGACY WORKFLOW TEST: contains retired payment creation and
+# shipment-level workflow calls. Current sequence:
+# Docs/CANONICAL-LC-PAYMENT-WORKFLOW.md.
+if [[ "${RUN_ARCHIVED_LEGACY_WORKFLOW_TEST:-0}" != "1" ]]; then
+  echo "Refusing to run archived legacy workflow test. Set RUN_ARCHIVED_LEGACY_WORKFLOW_TEST=1 only to reproduce the old flow against an isolated environment."
+  exit 2
+fi
 # Quick Workflow Test - Creates data and verifies complete workflows
 
 API="http://localhost:3001/api/v1"

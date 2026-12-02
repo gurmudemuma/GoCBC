@@ -1098,130 +1098,15 @@ else
 fi
 
 ################################################################################
-log_section "PHASE 8: PAYMENT — INITIATE, LC DOCUMENTS, SWIFT, SETTLE"
-
-log_test "Initiate payment (POST /payments/initiate, payments.ts:75)"
-PAYMENT_ID="PAY-$TS"
-PAYMENT_DATA="{
-    \"paymentID\": \"$PAYMENT_ID\",
-    \"contractID\": \"$CONTRACT_ID\",
-    \"exporterID\": \"$EXPORTER_ID\",
-    \"lcID\": \"$LC_ID\",
-    \"amount\": 225000,
-    \"currency\": \"USD\",
-    \"receivingBank\": \"Commercial Bank of Ethiopia\",
-    \"receivingBankBIC\": \"CBETETAA\",
-    \"beneficiaryName\": \"Missing Steps Coffee Exporters Ltd\",
-    \"beneficiaryAccount\": \"1000123456789\",
-    \"paymentMethod\": \"LC\"
-}"
-PAYMENT_OK=false
-if [ -z "$EXPORTER_TOKEN" ]; then
-    log_blocked "Initiate payment — no EXPORTER token"
-else
-    call POST "/payments/initiate" "$EXPORTER_TOKEN" "$PAYMENT_DATA"
-    CREATED_PAYMENT_ID=$(echo "$RESP_BODY" | jq -r '.data.paymentID // .data.payment_id // empty')
-    # The route returns data:null on success (paymentID is in the request we
-    # sent, plus a real txId) — accept success:true + txId as a pass.
-    if [ -n "$CREATED_PAYMENT_ID" ]; then
-        PAYMENT_OK=true
-        log_pass "Payment initiated: $PAYMENT_ID"
-    elif [ "$(echo "$RESP_BODY" | jq -r '.success')" = "true" ] && [ -n "$(echo "$RESP_BODY" | jq -r '.txId // empty')" ]; then
-        PAYMENT_OK=true
-        log_pass "Payment initiated: $PAYMENT_ID (txId $(echo "$RESP_BODY" | jq -r '.txId' | cut -c1-12)...)"
-    elif is_fabric_error; then
-        log_blocked "Initiate payment — Fabric/ledger unavailable (HTTP $RESP_CODE)"
-    else
-        log_fail "Failed to initiate payment (HTTP $RESP_CODE)"
-        log_info "Response: $RESP_BODY"
-    fi
-fi
-
-log_test "Upload LC document (POST /documents/upload)"
-echo "%PDF-1.4 Test LC Document" > /tmp/test_lc_document.pdf
-DOC_UPLOAD_RESPONSE=$(upload_document "/tmp/test_lc_document.pdf" "$EXPORTER_TOKEN" "SHIPMENT" "$SHIPMENT_ID" "LC_DOCUMENT")
-DOC_ID=$(echo "$DOC_UPLOAD_RESPONSE" | jq -r '.data.documentId // .data.documentID // .data.document_id // empty')
-if [ -n "$DOC_ID" ]; then
-    log_pass "LC document uploaded: $DOC_ID"
-else
-    log_fail "Failed to upload LC document"
-    log_info "Response: $DOC_UPLOAD_RESPONSE"
-fi
-
-log_test "Submit LC documents (POST /shipments/:id/lc-documents, shipments.ts:2078)"
-LC_DOCS_DATA="{
-    \"lcID\": \"$LC_ID\",
-    \"documentIDs\": [\"$DOC_ID\"]
-}"
-if [ -z "$DOC_ID" ]; then
-    log_blocked "Submit LC documents — no document uploaded"
-else
-    call POST "/shipments/$SHIPMENT_ID/lc-documents" "$EXPORTER_TOKEN" "$LC_DOCS_DATA"
-    check_success_or_blocked "Submit LC documents"
-fi
-
-log_test "Submit payment documents (POST /payments/:id/documents, payments.ts:358)"
-if [ "$PAYMENT_OK" = "false" ]; then
-    log_blocked "Submit payment documents — no payment (initiate failed/blocked)"
-else
-    call POST "/payments/$PAYMENT_ID/documents" "$BANKS_TOKEN" "{
-    \"documents\": [{\"type\": \"COMMERCIAL_INVOICE\", \"documentId\": \"INV-$TS\"}, {\"type\": \"BILL_OF_LADING\", \"documentId\": \"BOL-$TS\"}]
-}"
-    check_success_or_blocked "Submit payment documents"
-fi
-
-log_test "Verify payment documents (POST /payments/:id/verify, payments.ts:452)"
-if [ "$PAYMENT_OK" = "false" ]; then
-    log_blocked "Verify payment documents — no payment (initiate failed/blocked)"
-else
-    call POST "/payments/$PAYMENT_ID/verify" "$BANKS_TOKEN" "{
-    \"verifiedBy\": \"bank_admin\",
-    \"comments\": \"Documents verified against LC terms\"
-}"
-    check_success_or_blocked "Verify payment documents"
-fi
-
-log_test "SWIFT initiate (POST /payments/:id/swift/initiate, payments.ts:560)"
-SWIFT_REF="SWIFT-$TS"
-SWIFT_INIT_DATA="{
-    \"swiftReference\": \"$SWIFT_REF\",
-    \"senderBIC\": \"CBETETAA\",
-    \"messageType\": \"MT103\",
-    \"valueDate\": \"$(date +%F)\",
-    \"charges\": \"OUR\",
-    \"remittanceInfo\": \"Coffee export payment $CONTRACT_ID\"
-}"
-if [ "$PAYMENT_OK" = "false" ]; then
-    log_blocked "SWIFT initiate — no payment (initiate failed/blocked)"
-else
-    call POST "/payments/$PAYMENT_ID/swift/initiate" "$BANKS_TOKEN" "$SWIFT_INIT_DATA"
-    check_success_or_blocked "SWIFT initiate"
-fi
-
-log_test "SWIFT confirm = receipt (POST /payments/:id/swift/confirm, payments.ts:659)"
-if [ "$PAYMENT_OK" = "false" ]; then
-    log_blocked "SWIFT confirm — no payment (initiate failed/blocked)"
-else
-    call POST "/payments/$PAYMENT_ID/swift/confirm" "$BANKS_TOKEN" "{\"receivedBy\": \"CBE SWIFT Desk\"}"
-    check_success_or_blocked "SWIFT confirm (receipt)"
-fi
-
-log_test "Settle payment (POST /payments/:id/settle, payments.ts:761)"
-SETTLE_DATA="{
-    \"exchangeRate\": 57.5,
-    \"retentionRate\": 40,
-    \"payingBank\": \"Commercial Bank of Ethiopia\",
-    \"payingBankBIC\": \"CBETETAA\",
-    \"swiftReference\": \"$SWIFT_REF\",
-    \"nbeApprovalRef\": \"NBE-APPR-$FOREX_ID\"
-}"
-if [ "$PAYMENT_OK" = "false" ]; then
-    log_blocked "Settle payment — no payment (initiate failed/blocked)"
-else
-    call POST "/payments/$PAYMENT_ID/settle" "$BANKS_TOKEN" "$SETTLE_DATA"
-    check_success_or_blocked "Settle payment"
-fi
-
+log_section "PHASE 8: PAYMENT ? DEFERRED UNTIL DELIVERY"
+# LC shipment payments are created only after the exporter has delivered the
+# shipment. This broad route-coverage script does not synthesize the bank's
+# document review, linked MT103 exchange, or NBE actions.
+PAYMENT_ID="PAY-$SHIPMENT_ID"
+log_test "LC payment initiation is not available before delivery"
+log_blocked "Exporter creates the canonical shipment payment after delivery; continue this financial workflow in the dedicated Bank/NBE workflow run"
+log_test "Payment documents, bank release, SWIFT, and settlement"
+log_blocked "These steps require a delivered shipment, exporter-submitted linked files, and the canonical Bank/NBE sequence; legacy shortcuts are not used"
 ################################################################################
 log_section "PHASE 9: CUSTOMS + SHIPPING LIFECYCLE + BILL OF LADING"
 
@@ -1704,76 +1589,66 @@ call POST "/bordercrossing/$CROSSING2_ID/detain" "$CUSTOMS_TOKEN" "{
 check_success_or_blocked "Detain border crossing" ".data.status"
 
 ################################################################################
-log_section "PHASE 11: POST-DELIVERY — PAYMENT, FOREX, LC SETTLEMENT, AUDIT, CLOSE"
-# All six need a post-delivery record, which only exists once delivery
-# completed (Phase 9). Without it the API honestly 404s
-# ("Post-delivery record not found") — that is BLOCKED, not a failure.
+log_section "PHASE 11: CANONICAL PAYMENT, NBE SETTLEMENT, AND ECTA AUDIT"
+# Shipment-level post-delivery payment/forex/LC mutation routes are retired.
+# Check that stale clients receive an explicit 410 instead of creating a
+# second, disconnected workflow state.
+assert_legacy_path_retired() {
+    local label="$1"
+    local route="$2"
+    local token="$3"
+    local payload="$4"
+    call POST "$route" "$token" "$payload"
+    if [ "$RESP_CODE" = "410" ] && [ "$(echo "$RESP_BODY" | jq -r '.error.code // empty')" = "LEGACY_WORKFLOW_PATH_RETIRED" ]; then
+        log_pass "$label (HTTP 410; canonical workflow required)"
+    else
+        log_fail "$label did not return the retired-path response (HTTP $RESP_CODE)"
+        log_info "Response: $RESP_BODY"
+    fi
+}
+log_test "Retire shipment-level payment action"
+assert_legacy_path_retired "Shipment-level payment action" "/post-delivery/$SHIPMENT_ID/payment" "$BANKS_TOKEN" "{}"
+log_test "Retire shipment-level forex action"
+assert_legacy_path_retired "Shipment-level forex action" "/post-delivery/$SHIPMENT_ID/forex" "$NBE_TOKEN" "{}"
+log_test "Retire shipment-level LC settlement action"
+assert_legacy_path_retired "Shipment-level LC settlement action" "/post-delivery/$SHIPMENT_ID/lc-settlement" "$BANKS_TOKEN" "{}"
+
 if [ "$DELIVERY_OK" = "false" ]; then
-    log_test "Record post-delivery payment (POST /post-delivery/:id/payment, postDeliveryWorkflow.ts:128)"
-    log_blocked "Record post-delivery payment — no delivery record (delivery complete failed/blocked)"
-    log_test "Record post-delivery forex repatriation (POST /post-delivery/:id/forex, postDeliveryWorkflow.ts:190)"
-    log_blocked "Record post-delivery forex repatriation — no delivery record (delivery complete failed/blocked)"
-    log_test "Record post-delivery LC settlement (POST /post-delivery/:id/lc-settlement, postDeliveryWorkflow.ts:250)"
-    log_blocked "Record post-delivery LC settlement — no delivery record (delivery complete failed/blocked)"
-    log_test "ECTA post-delivery audit (POST /post-delivery/:id/ecta-audit, postDeliveryWorkflow.ts:308)"
-    log_blocked "ECTA post-delivery audit — no delivery record (delivery complete failed/blocked)"
-    log_test "Close contract (POST /post-delivery/:id/close-contract, postDeliveryWorkflow.ts:368)"
-    log_blocked "Close contract — no delivery record (delivery complete failed/blocked)"
-    log_test "Verify post-delivery status (GET /post-delivery/:id/status, postDeliveryWorkflow.ts:58)"
-    log_blocked "Post-delivery status unreadable — no delivery record (delivery complete failed/blocked)"
+    log_test "ECTA post-delivery audit requires a completed canonical settlement"
+    log_blocked "ECTA audit ? no delivered shipment (delivery complete failed/blocked)"
+    log_test "Close contract requires completed canonical settlement and audit"
+    log_blocked "Contract close ? no delivered shipment (delivery complete failed/blocked)"
+    log_test "Verify post-delivery status"
+    log_blocked "Post-delivery status unreadable ? no delivery record (delivery complete failed/blocked)"
 else
-log_test "Record post-delivery payment (POST /post-delivery/:id/payment, postDeliveryWorkflow.ts:128)"
-call POST "/post-delivery/$SHIPMENT_ID/payment" "$BANKS_TOKEN" "{
-    \"paymentAmount\": 275000,
-    \"paymentCurrency\": \"USD\",
-    \"swiftReference\": \"$SWIFT_REF\"
-}"
-check_success "Record post-delivery payment"
+    log_test "ECTA audit stays gated on canonical bank and NBE ledger actions"
+    call POST "/post-delivery/$SHIPMENT_ID/ecta-audit" "$ECTA_TOKEN" "{\"auditResult\":\"PASSED\",\"auditNotes\":\"Must wait for canonical payment and NBE settlement workflow\"}"
+    if [ "$RESP_CODE" -ge 400 ] && [[ "$(echo "$RESP_BODY" | jq -r '.error.message // empty')" == *"until"* ]]; then
+        log_pass "ECTA audit correctly waits for canonical bank and NBE actions (HTTP $RESP_CODE)"
+    else
+        log_fail "ECTA audit did not enforce canonical bank and NBE prerequisites (HTTP $RESP_CODE)"
+        log_info "Response: $RESP_BODY"
+    fi
 
-log_test "Record post-delivery forex repatriation (POST /post-delivery/:id/forex, postDeliveryWorkflow.ts:190)"
-call POST "/post-delivery/$SHIPMENT_ID/forex" "$BANKS_TOKEN" "{
-    \"forexAmount\": 110000,
-    \"forexRate\": 57.5
-}"
-check_success "Record post-delivery forex repatriation"
+    log_test "Close contract stays gated on the final audit"
+    call POST "/post-delivery/$SHIPMENT_ID/close-contract" "$ECTA_TOKEN" "{}"
+    if [ "$RESP_CODE" -ge 400 ] && [[ "$(echo "$RESP_BODY" | jq -r '.error.message // empty')" == *"incomplete steps"* ]]; then
+        log_pass "Contract close correctly refused while canonical workflow steps remain (HTTP $RESP_CODE)"
+    else
+        log_fail "Contract close did not enforce the canonical workflow gates (HTTP $RESP_CODE)"
+        log_info "Response: $RESP_BODY"
+    fi
 
-log_test "Record post-delivery LC settlement (POST /post-delivery/:id/lc-settlement, postDeliveryWorkflow.ts:250)"
-call POST "/post-delivery/$SHIPMENT_ID/lc-settlement" "$BANKS_TOKEN" "{
-    \"lcReference\": \"$LC_ID\"
-}"
-check_success "Record post-delivery LC settlement"
-
-log_test "ECTA post-delivery audit (POST /post-delivery/:id/ecta-audit, postDeliveryWorkflow.ts:308)"
-call POST "/post-delivery/$SHIPMENT_ID/ecta-audit" "$ECTA_TOKEN" "{
-    \"auditResult\": \"PASSED\",
-    \"auditNotes\": \"Missing-steps test audit: all post-delivery steps verified\"
-}"
-check_success "ECTA post-delivery audit"
-
-log_test "Close contract (POST /post-delivery/:id/close-contract, postDeliveryWorkflow.ts:368)"
-call POST "/post-delivery/$SHIPMENT_ID/close-contract" "$ECTA_TOKEN" "{}"
-CLOSE_SYNCED=$(echo "$RESP_BODY" | jq -r '.data.blockchainSynced // empty')
-if [ "$RESP_CODE" -ge 200 ] && [ "$RESP_CODE" -lt 300 ] && [ "$(echo "$RESP_BODY" | jq -r '.success // empty')" = "true" ]; then
-    log_pass "Close contract (blockchainSynced=$CLOSE_SYNCED — chain sync is best-effort per postDeliveryWorkflowService closeContract)"
-elif [[ "$(echo "$RESP_BODY" | jq -r '.error.message // empty')" == *"incomplete steps"* ]]; then
-    log_fail "Close contract refused: incomplete steps — see earlier phases (HTTP $RESP_CODE)"
-    log_info "Response: $RESP_BODY"
-else
-    log_fail "Close contract failed (HTTP $RESP_CODE)"
-    log_info "Response: $RESP_BODY"
+    log_test "Verify post-delivery status reads the canonical ledger mirror"
+    call GET "/post-delivery/$SHIPMENT_ID/status" "$ECTA_TOKEN"
+    OVERALL=$(echo "$RESP_BODY" | jq -r '.data.overallStatus // empty')
+    if [ "$RESP_CODE" -ge 200 ] && [ "$RESP_CODE" -lt 300 ] && [ "$(echo "$RESP_BODY" | jq -r '.success // empty')" = "true" ]; then
+        log_pass "Post-delivery status readable (overallStatus=${OVERALL:-unknown})"
+    else
+        log_fail "Post-delivery status unreadable (HTTP $RESP_CODE)"
+        log_info "Response: $RESP_BODY"
+    fi
 fi
-
-log_test "Verify post-delivery status (GET /post-delivery/:id/status, postDeliveryWorkflow.ts:58)"
-call GET "/post-delivery/$SHIPMENT_ID/status" "$ECTA_TOKEN"
-OVERALL=$(echo "$RESP_BODY" | jq -r '.data.overall_status // .data.overallStatus // empty')
-if [ "$RESP_CODE" -ge 200 ] && [ "$RESP_CODE" -lt 300 ] && [ "$(echo "$RESP_BODY" | jq -r '.success // empty')" = "true" ]; then
-    log_pass "Post-delivery status readable (overall_status=${OVERALL:-unknown})"
-else
-    log_fail "Post-delivery status unreadable (HTTP $RESP_CODE)"
-    log_info "Response: $RESP_BODY"
-fi
-fi
-
 ################################################################################
 echo "" | tee -a "$LOG_FILE"
 echo "================================" | tee -a "$LOG_FILE"

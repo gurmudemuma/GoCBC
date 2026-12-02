@@ -1336,81 +1336,15 @@ router.post('/resync',
  * POST /api/v1/customs/test-shipment-update/:shipmentId
  * Test endpoint to manually update shipment status to CUSTOMS_CLEARED
  */
-router.post('/test-shipment-update/:shipmentId',
-  authMiddleware,
-  requireRole('ADMIN'),
-  async (req: Request, res: Response) => {
-    try {
-      const { shipmentId } = req.params;
-      
-      logger.info(`[CUSTOMS TEST] Checking shipment ${shipmentId}...`);
-      
-      // Check if shipment exists
-      const shipment = await fabricService.getShipment(shipmentId);
-      
-      if (!shipment.success || !shipment.data) {
-        // Fail-honest status: a missing shipment is a 404, not a 200
-        // carrying success:false (previously indistinguishable from success
-        // to callers that only check the HTTP status).
-        return res.status(404).json({
-          success: false,
-          error: 'Shipment not found on blockchain',
-          shipmentId
-        });
-      }
-      
-      const currentStatus = shipment.data.status || shipment.data.Status;
-      logger.info(`[CUSTOMS TEST] Current status: ${currentStatus}`);
-      
-      // Update to CUSTOMS_CLEARED
-      const result = await fabricService.invokeChaincode('UpdateShipmentStatus', [
-        shipmentId,
-        'CUSTOMS_CLEARED'
-      ]);
-
-      // O-1: mirror the chain status move in Postgres. Test endpoint or
-      // not, the ledger status changed — the PG row must follow it.
-      // Best-effort: the mirror never fails this request.
-      if (result.success) {
-        await shipmentService.mirrorShipmentStatus(shipmentId, 'CUSTOMS_CLEARED');
-      }
-      // Audit: this inline chain move never called the audited
-      // customsService method, so it left no audit_trail row.
-      // Best-effort — a failed audit write must not fail the move.
-      await logAuditBestEffort(req, {
-        entityType: 'SHIPMENT',
-        entityId: shipmentId,
-        action: 'UPDATE_STATUS',
-        oldValue: currentStatus,
-        newValue: 'CUSTOMS_CLEARED',
-        blockchainTxId: result.txId || undefined,
-        metadata: { status: 'CUSTOMS_CLEARED', blockchainTxId: result.txId || null },
-      }, `shipment ${shipmentId} customs-clear (test endpoint)`);
-
-      
-      logger.info(`[CUSTOMS TEST] Update result:`, result);
-      
-      // Verify the update
-      const updatedShipment = await fabricService.getShipment(shipmentId);
-      const newStatus = updatedShipment.data?.status || updatedShipment.data?.Status;
-      
-      res.json({
-        success: true,
-        shipmentId,
-        oldStatus: currentStatus,
-        newStatus: newStatus,
-        updateResult: result
-      });
-      
-    } catch (error: any) {
-      logger.error('[CUSTOMS TEST] Error:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message,
-        stack: error.stack
-      });
-    }
-  }
+router.post('/test-shipment-update/:shipmentId', authMiddleware, requireRole('ADMIN'), (_req: Request, res: Response) =>
+  res.status(410).json({
+    success: false,
+    error: {
+      code: 'DEDICATED_CUSTOMS_ACTION_REQUIRED',
+      message: 'Direct shipment status overrides are disabled. Submit, clear, or reject the customs declaration so the linked shipment state and audit history advance together.',
+    },
+    timestamp: new Date().toISOString(),
+  })
 );
 
 /**

@@ -257,11 +257,10 @@ func (c *CoffeeContract) IssueCBEExportPermit(ctx contractapi.TransactionContext
 				if shipment.Status != "CREATED" && shipment.Status != "INSPECTION_COMPLETE" {
 					continue
 				}
-				if err := c.UpdateShipmentStatus(ctx, shipment.ShipmentID, "PERMIT_ISSUED"); err != nil {
-					fmt.Printf("IssueCBEExportPermit: WARNING: failed to update shipment %s to PERMIT_ISSUED: %v\n", shipment.ShipmentID, err)
-				} else {
-					fmt.Printf("IssueCBEExportPermit: Shipment %s status updated to PERMIT_ISSUED\n", shipment.ShipmentID)
+				if err := c.updateShipmentStatusInternal(ctx, shipment.ShipmentID, "PERMIT_ISSUED"); err != nil {
+					return fmt.Errorf("IssueCBEExportPermit: could not advance shipment %s to PERMIT_ISSUED: %w", shipment.ShipmentID, err)
 				}
+				fmt.Printf("IssueCBEExportPermit: Shipment %s status updated to PERMIT_ISSUED\n", shipment.ShipmentID)
 			}
 		}
 	}

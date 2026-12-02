@@ -114,10 +114,12 @@ import {
 import { NotificationDialog } from '@/components/common/NotificationDialog';
 import { useNotification } from '@/hooks/useNotification';
 import { extractTxId } from '@/utils/txId';
+import { viewDocument, downloadDocument } from '@/utils/documentHelpers';
 import { useTabFromQuery } from '@/hooks/useTabFromQuery';
 import { usePortalLiveRefresh, type LiveNotificationRow } from '@/utils/useLiveNotifications';
 import AuditTrailViewer from './AuditTrailViewer';
 import { DocumentValidationDialog } from './DocumentValidationDialog';
+import { DocumentUploadDialog } from './DocumentUploadDialog';
 import SWIFTMessagesViewWrapper from '@/components/exporter/SWIFTMessagesViewWrapper';
 import { DocumentManagementPanel } from '@/components/documents';
 import BlockchainSignatureVerification from '@/components/documents/BlockchainSignatureVerification';
@@ -160,6 +162,7 @@ interface ExportContract {
   rejectionDate?: string | null;
   rejectedBy?: string;
   paymentMethod?: string;
+  incoterm?: string;
   eudrRequired?: boolean;
   supersedesContractId?: string;
   registrationDate?: string;
@@ -308,7 +311,11 @@ interface ShipmentStatus {
   contractId: string;
   buyerId?: string;
   quantity: number;
+  origin?: string;
+  destination?: string;
   grade?: string;
+  icoNumber?: string;
+  channel?: string;
   // Shipment status — chaincode `coffee` v2.3 closed set
   // (main.go validShipmentStatuses): exactly these 19 values. The old
   // union listed DRAFT / REGISTERED / QUALITY_PENDING / QUALITY_APPROVED /
@@ -324,6 +331,7 @@ interface ShipmentStatus {
   billOfLading?: string;
   vesselName?: string;
   shippingLine?: string;
+  voyageNumber?: string;
   containerType?: 'DRY' | 'REEFER' | 'OPEN_TOP';
   departurePort?: string;
   destinationPort?: string;
@@ -331,6 +339,17 @@ interface ShipmentStatus {
   specialInstructions?: string;
   currentLocation?: string;
   estimatedArrival?: string;
+}
+
+interface ExporterEcxLot {
+  lotId: string;
+  ecxLotNumber: string;
+  exporterId: string;
+  contractId: string;
+  quantity: number;
+  origin: string;
+  grade: string;
+  status: string;
 }
 
 interface PaymentStatus {
@@ -347,29 +366,73 @@ interface PaymentStatus {
   // SWIFT_RECEIVED → SETTLED → CONFIRMED. The old union (RECEIVED /
   // SPLIT / RETENTION_CONVERTED / RELEASED / COMPLETED) was a phantom
   // machine — no payment ever has those statuses.
-  status: 'PENDING' | 'DOCUMENTS_SUBMITTED' | 'VERIFIED' | 'SWIFT_INITIATED' | 'SWIFT_RECEIVED' | 'SETTLED' | 'CONFIRMED';
+  status: 'PENDING' | 'DOCUMENTS_SUBMITTED' | 'VERIFIED' | 'REJECTED' | 'SWIFT_INITIATED' | 'SWIFT_RECEIVED' | 'SETTLED' | 'CONFIRMED';
+  /** True only when a bank rejected the submitted documents for correction. */
+  documentReviewRejected?: boolean;
+  DocumentReviewRejected?: boolean;
   // The chaincode payment's `status` IS the tracking machine, so this
   // mirrors it (populated from `status` in the loader).
   paymentTrackingStatus?: 'PENDING' | 'DOCUMENTS_SUBMITTED' | 'VERIFIED' | 'SWIFT_INITIATED' | 'SWIFT_RECEIVED' | 'SETTLED' | 'CONFIRMED';
   swiftReference?: string;
 }
 
+const PAYMENT_DOCUMENT_REQUIREMENTS = [
+  { type: 'COMMERCIAL_INVOICE', label: 'Commercial Invoice' },
+  { type: 'BILL_OF_LADING', label: 'Bill of Lading / Air Waybill' },
+  { type: 'PACKING_LIST', label: 'Packing List' },
+  { type: 'INSPECTION_CERTIFICATE', label: 'Inspection Certificate' },
+  { type: 'INSURANCE_CERTIFICATE', label: 'Insurance Certificate' },
+  { type: 'PHYTOSANITARY_CERTIFICATE', label: 'Phytosanitary Certificate' },
+  { type: 'CUSTOMS_DECLARATION', label: 'Customs Declaration / Clearance' },
+  { type: 'EXPORT_PERMIT', label: 'ECTA Export Permit' },
+  { type: 'CERTIFICATE_OF_ORIGIN', label: 'Certificate of Origin' },
+];
+
+const EU_DESTINATION_COUNTRIES = new Set([
+  'AUSTRIA', 'BELGIUM', 'BULGARIA', 'CROATIA', 'CYPRUS', 'CZECHIA', 'CZECH REPUBLIC',
+  'DENMARK', 'ESTONIA', 'FINLAND', 'FRANCE', 'GERMANY', 'GREECE', 'HUNGARY', 'IRELAND',
+  'ITALY', 'LATVIA', 'LITHUANIA', 'LUXEMBOURG', 'MALTA', 'NETHERLANDS', 'POLAND',
+  'PORTUGAL', 'ROMANIA', 'SLOVAKIA', 'SLOVENIA', 'SPAIN', 'SWEDEN',
+]);
+
+interface PaymentDocumentReviewRow {
+  documentId: string;
+  documentType: string;
+  fileName: string;
+  status: string;
+  entityType?: string;
+  eligible: boolean;
+  sourceType: 'FILE' | 'SYSTEM_RECORD';
+  recordSummary?: string;
+}
+
+const normalizePaymentDocumentType = (value: unknown) => {
+  const type = String(value || '').trim().toUpperCase().replace(/[\\s-]+/g, '_');
+  if (type === 'ICO_CERTIFICATE') return 'CERTIFICATE_OF_ORIGIN';
+  if (type === 'AIR_WAYBILL' || type === 'WAYBILL') return 'BILL_OF_LADING';
+  if (type === 'CUSTOMS_CLEARANCE_CERTIFICATE') return 'CUSTOMS_DECLARATION';
+  return type;
+};
+
 /**
  * Live-refresh relevance (2026-11-19): the exporter loads contracts,
  * LCs, forex, shipments, payments, permits and customs declarations,
- * so every workflow type that feeds one of those lists is relevant
- * (SWIFT rows are excluded — the exporter loads no SWIFT list).
+ * so every workflow type that feeds those views is relevant
+ * SWIFT response events also refresh the linked message view.
  */
 const EXPORTER_LIVE_TYPES = new Set([
   'contract_registered', 'contract_approved', 'contract_rejected', 'contract_resubmitted',
   'application_approved', 'application_rejected',
   'lc_issued', 'lc_approved', 'lc_rejected', 'lc_amended', 'lc_examined', 'lc_documents_rejected',
   'forex_allocated', 'forex_requested', 'forex_utilised',
-  'shipment_created', 'shipment_status_updated', 'shipment_delivered',
+  'shipment_created', 'shipment_status_updated', 'shipment_delivered', 'ecx_lot_released',
   'inspection_passed', 'inspection_failed', 'inspection_required', 'inspection_completed',
   'customs_submitted', 'customs_inspection_started', 'customs_rejected', 'customs_cleared',
   'permit_issued',
-  'payment_received', 'payment_settled', 'payment_released',
+  'payment_documents_submitted', 'payment_documents_verified', 'payment_documents_rejected',
+  'payment_swift_initiated', 'payment_swift_received',
+  'payment_received', 'payment_settled', 'payment_released', 'payment_confirmed',
+  'swift_buyer_bank_response_simulated',
   'repatriation_recorded',
 ]);
 
@@ -397,6 +460,8 @@ const ExporterPortal: React.FC = () => {
   const [allLCStatuses, setAllLCStatuses] = useState<LCStatus[]>([]);
   const [shipments, setShipments] = useState<ShipmentStatus[]>([]);
   const [allShipments, setAllShipments] = useState<ShipmentStatus[]>([]);
+  const [releasedEcxLots, setReleasedEcxLots] = useState<ExporterEcxLot[]>([]);
+  const [releasedEcxLotsLoadStatus, setReleasedEcxLotsLoadStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
   const [shippingBookings, setShippingBookings] = useState<any[]>([]);
   const [shippingBookingsLoaded, setShippingBookingsLoaded] = useState(false);
   const [payments, setPayments] = useState<PaymentStatus[]>([]);
@@ -424,6 +489,13 @@ const ExporterPortal: React.FC = () => {
   const [customsDeclarationDialogOpen, setCustomsDeclarationDialogOpen] = useState(false);
   const [bookShippingDialogOpen, setBookShippingDialogOpen] = useState(false);
   const [paymentSettlementDialogOpen, setPaymentSettlementDialogOpen] = useState(false);
+  const [paymentDocumentUploadOpen, setPaymentDocumentUploadOpen] = useState(false);
+  const [paymentDocumentUploadShipment, setPaymentDocumentUploadShipment] = useState<ShipmentStatus | null>(null);
+  const [paymentDocumentReviewOpen, setPaymentDocumentReviewOpen] = useState(false);
+  const [paymentDocumentReviewShipment, setPaymentDocumentReviewShipment] = useState<ShipmentStatus | null>(null);
+  const [paymentDocumentReviewDocuments, setPaymentDocumentReviewDocuments] = useState<PaymentDocumentReviewRow[]>([]);
+  const [paymentDocumentReviewMissing, setPaymentDocumentReviewMissing] = useState<string[]>([]);
+  const [isLoadingPaymentDocumentReview, setIsLoadingPaymentDocumentReview] = useState(false);
   const [postDeliveryDialogOpen, setPostDeliveryDialogOpen] = useState(false);
   const [lcRequestDialogOpen, setLcRequestDialogOpen] = useState(false);
   const [selectedContractForLC, setSelectedContractForLC] = useState<ExportContract | null>(null);
@@ -432,6 +504,10 @@ const ExporterPortal: React.FC = () => {
   const [selectedShipmentForDetail, setSelectedShipmentForDetail] = useState<any>(null);
   const [isRequestingLC, setIsRequestingLC] = useState(false);
   const [selectedShipmentForCustoms, setSelectedShipmentForCustoms] = useState<ShipmentStatus | null>(null);
+  const [customsInspection, setCustomsInspection] = useState<any | null>(null);
+  const [existingCustomsDocuments, setExistingCustomsDocuments] = useState<any[]>([]);
+  const [customsSourcesLoading, setCustomsSourcesLoading] = useState(false);
+  const [customsSourcesError, setCustomsSourcesError] = useState('');
   const [selectedShipmentForShipping, setSelectedShipmentForShipping] = useState<ShipmentStatus | null>(null);
   const [selectedShipmentForPayment, setSelectedShipmentForPayment] = useState<ShipmentStatus | null>(null);
   const [selectedShipmentForPostDelivery, setSelectedShipmentForPostDelivery] = useState<ShipmentStatus | null>(null);
@@ -440,7 +516,7 @@ const ExporterPortal: React.FC = () => {
   const [isLoadingShippingBooking, setIsLoadingShippingBooking] = useState(false);
   const [isLoadingPaymentDetails, setIsLoadingPaymentDetails] = useState(false);
   const [isInitiatingPayment, setIsInitiatingPayment] = useState(false);
-  const [isSubmittingLCDocuments, setIsSubmittingLCDocuments] = useState(false);
+  const [isSubmittingPaymentDocuments, setIsSubmittingPaymentDocuments] = useState(false);
   // Reports tab (tab 6) — controlled inputs for the real export endpoint
   const [reportStartDate, setReportStartDate] = useState('2026-01-01');
   const [reportEndDate, setReportEndDate] = useState('2026-12-31');
@@ -453,14 +529,16 @@ const ExporterPortal: React.FC = () => {
     eudrCompliant: true,
   });
   const [shippingForm, setShippingForm] = useState({
-    shippingLine: 'Maersk Line',
-    containerType: 'DRY',
-    portOfLoading: 'Djibouti Port',
+    shippingLine: '',
+    containerType: '',
+    portOfLoading: '',
     portOfDischarge: '',
     vesselName: '',
+    estimatedArrival: '',
     estimatedDeparture: '',
     specialInstructions: '',
   });
+  const [shippingBookingLoadError, setShippingBookingLoadError] = useState('');
   const [paymentForm, setPaymentForm] = useState({
     paymentMethod: 'LC',
     beneficiaryName: '',
@@ -587,10 +665,7 @@ const ExporterPortal: React.FC = () => {
       origin: prev.origin || contract.origin || contract.buyerCountry || '',
       destination: contract.buyerCountry,
       icoNumber: prev.icoNumber || generateICOReference(contract.contractId, profile?.exporterId),
-      // Leg2 #16: never auto-fill an ECX lot number — a generated
-      // ECX-… number names a lot that does not exist, and the API now
-      // rejects it (LOT_NOT_FOUND). The exporter must enter a real lot
-      // (graded and assigned to this contract).
+      ecxLotNumber: '', // Lot selections are loaded from the exporter-owned ECX records below.
     }));
     setSelectedShipmentForexRate(Number(forexRate) || 0);
   };
@@ -725,6 +800,7 @@ const ExporterPortal: React.FC = () => {
   const loadExporterData = async () => {
     console.log('[EXPORTER] 🚀 ========== LOADING ALL DATA FROM BLOCKCHAIN ========== ');
     setShippingBookingsLoaded(false);
+    setReleasedEcxLotsLoadStatus('loading');
     
     // Get user info from token
     const token = localStorage.getItem('authToken');
@@ -856,6 +932,7 @@ const ExporterPortal: React.FC = () => {
           rejectionDate: c.rejectionDate || c.RejectionDate || null,
           rejectedBy: c.rejectedBy || c.RejectedBy || '',
           paymentMethod: c.paymentMethod || c.PaymentMethod || 'LC',
+          incoterm: c.incoterm || c.Incoterm || c.incoTerm || c.deliveryTerms || c.delivery_terms || '',
           eudrRequired: c.eudrRequired ?? c.EUDRRequired ?? true,
           supersedesContractId: c.supersedesContractId || c.SupersedesContractId || '',
         };
@@ -1039,6 +1116,7 @@ const ExporterPortal: React.FC = () => {
             exporterId: s.exporterID || s.exporterId || s.ExporterID,
             buyerId: s.buyerID || s.buyerId || s.BuyerID,
             origin: s.origin || s.Origin,
+            destination: s.destination || s.Destination,
             quantity, // Properly parsed quantity
             grade: s.grade || s.Grade || s.coffeeGrade || s.CoffeeGrade,
             icoNumber: s.icoNumber || s.ICONumber,
@@ -1055,7 +1133,7 @@ const ExporterPortal: React.FC = () => {
             containerType: s.containerType || s.ContainerType || s.container_type,
             departurePort: s.departurePort || s.DeparturePort || s.portOfLoading || s.PortOfLoading || s.port_of_loading,
             destinationPort: s.destinationPort || s.DestinationPort || s.portOfDischarge || s.PortOfDischarge || s.port_of_discharge,
-            estimatedDeparture: s.estimatedDeparture || s.EstimatedDeparture || s.estimatedDepartureDate || s.EstimatedDepartureDate || s.estimated_departure || s.estimated_departure_date,
+            estimatedDeparture: s.estimatedDeparture || s.EstimatedDeparture || s.estimatedDepartureDate || s.EstimatedDepartureDate || s.departureFromAddis || s.DepartureFromAddis || s.estimated_departure || s.estimated_departure_date,
             specialInstructions: s.specialInstructions || s.SpecialInstructions || s.special_instructions,
             currentLocation: s.currentLocation || s.CurrentLocation,
             estimatedArrival: s.estimatedArrival || s.EstimatedArrival,
@@ -1081,6 +1159,36 @@ const ExporterPortal: React.FC = () => {
         
     } catch (error) {
       console.warn('Could not load shipments:', error);
+    }
+
+    // Load only this exporter's ECX lots (the API scopes exporter tokens).
+    // Released lots are selectable when registering the matching contract's
+    // shipment; the lot's real number, grade, origin and quantity are reused.
+    try {
+      if (!token) throw new Error('Authentication required to load ECX lots');
+      const ecxLotsResponse = await apiFetch('/ecx/lots', {
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
+      const ecxLotsResult = await ecxLotsResponse.json();
+      if (!ecxLotsResponse.ok || !ecxLotsResult.success || !Array.isArray(ecxLotsResult.data)) {
+        throw new Error(ecxLotsResult.error?.message || 'Failed to fetch ECX lots');
+      }
+      const mappedLots: ExporterEcxLot[] = ecxLotsResult.data.map((lot: any) => ({
+        lotId: String(lot.lotId || lot.LotID || lot.lot_id || ''),
+        ecxLotNumber: String(lot.ecxLotNumber || lot.ECXLotNumber || lot.lotNumber || lot.lot_number || ''),
+        exporterId: String(lot.exporterId || lot.ExporterID || lot.exporter_id || ''),
+        contractId: String(lot.contractId || lot.ContractID || lot.contract_id || ''),
+        quantity: Number(lot.quantity || lot.Quantity || 0),
+        origin: String(lot.origin || lot.Origin || ''),
+        grade: String(lot.grade || lot.Grade || ''),
+        status: String(lot.status || lot.Status || '').toUpperCase(),
+      }));
+      setReleasedEcxLots(mappedLots.filter((lot) => lot.status === 'RELEASED' && lot.ecxLotNumber));
+      setReleasedEcxLotsLoadStatus('loaded');
+    } catch (error) {
+      console.warn('[EXPORTER] Could not load released ECX lots:', error);
+      setReleasedEcxLots([]);
+      setReleasedEcxLotsLoadStatus('error');
     }
 
     // Freight bookings are the prerequisite for post-delivery payment.
@@ -1118,9 +1226,12 @@ const ExporterPortal: React.FC = () => {
         console.log('[EXPORTER] Payments API response:', paymentsResult);
         
         if (paymentsResult.success && paymentsResult.data) {
-          const myPayments = paymentsResult.data.filter((p: any) => 
-            (p.exporterId || p.ExporterID || p.exporterID) === currentExporterId
-          );
+          const myPayments = paymentsResult.data.filter((p: any) => {
+            const paymentExporterId = String(
+              p.exporterId || p.ExporterID || p.exporterID || p.ExporterId || p.exporter_id || ''
+            ).trim().toUpperCase();
+            return paymentExporterId === String(currentExporterId).trim().toUpperCase();
+          });
           console.log(`[EXPORTER] Filtered ${myPayments.length} payments for exporter ${currentExporterId}`);
           
           // Filter out incomplete Payments - only show payments with complete data
@@ -1149,7 +1260,9 @@ const ExporterPortal: React.FC = () => {
             // so populate paymentTrackingStatus from it (or from a PG row's
             // payment_tracking_status). The dashboard KPIs read this
             // field; without it Processing/Received/Settled were always 0.
-            const rawTracking = p.paymentTrackingStatus || p.payment_tracking_status || p.status || p.Status || 'PENDING';
+            const rawTracking = String(
+              p.paymentTrackingStatus || p.payment_tracking_status || p.status || p.Status || p.paymentStatus || p.payment_status || 'PENDING'
+            ).trim().toUpperCase();
             const trackingStatus = ['PENDING', 'DOCUMENTS_SUBMITTED', 'VERIFIED', 'SWIFT_INITIATED', 'SWIFT_RECEIVED', 'SETTLED', 'CONFIRMED'].includes(rawTracking) ? rawTracking : 'PENDING';
             return {
               paymentId: p.paymentID || p.paymentId,
@@ -1400,6 +1513,102 @@ const ExporterPortal: React.FC = () => {
           : item));
       }
     }));
+  };
+
+  const openCustomsDeclaration = (shipment: ShipmentStatus, contractOverride?: ExportContract) => {
+    const contract = contractOverride || contracts.find((item) => item.contractId === shipment.contractId);
+    setCustomsSourcesLoading(false);
+    setSelectedShipmentForCustoms(shipment);
+    setCustomsDocuments([]);
+    setExistingCustomsDocuments([]);
+    setCustomsInspection(null);
+    setCustomsSourcesError('');
+    setCustomsForm({
+      hsCode: '090111',
+      portOfExit: 'Djibouti Port',
+      customsValue: (() => {
+        const total = (contract as any)?.total_value ?? (contract as any)?.totalValue;
+        if (total != null && Number(total) > 0) return String(total);
+        const pricePerKg = Number((contract as any)?.pricePerKg);
+        if (Number.isFinite(pricePerKg) && pricePerKg > 0) return ((shipment.quantity || 0) * pricePerKg).toFixed(2);
+        return '';
+      })(),
+      additionalNotes: '',
+      eudrCompliant: true,
+    });
+    setCustomsDeclarationDialogOpen(true);
+
+    const token = localStorage.getItem('authToken');
+    if (!token) {
+      setCustomsSourcesError('Sign in again to load the inspection and shipment documents.');
+      return;
+    }
+
+    setCustomsSourcesLoading(true);
+    const headers = { Authorization: `Bearer ${token}` };
+    const shipmentId = encodeURIComponent(shipment.shipmentId);
+    const documentSources = [
+      { entityType: 'SHIPMENT', entityId: shipment.shipmentId },
+      { entityType: 'CUSTOMS_DECLARATION', entityId: shipment.shipmentId },
+      ...(contract?.contractId ? [{ entityType: 'CONTRACT', entityId: contract.contractId }] : []),
+    ];
+    void Promise.all([
+      Promise.all(documentSources.map(async (source) => {
+        const response = await apiFetch(`/documents/entity/${source.entityType}/${encodeURIComponent(source.entityId)}`, { headers });
+        const result = response.ok ? await response.json() : null;
+        return { response, result };
+      })),
+      apiFetch(`/quality/inspections/by-shipment/${shipmentId}`, { headers }).then(async (response) => ({
+        response,
+        result: response.ok ? await response.json() : null,
+      })),
+    ]).then(([documentResponses, inspectionsSource]) => {
+      const { response: inspectionsResponse, result: inspectionsResult } = inspectionsSource;
+      const sourceErrors: string[] = [];
+
+      const relevantTypes = new Set([
+        'EXPORT_PERMIT', 'PHYTOSANITARY_CERTIFICATE', 'CERTIFICATE_OF_ORIGIN', 'ICO_CERTIFICATE',
+        'QUALITY_CERTIFICATE', 'INSPECTION_CERTIFICATE', 'COMMERCIAL_INVOICE', 'PACKING_LIST',
+        'BILL_OF_LADING', 'INSURANCE_CERTIFICATE', 'EUDR_STATEMENT',
+      ]);
+      const documentRows = documentResponses.flatMap(({ response, result }) => {
+        if (!response.ok || !result?.success) {
+          sourceErrors.push(`Documents from one source could not be loaded (${response.status}).`);
+          return [];
+        }
+        return Array.isArray(result.data) ? result.data : [];
+      });
+      const normalizedDocuments = documentRows.flatMap((document: any) => {
+        const documentType = String(document.document_type || document.documentType || document.category || '')
+          .trim().toUpperCase().replace(/[\s-]+/g, '_');
+        if (!relevantTypes.has(documentType)) return [];
+        const documentId = document.document_id || document.documentId || document.id;
+        const name = document.file_name || document.fileName || document.name || 'Uploaded document';
+        return [{
+          documentId,
+          documentType,
+          name,
+          status: document.status || 'UPLOADED',
+          uploadedAt: document.uploaded_at || document.uploadedAt,
+        }];
+      });
+      setExistingCustomsDocuments(Array.from(new Map(
+        normalizedDocuments.map((document) => [document.documentId || `${document.documentType}:${document.name}`, document])
+      ).values()));
+
+      if (inspectionsResponse.ok && inspectionsResult?.success) {
+        const inspections = Array.isArray(inspectionsResult.data) ? inspectionsResult.data : [];
+        setCustomsInspection(inspections.find((item: any) =>
+          String(item.status || '').toUpperCase() === 'PERMIT_ISSUED'
+        ) || inspections[0] || null);
+      } else {
+        sourceErrors.push(`Quality inspection details could not be loaded (${inspectionsResponse.status}).`);
+      }
+      setCustomsSourcesError(sourceErrors.join(' '));
+    }).catch((error: any) => {
+      console.error('[EXPORTER] Failed to load customs supporting records:', error);
+      setCustomsSourcesError(error.message || 'Could not load existing customs supporting records.');
+    }).finally(() => setCustomsSourcesLoading(false));
   };
 
   const handleCreateContract = async () => {
@@ -1852,11 +2061,11 @@ const ExporterPortal: React.FC = () => {
       
       if (result.success) {
         showSuccess(
-          '🎉 Shipment Registered & Quality Inspection Requested',
+          '🎉 Shipment Registered',
           `Shipment ${shipmentId} has been registered on the blockchain.`,
-          `✅ Quality Inspection Request automatically sent to ECTA\n\n` +
+          `The shipment is now available in ECTA Quality Control. ECTA must schedule the quality inspection; no inspection request is created automatically.\n\n` +
           `What happens next:\n` +
-          `1. ECTA Q-Grader will schedule physical & cupping inspection (2-3 business days)\n` +
+          `1. ECTA officer schedules the physical and cupping inspection\n` +
           `2. Inspector evaluates: moisture content, defects, bean size, cupping score (SCA protocol)\n` +
           `3. If quality passes (Grade 1-5) → ECTA approves & issues Export Permit\n` +
           `4. You can then proceed to: Customs Declaration → Shipping → Payment Settlement\n\n` +
@@ -2096,6 +2305,16 @@ const ExporterPortal: React.FC = () => {
       return;
     }
 
+    if (!shippingForm.shippingLine || !shippingForm.containerType || !shippingForm.portOfLoading ||
+        !shippingForm.portOfDischarge || !shippingForm.estimatedDeparture) {
+      showWarning(
+        'Shipping Details Required',
+        'Complete the carrier, container, loading port, discharge port, and departure date fields.',
+        'Saved values are prefilled when available. Confirm missing details with the shipping line.'
+      );
+      return;
+    }
+
     setIsBookingShipping(true);
     try {
       const token = localStorage.getItem('authToken');
@@ -2113,6 +2332,11 @@ const ExporterPortal: React.FC = () => {
         showError('Invalid Departure Date', 'Enter a valid estimated departure date before booking.');
         return;
       }
+      const arrivalDate = shippingForm.estimatedArrival ? new Date(shippingForm.estimatedArrival) : null;
+      if (arrivalDate && (!Number.isFinite(arrivalDate.getTime()) || arrivalDate < departureDate)) {
+        showError('Invalid Arrival Date', 'Estimated arrival must be a valid date on or after departure.');
+        return;
+      }
       const response = await apiFetch('/shipping/bookings', {
         method: 'POST',
         headers: {
@@ -2123,12 +2347,12 @@ const ExporterPortal: React.FC = () => {
           shipmentID: selectedShipmentForShipping.shipmentId,
           exporterID: profile.exporterId,
           shippingLine: shippingForm.shippingLine,
-          vesselName: shippingForm.vesselName || 'TBD - Assigned by shipping line',
+          vesselName: shippingForm.vesselName || undefined,
           containerType: shippingForm.containerType,
           portOfLoading: shippingForm.portOfLoading,
           portOfDischarge: shippingForm.portOfDischarge,
           estimatedDepartureDate: shippingForm.estimatedDeparture,
-          estimatedArrivalDate: new Date(departureDate.getTime() + 15 * 24 * 60 * 60 * 1000).toISOString(),
+          estimatedArrivalDate: shippingForm.estimatedArrival || undefined,
           // The dialog's Special Instructions used to be dropped here —
           // the API now stores them (migration 081).
           specialInstructions: shippingForm.specialInstructions || undefined,
@@ -2148,7 +2372,9 @@ const ExporterPortal: React.FC = () => {
           (bookingId ? `Booking: ${bookingId}\n` : '') +
           `Shipping Line: ${shippingForm.shippingLine}\n` +
           `Port of Loading: ${shippingForm.portOfLoading}\n` +
-          `Estimated Departure: ${new Date(shippingForm.estimatedDeparture).toLocaleDateString()}\n\n` +
+          `Port of Discharge: ${shippingForm.portOfDischarge}\n` +
+          `Estimated Departure: ${new Date(shippingForm.estimatedDeparture).toLocaleDateString()}\n` +
+          (shippingForm.estimatedArrival ? `Estimated Arrival: ${new Date(shippingForm.estimatedArrival).toLocaleDateString()}\n\n` : '\n') +
           'What happens next:\n' +
           '• Container and bill of lading are issued by the shipping line\n' +
           '• This is a post-delivery booking: the shipment stays DELIVERED (booking no longer moves it to FREIGHT_BOOKED)\n' +
@@ -2158,11 +2384,12 @@ const ExporterPortal: React.FC = () => {
         setBookShippingDialogOpen(false);
         setSelectedShipmentForShipping(null);
         setShippingForm({
-          shippingLine: 'Maersk Line',
-          containerType: 'DRY',
-          portOfLoading: 'Djibouti Port',
+          shippingLine: '',
+          containerType: '',
+          portOfLoading: '',
           portOfDischarge: '',
           vesselName: '',
+          estimatedArrival: '',
           estimatedDeparture: '',
           specialInstructions: '',
         });
@@ -2339,98 +2566,213 @@ const ExporterPortal: React.FC = () => {
     }
   };
 
-  const handleSubmitLCDocuments = async (shipmentId: string, lcId: string, documentIds: string[]) => {
+  const getPaymentDocumentRequirementsForShipment = (
+    shipment: ShipmentStatus,
+  ): Array<{ type: string; label: string }> => {
+    const contract = contracts.find((item) => item.contractId === shipment.contractId);
+    const incoterm = String(contract?.incoterm || '').trim().toUpperCase();
+    const insuranceRequired = /\b(CIF|CIP)\b/.test(incoterm);
+    const requiredDocuments = PAYMENT_DOCUMENT_REQUIREMENTS.filter((requirement) =>
+      requirement.type !== 'INSURANCE_CERTIFICATE' || insuranceRequired
+    );
+    if (EU_DESTINATION_COUNTRIES.has(String(contract?.buyerCountry || '').trim().toUpperCase())) {
+      requiredDocuments.push({ type: 'EUDR_STATEMENT', label: 'EUDR Due Diligence Statement' });
+    }
+    return requiredDocuments;
+  };
+
+  const handleReviewPaymentDocumentsForShipment = async (shipment: ShipmentStatus) => {
+    const payment = getPaymentForShipment(shipment.shipmentId);
+    const paymentStatus = String(payment?.status || '').toUpperCase();
+    const rejectedForDocumentReview = paymentStatus === 'REJECTED' && Boolean(payment?.documentReviewRejected || payment?.DocumentReviewRejected);
+    if (!payment || (paymentStatus !== 'PENDING' && !rejectedForDocumentReview)) {
+      showError('Payment Not Awaiting Documents', 'Documents can be submitted when the payment is PENDING or corrected after a document-review rejection.');
+      return;
+    }
+
+    setIsLoadingPaymentDocumentReview(true);
     try {
       const token = localStorage.getItem('authToken');
       if (!token) {
         showError('Authentication Required', 'You are not authenticated', 'Please login again');
         return;
       }
-
-      console.log('[EXPORTER] Submitting LC documents:', { shipmentId, lcId, documentIds });
-
-      const response = await apiFetch(`/shipments/${shipmentId}/lc-documents`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          lcID: lcId,
-          documentIDs: documentIds
-        })
+      const headers = { Authorization: `Bearer ${token}` };
+      const declaration = declarationsByShipment.get(normalizeShipmentKey(shipment.shipmentId));
+      const declarationId = declaration?.declarationNumber || declaration?.declarationId || declaration?.declarationID;
+      const sourceRequests = [
+        apiFetch(`/documents/entity/SHIPMENT/${encodeURIComponent(shipment.shipmentId)}`, { headers }),
+        apiFetch(`/documents/entity/CONTRACT/${encodeURIComponent(shipment.contractId)}`, { headers }),
+        apiFetch(`/documents/entity/CUSTOMS_DECLARATION/${encodeURIComponent(shipment.shipmentId)}`, { headers }),
+        ...(declarationId
+          ? [apiFetch(`/documents/entity/CUSTOMS_DECLARATION/${encodeURIComponent(declarationId)}`, { headers })]
+          : []),
+      ];
+      const [responses, inspectionResponse] = await Promise.all([
+        Promise.all(sourceRequests),
+        apiFetch(`/quality/inspections/by-shipment/${encodeURIComponent(shipment.shipmentId)}`, { headers }),
+      ]);
+      if (responses.some((response) => !response.ok) || !inspectionResponse.ok) {
+        throw new Error('Could not fetch the linked files and issued inspection record. Refresh the portal and retry.');
+      }
+      const results = await Promise.all(responses.map((response) => response.json()));
+      const inspectionsResult = await inspectionResponse.json();
+      if (!inspectionsResult.success) {
+        throw new Error(inspectionsResult.error?.message || 'Could not fetch the quality inspection record.');
+      }
+      const rows = results.flatMap((result) => Array.isArray(result) ? result : (Array.isArray(result.data) ? result.data : []));
+      const docsById = new Map<string, any>();
+      rows.forEach((doc: any) => {
+        const documentId = String(doc.document_id || doc.documentId || doc.id || '').trim();
+        const documentType = normalizePaymentDocumentType(doc.document_type || doc.documentType || doc.type);
+        const status = String(doc.status || '').trim().toLowerCase();
+        if (documentId) {
+          docsById.set(documentId, {
+            documentId,
+            documentType,
+            fileName: String(doc.file_name || doc.fileName || doc.document_name || doc.name || documentId),
+            status,
+            entityType: String(doc.entity_type || doc.entityType || ''),
+            eligible: ['active', 'approved'].includes(status),
+            sourceType: 'FILE',
+          });
+        }
       });
 
-      const result = await response.json();
-      
-      if (result.success) {
-        showSuccess(
-          '📄 Documents Submitted Successfully',
-          `LC documents submitted for shipment ${shipmentId}`,
-          `Submitted ${documentIds.length} documents to bank for LC ${lcId}\n\n` +
-          'What happens next:\n' +
-          '• Bank reviews submitted documents against LC terms\n' +
-          '• Document verification (1-2 business days)\n' +
-          '• Payment release upon approval\n' +
-          '• Funds transfer to your account'
-        ,
-          extractTxId(result));
-        
-        loadExporterData();
-      } else {
-        showError('Submission Failed', result.error?.message || 'Failed to submit documents', 'Please try again');
-      }
-    } catch (error: any) {
-      console.error('Error submitting LC documents:', error);
-      showError(
-        'Network Error',
-        'Failed to submit documents',
-        error.message || 'Please check if the API server is running and try again'
+      // ECTA's issued inspection certificate is a workflow record, not a
+      // separately uploaded PDF. Include its existing certificate number
+      // as a reviewable system record tied to this shipment.
+      const inspectionRows = Array.isArray(inspectionsResult.data) ? inspectionsResult.data : [];
+      const hasEligibleDocumentType = (type: string) => Array.from(docsById.values()).some(
+        (document: any) => document.documentType === type && document.eligible
       );
+      inspectionRows.forEach((inspection: any) => {
+        const certificateNumber = String(inspection.certificateNo || inspection.certificationNumber || '').trim();
+        const status = String(inspection.status || '').trim().toUpperCase();
+        const issued = inspection.passed === true || ['INSPECTED', 'CERTIFICATE_ISSUED', 'PERMIT_ISSUED', 'COMPLETED'].includes(status);
+        if (certificateNumber && !docsById.has(certificateNumber) && !hasEligibleDocumentType('INSPECTION_CERTIFICATE')) {
+          docsById.set(certificateNumber, {
+            documentId: certificateNumber,
+            documentType: 'INSPECTION_CERTIFICATE',
+            fileName: 'ECTA Inspection Certificate ' + certificateNumber,
+            status: status || 'ISSUED',
+            entityType: 'ECTA Quality Record',
+            eligible: issued,
+            sourceType: 'SYSTEM_RECORD',
+            recordSummary: 'Inspection ' + String(inspection.inspectionID || '') + ' · ' + (status || 'Certificate issued'),
+          });
+        }
+        const permitNumber = String(inspection.exportPermitNo || '').trim();
+        if (permitNumber && !docsById.has(permitNumber) && !hasEligibleDocumentType('EXPORT_PERMIT')) {
+          docsById.set(permitNumber, {
+            documentId: permitNumber,
+            documentType: 'EXPORT_PERMIT',
+            fileName: 'ECTA Export Permit ' + permitNumber,
+            status: status || 'ISSUED',
+            entityType: 'ECTA Quality Record',
+            eligible: issued,
+            sourceType: 'SYSTEM_RECORD',
+            recordSummary: 'Inspection ' + String(inspection.inspectionID || '') + ' · ' + (status || 'Permit issued'),
+          });
+        }
+      });
+
+      // A cleared customs declaration is already the customs document of
+      // record. Reuse its declaration number instead of asking the exporter
+      // to upload a second copy of the same declaration.
+      if (declarationId && declaration && !hasEligibleDocumentType('CUSTOMS_DECLARATION')) {
+        const status = String(declaration.status || '').trim().toUpperCase();
+        const cleared = ['CLEARED', 'RELEASED'].includes(status);
+        if (!docsById.has(String(declarationId))) {
+          docsById.set(String(declarationId), {
+            documentId: String(declarationId),
+            documentType: 'CUSTOMS_DECLARATION',
+            fileName: 'Customs Declaration ' + String(declarationId),
+            status: status || 'UNKNOWN',
+            entityType: 'Customs Workflow Record',
+            eligible: cleared,
+            sourceType: 'SYSTEM_RECORD',
+            recordSummary: 'Customs declaration · ' + (status || 'Status unavailable'),
+          });
+        }
+      }
+      const docs = Array.from(docsById.values());
+      const availableTypes = new Set(docs.filter((doc: any) => doc.eligible).map((doc: any) => doc.documentType));
+      const missingDocuments = getPaymentDocumentRequirementsForShipment(shipment)
+        .filter((requirement) => !availableTypes.has(requirement.type))
+        .map((requirement) => requirement.type);
+
+      setPaymentDocumentReviewShipment(shipment);
+      setPaymentDocumentReviewDocuments(docs);
+      setPaymentDocumentReviewMissing(missingDocuments);
+      setPaymentDocumentReviewOpen(true);
+    } catch (error: any) {
+      console.error('Error loading payment documents for review:', error);
+      showError('Could Not Load Documents', error.message || 'Could not load the documents for review.');
+    } finally {
+      setIsLoadingPaymentDocumentReview(false);
     }
   };
 
-  // Real caller for POST /shipments/:shipmentId/lc-documents (0.2/Tier 1):
-  // the document IDs come from the shipment's uploaded documents
-  // (GET /documents/entity/SHIPMENT/:shipmentId) — never invented, and
-  // never submitted empty. Gated on an LC in ISSUED / FOREX_ALLOCATED,
-  // the only states chaincode SubmitLCDocuments accepts.
-  const handleSubmitLCDocumentsForShipment = async (shipment: { shipmentId: string; contractId: string }) => {
-    const lc = getLCForDocumentSubmission(shipment.contractId);
-    if (!lc) {
-      showError('LC Not Ready', 'LC documents can only be submitted while the LC is ISSUED or FOREX_ALLOCATED', 'Wait for the bank to issue the LC, then try again');
+  const handleConfirmPaymentDocumentSubmission = async () => {
+    const shipment = paymentDocumentReviewShipment;
+    if (!shipment) return;
+    const payment = getPaymentForShipment(shipment.shipmentId);
+    const paymentStatus = String(payment?.status || '').toUpperCase();
+    const rejectedForDocumentReview = paymentStatus === 'REJECTED' && Boolean(payment?.documentReviewRejected || payment?.DocumentReviewRejected);
+    if (!payment || (paymentStatus !== 'PENDING' && !rejectedForDocumentReview)) {
+      showError('Payment Not Awaiting Documents', 'This payment is no longer awaiting documents or a permitted correction. Refresh the portal before continuing.');
       return;
     }
-    setIsSubmittingLCDocuments(true);
+    const eligibleDocuments = paymentDocumentReviewDocuments.filter((document) => document.eligible);
+    if (paymentDocumentReviewMissing.length > 0 || eligibleDocuments.length === 0) return;
+
+    setIsSubmittingPaymentDocuments(true);
     try {
       const token = localStorage.getItem('authToken');
       if (!token) {
         showError('Authentication Required', 'You are not authenticated', 'Please login again');
         return;
       }
-      const response = await apiFetch(`/documents/entity/SHIPMENT/${encodeURIComponent(shipment.shipmentId)}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
+      const documentIds = eligibleDocuments.map((document) => document.documentId);
+      const response = await apiFetch('/payments/' + encodeURIComponent(payment.paymentId) + '/documents', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ documents: documentIds }),
       });
-      if (!response.ok) {
-        showError('Documents Unavailable', `Could not list documents for shipment ${shipment.shipmentId} (${response.status})`, 'Upload the LC documents first, then try again');
-        return;
-      }
       const result = await response.json();
-      const docs = Array.isArray(result) ? result : (result.data || []);
-      const documentIds = docs
-        .map((doc: any) => doc.document_id || doc.documentId || doc.id)
-        .filter(Boolean);
-      if (documentIds.length === 0) {
-        showError('No Documents To Submit', `No documents have been uploaded for shipment ${shipment.shipmentId} yet`, 'Upload the bill of lading, commercial invoice, packing list and other LC documents first, then submit them here');
+      if (!response.ok || !result.success) {
+        const missing = result.error?.missingDocuments;
+        if (Array.isArray(missing) && missing.length > 0) {
+          setPaymentDocumentReviewMissing(missing);
+          showError('Required Documents Missing', 'The server requires: ' + missing.join(', ') + '. Upload them, then review again.');
+        } else {
+          showError('Submission Failed', result.error?.message || 'Payment document submission failed', 'Review the linked files and try again.');
+        }
         return;
       }
-      await handleSubmitLCDocuments(shipment.shipmentId, lc.lcId, documentIds);
+
+      setPaymentDocumentReviewOpen(false);
+      showSuccess(
+        rejectedForDocumentReview ? 'Corrected Documents Resubmitted' : 'Documents Submitted to Bank',
+        'Submitted ' + documentIds.length + ' linked document(s) for payment ' + payment.paymentId + '.',
+        'The bank can now review the files. Payment status will update to DOCUMENTS_SUBMITTED.',
+        extractTxId(result)
+      );
+      await loadExporterData();
     } catch (error: any) {
-      console.error('Error listing shipment documents:', error);
-      showError('Network Error', 'Failed to list shipment documents', error.message || 'Please check if the API server is running and try again');
+      console.error('Error submitting payment documents:', error);
+      showError('Document Submission Failed', error.message || 'Could not submit payment documents.');
     } finally {
-      setIsSubmittingLCDocuments(false);
+      setIsSubmittingPaymentDocuments(false);
     }
+  };
+
+  const openPaymentDocumentUploadFromReview = () => {
+    if (!paymentDocumentReviewShipment) return;
+    setPaymentDocumentReviewOpen(false);
+    setPaymentDocumentUploadShipment(paymentDocumentReviewShipment);
+    setPaymentDocumentUploadOpen(true);
   };
 
   const handleRequestLC = async () => {
@@ -2538,7 +2880,7 @@ const ExporterPortal: React.FC = () => {
           `Your LC request for contract ${selectedContractForLC.contractId} has been submitted to ${lcData.advisingBank}.\n\n` +
           `What happens next:\n` +
           `1. Your bank (${lcData.advisingBank}) reviews the LC request (1-2 business days)\n` +
-          `2. Bank approves and issues LC (MT700 SWIFT message sent)\n` +
+          `2. Bank approves and issues the LC; its MT700 is sent through the bank’s SWIFT channel and recorded in this portal\n` +
           `3. Buyer's bank (${lcData.issuingBank}) confirms the LC\n` +
           `4. Bank allocates forex for the transaction\n` +
           `5. You can then proceed with shipment preparation\n\n` +
@@ -2693,12 +3035,13 @@ const ExporterPortal: React.FC = () => {
   const getPaymentForShipment = (shipmentId: string) =>
     payments.find((p) => p.shipmentId === shipmentId || p.paymentId === `PAY-${shipmentId}`);
 
-  // LC that can receive documents: chaincode SubmitLCDocuments requires
-  // the LC to be ISSUED or FOREX_ALLOCATED (banking.go:1512) and leaves
-  // the status unchanged.
-  const getLCForDocumentSubmission = (contractId: string) =>
-    lcStatuses.find((lc) => lc.contractId === contractId &&
-      ['ISSUED', 'FOREX_ALLOCATED'].includes(lc.status));
+  const getReleasedEcxLotsForContract = (contractId: string) =>
+    releasedEcxLots.filter((lot) => lot.contractId.trim().toLowerCase() === String(contractId || '').trim().toLowerCase());
+
+  const getShipmentGradeForEcxLot = (grade: string) => {
+    const gradeNumber = String(grade || '').match(/[1-5]/)?.[0];
+    return gradeNumber ? `Grade ${gradeNumber}` : String(grade || '');
+  };
 
   const hasActiveForexForContract = (contractId: string) =>
     forexStatuses.some((forex) => forex.contractId === contractId &&
@@ -2775,48 +3118,134 @@ const ExporterPortal: React.FC = () => {
   const openShippingBooking = async (shipment: ShipmentStatus) => {
     const contract = contracts.find((item) => item.contractId === shipment.contractId) as (ExportContract & Record<string, any>) | undefined;
     const shipmentData = shipment as ShipmentStatus & Record<string, any>;
-    const shippingLine = normalizeShippingLine(shipmentData.shippingLine) || 'Maersk Line';
+    const validContainerType = (value: unknown): '' | 'DRY' | 'REEFER' | 'OPEN_TOP' => {
+      const normalized = String(value || '').trim().toUpperCase();
+      if (normalized.includes('DRY')) return 'DRY';
+      if (normalized.includes('REEFER')) return 'REEFER';
+      if (normalized.includes('OPEN_TOP') || normalized.includes('OPEN TOP')) return 'OPEN_TOP';
+      return '';
+    };
 
     setSelectedShipmentForShipping(shipment);
+    setShippingBookingLoadError('');
+    setIsLoadingShippingBooking(false);
     setShippingForm({
-      shippingLine,
-      containerType: shipmentData.containerType || 'DRY',
-      portOfLoading: shipmentData.departurePort || contract?.portOfLoading || 'Djibouti Port',
-      portOfDischarge: shipmentData.destinationPort || contract?.portOfDestination || '',
+      shippingLine: normalizeShippingLine(shipmentData.shippingLine),
+      containerType: validContainerType(shipmentData.containerType),
+      portOfLoading: shipmentData.portOfLoading || shipmentData.departurePort || contract?.portOfLoading || '',
+      portOfDischarge: shipmentData.portOfDischarge || shipmentData.destinationPort || contract?.portOfDestination || '',
       vesselName: shipmentData.vesselName || '',
+      estimatedArrival: asDateInputValue(shipmentData.estimatedArrival),
       estimatedDeparture: asDateInputValue(shipmentData.estimatedDeparture),
       specialInstructions: shipmentData.specialInstructions || contract?.specialInstructions || '',
     });
     setBookShippingDialogOpen(true);
 
     const token = localStorage.getItem('authToken');
-    if (!token) return;
+    if (!token) {
+      setShippingBookingLoadError('Sign in again to load saved shipment and freight details.');
+      return;
+    }
 
     setIsLoadingShippingBooking(true);
     try {
-      const response = await apiFetch(`/shipping/bookings?shipmentId=${encodeURIComponent(shipment.shipmentId)}`, {
-        headers: { 'Authorization': `Bearer ${token}` },
-      });
-      const result = await response.json();
-      const existingBooking = (Array.isArray(result.data) ? result.data : []).find((booking: any) =>
-        normalizeShipmentKey(booking.shipmentId || booking.shipmentID) === normalizeShipmentKey(shipment.shipmentId)
+      const headers = { 'Authorization': `Bearer ${token}` };
+      const contractId = shipment.contractId || contract?.contractId || '';
+      const [shipmentResponse, shippingShipmentResponse, bookingResponse, contractResponse] = await Promise.all([
+        apiFetch(`/shipments/${encodeURIComponent(shipment.shipmentId)}?fresh=true`, { headers }),
+        apiFetch(`/shipping/shipments/${encodeURIComponent(shipment.shipmentId)}`, { headers }),
+        apiFetch(`/shipping/bookings?shipmentId=${encodeURIComponent(shipment.shipmentId)}`, { headers }),
+        contractId
+          ? apiFetch(`/contracts/${encodeURIComponent(contractId)}?fresh=true`, { headers })
+          : Promise.resolve(null),
+      ]);
+      const [shipmentResult, shippingShipmentResult, bookingResult, contractResult] = await Promise.all([
+        shipmentResponse.ok ? shipmentResponse.json() : Promise.resolve(null),
+        shippingShipmentResponse.ok ? shippingShipmentResponse.json() : Promise.resolve(null),
+        bookingResponse.ok ? bookingResponse.json() : Promise.resolve(null),
+        contractResponse?.ok ? contractResponse.json() : Promise.resolve(null),
+      ]);
+      const shipmentDetails = shipmentResult?.success ? shipmentResult.data || {} : {};
+      const shippingShipmentDetails = shippingShipmentResult?.success ? shippingShipmentResult.data || {} : {};
+      const contractDetails = contractResult?.success ? contractResult.data || {} : {};
+      const bookingRows = bookingResult?.success && Array.isArray(bookingResult.data) ? bookingResult.data : [];
+      const existingBooking = bookingRows.find((booking: any) =>
+        normalizeShipmentKey(booking.shipmentId || booking.shipmentID || booking.shipment_id) === normalizeShipmentKey(shipment.shipmentId)
+      ) || shippingBookings.find((booking: any) =>
+        normalizeShipmentKey(booking.shipmentId || booking.shipmentID || booking.shipment_id) === normalizeShipmentKey(shipment.shipmentId)
       );
-      if (!response.ok || !existingBooking) return;
+      const pickValue = (...values: unknown[]) => values.find((value) => value != null && String(value).trim() !== '');
+      const resolvedShippingLine = normalizeShippingLine(pickValue(
+        existingBooking?.carrier, existingBooking?.shippingLine, shipmentDetails.shippingLine,
+        shipmentDetails.ShippingLine, shipmentDetails.carrier, shipmentDetails.Carrier, shipmentDetails.shipping_line,
+        shippingShipmentDetails.carrier, shippingShipmentDetails.shippingLine,
+        shipmentData.shippingLine, shipmentData.carrier
+      ));
+      const resolvedContainerType = validContainerType(pickValue(
+        existingBooking?.containerType, shipmentDetails.containerType, shipmentDetails.ContainerType,
+        shipmentDetails.container_type, shipmentData.containerType
+      ));
+      const resolvedPortOfLoading = pickValue(
+        existingBooking?.origin, existingBooking?.portOfLoading, shipmentDetails.portOfLoading,
+        shipmentDetails.PortOfLoading, shipmentDetails.port_of_loading, shipmentDetails.departurePort,
+        shipmentDetails.DeparturePort,
+        shipmentData.portOfLoading, shipmentData.departurePort, contract?.portOfLoading
+      );
+      const resolvedPortOfDischarge = pickValue(
+        existingBooking?.destination, existingBooking?.portOfDischarge,
+        shipmentDetails.portOfDischarge, shipmentDetails.PortOfDischarge, shipmentDetails.port_of_discharge,
+        shipmentDetails.destinationPort, shipmentDetails.DestinationPort, shipmentDetails.destination_port,
+        shippingShipmentDetails.portOfDischarge, shippingShipmentDetails.PortOfDischarge,
+        shippingShipmentDetails.port_of_discharge, shippingShipmentDetails.destinationPort,
+        shippingShipmentDetails.DestinationPort, shippingShipmentDetails.destination_port,
+        shipmentData.portOfDischarge, shipmentData.destinationPort,
+        contractDetails.portOfDestination, contractDetails.PortOfDestination,
+        contractDetails.port_of_destination, contractDetails.portOfDischarge,
+        contractDetails.PortOfDischarge, contractDetails.port_of_discharge,
+        contract?.portOfDestination,
+        // Older shipping rows saved the actual discharge port in the
+        // generic `destination` field. Keep these country/destination
+        // values as last-resort sources after explicit port fields.
+        shipmentDetails.destination, shipmentDetails.Destination,
+        shipmentData.destination
+      );
+      const resolvedDeparture = pickValue(
+        existingBooking?.estimatedDeparture, shipmentDetails.estimatedDeparture,
+        shipmentDetails.EstimatedDeparture, shipmentDetails.estimatedDepartureDate,
+        shipmentDetails.EstimatedDepartureDate, shipmentDetails.departureFromAddis,
+        shipmentDetails.DepartureFromAddis, shippingShipmentDetails.estimatedDeparture,
+        shipmentDetails.estimated_departure,
+        shipmentDetails.estimated_departure_date,
+        shipmentData.estimatedDeparture
+      );
+      const resolvedArrival = pickValue(
+        existingBooking?.estimatedArrival, shipmentDetails.estimatedArrival,
+        shipmentDetails.EstimatedArrival, shipmentDetails.estimatedArrivalDate,
+        shipmentDetails.EstimatedArrivalDate, shipmentDetails.estimated_arrival,
+        shipmentDetails.estimated_arrival_date, shippingShipmentDetails.estimatedArrival,
+        shipmentData.estimatedArrival
+      );
 
       setShippingForm((current) => ({
         ...current,
-        shippingLine: normalizeShippingLine(existingBooking.carrier) || current.shippingLine,
-        containerType: ['DRY', 'REEFER', 'OPEN_TOP'].includes(String(existingBooking.containerType).toUpperCase())
-          ? String(existingBooking.containerType).toUpperCase() as 'DRY' | 'REEFER' | 'OPEN_TOP'
-          : current.containerType,
-        portOfLoading: existingBooking.origin || current.portOfLoading,
-        portOfDischarge: existingBooking.destination || current.portOfDischarge,
-        vesselName: existingBooking.vesselName || current.vesselName,
-        estimatedDeparture: asDateInputValue(existingBooking.estimatedDeparture) || current.estimatedDeparture,
-        specialInstructions: existingBooking.specialInstructions || current.specialInstructions,
+        shippingLine: resolvedShippingLine || normalizeShippingLine(shippingShipmentDetails.carrier) || current.shippingLine,
+        containerType: resolvedContainerType || current.containerType,
+        portOfLoading: String(resolvedPortOfLoading || current.portOfLoading),
+        portOfDischarge: String(resolvedPortOfDischarge || current.portOfDischarge),
+        vesselName: String(pickValue(existingBooking?.vesselName, shipmentDetails.vesselName, shipmentDetails.VesselName, shipmentDetails.vessel_name, shipmentData.vesselName) || current.vesselName),
+        estimatedDeparture: asDateInputValue(resolvedDeparture) || current.estimatedDeparture,
+        estimatedArrival: asDateInputValue(resolvedArrival) || current.estimatedArrival,
+        specialInstructions: String(pickValue(existingBooking?.specialInstructions, shipmentDetails.specialInstructions, shipmentDetails.special_instructions, shipmentData.specialInstructions, contract?.specialInstructions) || current.specialInstructions),
       }));
+      const shipmentDetailsLoaded = shipmentResponse.ok && Boolean(shipmentResult?.success);
+      const shippingShipmentLoaded = shippingShipmentResponse.ok && Boolean(shippingShipmentResult?.success);
+      const bookingDetailsLoaded = bookingResponse.ok && Boolean(bookingResult?.success);
+      if (!shipmentDetailsLoaded && !shippingShipmentLoaded && !bookingDetailsLoaded) {
+        setShippingBookingLoadError('Could not fetch saved shipment or booking details. Enter the actual carrier-confirmed values before booking.');
+      }
     } catch (error) {
       console.warn('[EXPORTER] Could not load saved shipping booking details:', error);
+      setShippingBookingLoadError('Could not fetch saved shipment or booking details. Enter the actual carrier-confirmed values before booking.');
     } finally {
       setIsLoadingShippingBooking(false);
     }
@@ -2875,9 +3304,12 @@ const ExporterPortal: React.FC = () => {
     }
   };
 
-  const canSubmitLCDocuments = (shipment: { shipmentId: string; contractId: string; _isPending?: boolean } | null | undefined) => {
+  const canSubmitPaymentDocuments = (shipment: { shipmentId: string; contractId: string; _isPending?: boolean } | null | undefined) => {
     if (!shipment) return false;
-    return !shipment._isPending && !!getLCForDocumentSubmission(shipment.contractId);
+    const payment = getPaymentForShipment(shipment.shipmentId);
+    const status = String(payment?.status || '').toUpperCase();
+    const rejectedForDocumentReview = status === 'REJECTED' && Boolean(payment?.documentReviewRejected || payment?.DocumentReviewRejected);
+    return !shipment._isPending && (status === 'PENDING' || rejectedForDocumentReview);
   };
 
   // Reports tab (tab 6): download the real export report as CSV.
@@ -2987,10 +3419,14 @@ const ExporterPortal: React.FC = () => {
     const customsCleared = shipments.filter(s => isShipmentCustomsCleared(s)).length;
     
     // Payment statuses
-    const paymentsPending = payments.filter(p => p.status === 'PENDING').length;
-    const paymentsProcessing = payments.filter(p => ['DOCUMENTS_SUBMITTED', 'VERIFIED', 'SWIFT_INITIATED'].includes(p.paymentTrackingStatus ?? '')).length;
-    const paymentsReceived = payments.filter(p => p.paymentTrackingStatus === 'SWIFT_RECEIVED').length;
-    const paymentsSettled = payments.filter(p => p.paymentTrackingStatus === 'SETTLED').length;
+    const getPaymentTrackingStatus = (payment: PaymentStatus) =>
+      String(payment.paymentTrackingStatus || payment.status || '').trim().toUpperCase();
+    const paymentsPending = payments.filter(p => getPaymentTrackingStatus(p) === 'PENDING').length;
+    const paymentsProcessing = payments.filter(p => ['DOCUMENTS_SUBMITTED', 'VERIFIED', 'SWIFT_INITIATED'].includes(getPaymentTrackingStatus(p))).length;
+    // Receipt remains complete after the ledger advances to settlement;
+    // CONFIRMED is NBE's final confirmation of that settled payment.
+    const paymentsReceived = payments.filter(p => ['SWIFT_RECEIVED', 'SETTLED', 'CONFIRMED'].includes(getPaymentTrackingStatus(p))).length;
+    const paymentsSettled = payments.filter(p => ['SETTLED', 'CONFIRMED'].includes(getPaymentTrackingStatus(p))).length;
     
     // Reports/analytics
     const totalExportValue = contracts.reduce((sum, c) => sum + (c.totalValue || 0), 0);
@@ -3481,18 +3917,16 @@ const ExporterPortal: React.FC = () => {
               </Tooltip>
             )}
 
-            {/* Tier 1: submit the shipment's uploaded documents to the
-                bank for the LC (POST /shipments/:id/lc-documents). Only
-                while the LC is ISSUED or FOREX_ALLOCATED. */}
-            {canSubmitLCDocuments(shipment) && (
-              <Tooltip title="Submit LC Documents to Bank">
+            {/* Submit the linked payment's documents after payment initiation. */}
+            {canSubmitPaymentDocuments(shipment) && (
+              <Tooltip title={String(getPaymentForShipment(shipment.shipmentId)?.status || '').toUpperCase() === 'REJECTED' ? 'Correct and resubmit the rejected payment documents' : 'Review required documents before submission'}>
                 <IconButton
                   size="small"
                   color="secondary"
-                  disabled={isSubmittingLCDocuments}
-                  onClick={() => handleSubmitLCDocumentsForShipment(shipment)}
+                  disabled={isLoadingPaymentDocumentReview || isSubmittingPaymentDocuments}
+                  onClick={() => handleReviewPaymentDocumentsForShipment(shipment)}
                 >
-                  <Description />
+                  {isLoadingPaymentDocumentReview ? <HourglassEmpty /> : <Description />}
                 </IconButton>
               </Tooltip>
             )}
@@ -3517,30 +3951,7 @@ const ExporterPortal: React.FC = () => {
                 <IconButton
                   size="small"
                   color="success"
-                  onClick={() => {
-                    setSelectedShipmentForCustoms(shipment);
-                    setCustomsDocuments([]);
-                    const selectedContract = contracts.find(c => c.contractId === shipment.contractId);
-                    setCustomsForm({
-                      hsCode: '090111',
-                      portOfExit: 'Djibouti Port',
-                      // Leg2 #9: the customs value is the contract's total
-                      // value, else quantity × the contract's pricePerKg
-                      // (real contract data). The old `|| 9.25` invented
-                      // a price when the contract had none — leave it
-                      // blank instead; submit requires a value.
-                      customsValue: (() => {
-                        const total = (selectedContract as any)?.total_value ?? (selectedContract as any)?.totalValue;
-                        if (total != null && Number(total) > 0) return String(total);
-                        const ppk = Number((selectedContract as any)?.pricePerKg);
-                        if (Number.isFinite(ppk) && ppk > 0) return ((shipment.quantity || 0) * ppk).toFixed(2);
-                        return '';
-                      })(),
-                      additionalNotes: '',
-                      eudrCompliant: true,
-                    });
-                    setCustomsDeclarationDialogOpen(true);
-                  }}
+                  onClick={() => openCustomsDeclaration(shipment)}
                 >
                   <Assignment />
                 </IconButton>
@@ -5516,28 +5927,7 @@ const ExporterPortal: React.FC = () => {
                             <PrimaryButton brand='EXPORTER'
                               size="small"
                               startIcon={<Upload />}
-                              onClick={() => {
-                                setSelectedShipmentForCustoms(params.row.shipment);
-                                setCustomsDocuments([]);
-                                setCustomsForm({
-                                  hsCode: '090111',
-                                  portOfExit: 'Djibouti Port',
-                                  // Leg2 #9: contract total value, else
-                                  // quantity × contract pricePerKg; never
-                                  // an invented $9.25/kg (blank when the
-                                  // contract carries no price).
-                                  customsValue: (() => {
-                                    const total = (params.row.contract as any)?.total_value ?? (params.row.contract as any)?.totalValue;
-                                    if (total != null && Number(total) > 0) return String(total);
-                                    const ppk = Number((params.row.contract as any)?.pricePerKg);
-                                    if (Number.isFinite(ppk) && ppk > 0) return ((params.row.quantity || 0) * ppk).toFixed(2);
-                                    return '';
-                                  })(),
-                                  additionalNotes: '',
-                                  eudrCompliant: true,
-                                });
-                                setCustomsDeclarationDialogOpen(true);
-                              }}
+                              onClick={() => openCustomsDeclaration(params.row.shipment, params.row.contract)}
                               sx={{ fontSize: '0.8rem' }}
                             >
                               Declare
@@ -5606,6 +5996,7 @@ const ExporterPortal: React.FC = () => {
         <SWIFTMessagesViewWrapper 
           lcStatuses={lcStatuses}
           exporterId={profile?.exporterId}
+          onRefresh={loadExporterData}
         />
       </PortalTabPanel>
 
@@ -6792,10 +7183,10 @@ This contract is registered with ECTA and approved by NBE.
                       <PortalField
                         fullWidth
                         label="Payment Method"
-                        value="LC"
+                        value={contract?.paymentMethod || 'N/A'}
                         disabled
                         size="small"
-                        helperText="Letter of Credit"
+                        helperText={contract?.paymentMethod ? 'From approved contract' : 'Not recorded on the contract'}
                       />
                     </Grid>
                     <Grid item xs={12} sm={6}>
@@ -6812,7 +7203,7 @@ This contract is registered with ECTA and approved by NBE.
                       <PortalField
                         fullWidth
                         label="Contract Status"
-                        value="Approved"
+                        value={contract?.status || 'N/A'}
                         disabled
                         size="small"
                         InputProps={{
@@ -6834,7 +7225,7 @@ This contract is registered with ECTA and approved by NBE.
                       <PortalField
                         fullWidth
                         label="Origin"
-                        value="Yirgacheffe"
+                        value={selectedShipmentForCustoms.origin || contract?.origin || 'N/A'}
                         disabled
                         size="small"
                       />
@@ -6843,7 +7234,7 @@ This contract is registered with ECTA and approved by NBE.
                       <PortalField
                         fullWidth
                         label="Grade"
-                        value={selectedShipmentForCustoms.grade || 'Grade 1'}
+                        value={customsInspection?.grade || selectedShipmentForCustoms.grade || 'N/A'}
                         disabled
                         size="small"
                       />
@@ -6852,7 +7243,7 @@ This contract is registered with ECTA and approved by NBE.
                       <PortalField
                         fullWidth
                         label="ICO Number"
-                        value="ET-2105-34593"
+                        value={selectedShipmentForCustoms.icoNumber || 'N/A'}
                         disabled
                         size="small"
                       />
@@ -6861,7 +7252,7 @@ This contract is registered with ECTA and approved by NBE.
                       <PortalField
                         fullWidth
                         label="Channel"
-                        value="Direct Export"
+                        value={selectedShipmentForCustoms.channel || 'N/A'}
                         disabled
                         size="small"
                       />
@@ -6870,6 +7261,47 @@ This contract is registered with ECTA and approved by NBE.
                 );
               })()}
             </Paper>
+
+            {customsSourcesLoading && (
+              <Alert severity="info" sx={{ mb: 2 }}>Loading ECTA inspection details and documents linked to this shipment, declaration, and contract…</Alert>
+            )}
+            {customsSourcesError && (
+              <Alert severity="warning" sx={{ mb: 2 }}>{customsSourcesError}</Alert>
+            )}
+            {customsInspection && (
+              <Paper elevation={1} sx={{ p: 2, mb: 3, border: '1px solid #d8c5e8' }}>
+                <Typography variant="subtitle1" fontWeight={700} gutterBottom>ECTA Quality Inspection & Export Permit</Typography>
+                <Grid container spacing={1.5}>
+                  {[
+                    ['Inspection ID', customsInspection.inspectionID],
+                    ['Status', customsInspection.status],
+                    ['Quality Grade', customsInspection.grade],
+                    ['Cupping Grade', customsInspection.cupQuality],
+                    ['Total Score', customsInspection.overall],
+                    ['Classification', customsInspection.classification],
+                    ['Certificate Number', customsInspection.certificateNo || customsInspection.certificationNumber],
+                    ['Export Permit Number', customsInspection.exportPermitNo],
+                    ['Inspector', customsInspection.inspectorName || customsInspection.inspectorID],
+                    ['Inspection Date', customsInspection.inspectionDate ? new Date(customsInspection.inspectionDate).toLocaleDateString() : ''],
+                  ].filter(([, value]) => value != null && String(value).trim() !== '').map(([label, value]) => (
+                    <Grid item xs={12} sm={6} key={label as string}>
+                      <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
+                      <Typography variant="body2" fontWeight={600}>{String(value)}</Typography>
+                    </Grid>
+                  ))}
+                </Grid>
+                {!customsInspection.exportPermitNo && String(customsInspection.status || '').toUpperCase() === 'PERMIT_ISSUED' && (
+                  <Typography variant="caption" color="warning.main" display="block" sx={{ mt: 1 }}>
+                    ECTA marked the permit as issued, but no permit number is present in the inspection record.
+                  </Typography>
+                )}
+              </Paper>
+            )}
+            {!customsSourcesLoading && !customsSourcesError && !customsInspection && (
+              <Alert severity="warning" sx={{ mb: 2 }}>
+                No ECTA inspection record was found for shipment {selectedShipmentForCustoms.shipmentId}. Check that the inspection is linked to this exact shipment ID.
+              </Alert>
+            )}
 
             <Alert severity="warning" sx={{ mb: 3 }}>
               <Typography variant="body2" fontWeight="bold" gutterBottom>
@@ -6900,8 +7332,24 @@ This contract is registered with ECTA and approved by NBE.
                 Supporting Documents
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                Choose each document beside its name. It uploads to this shipment as soon as you select it.
+                Existing documents linked to this shipment, declaration, or contract are listed first. Upload any required documents that are still missing; new files are linked to this shipment immediately.
               </Typography>
+              {existingCustomsDocuments.length > 0 ? (
+                <Alert severity="success" sx={{ mb: 2 }}>
+                  <Typography variant="body2" fontWeight={600} gutterBottom>
+                    {existingCustomsDocuments.length} existing shipment document(s) loaded
+                  </Typography>
+                  {existingCustomsDocuments.map((document, index) => (
+                    <Typography key={document.documentId || `${document.name}-${index}`} variant="caption" display="block">
+                      {String(document.documentType).replace(/_/g, ' ')} — {document.name} ({String(document.status).replace(/_/g, ' ')})
+                    </Typography>
+                  ))}
+                </Alert>
+              ) : !customsSourcesLoading && !customsSourcesError && (
+                <Alert severity="info" sx={{ mb: 2 }}>
+                  No supporting files were found for this shipment, declaration, or contract. The inspection and permit numbers above are system records; upload the permit file and other required documents here if they are not already available as files.
+                </Alert>
+              )}
               {[
                 { value: 'COMMERCIAL_INVOICE', label: 'Commercial Invoice' },
                 { value: 'PACKING_LIST', label: 'Packing List' },
@@ -6912,6 +7360,7 @@ This contract is registered with ECTA and approved by NBE.
                 { value: 'EUDR_STATEMENT', label: 'EUDR Due Diligence Statement' },
               ].map((documentType) => {
                 const documentsForType = customsDocuments.filter((doc) => doc.documentType === documentType.value);
+                const existingDocumentsForType = existingCustomsDocuments.filter((doc) => doc.documentType === documentType.value);
                 return (
                   <Box key={documentType.value} sx={{ p: 1.5, mb: 1, bgcolor: 'white', borderRadius: 1, border: '1px solid #e0e0e0' }}>
                     <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
@@ -6927,6 +7376,14 @@ This contract is registered with ECTA and approved by NBE.
                         />
                       </SecondaryButton>
                     </Box>
+                    {existingDocumentsForType.map((doc, index) => (
+                      <Box key={doc.documentId || `${doc.name}-${index}`} sx={{ mt: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <Description fontSize="small" color="success" />
+                        <Typography variant="caption" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {doc.name} · already on file
+                        </Typography>
+                      </Box>
+                    ))}
                     {documentsForType.map((doc) => (
                       <Box key={doc.localId} sx={{ mt: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
                         <Description fontSize="small" sx={{ color: doc.status === 'success' ? 'success.main' : doc.status === 'error' ? 'error.main' : 'text.disabled' }} />
@@ -6961,6 +7418,7 @@ This contract is registered with ECTA and approved by NBE.
       onClose={() => {
         setBookShippingDialogOpen(false);
         setSelectedShipmentForShipping(null);
+        setShippingBookingLoadError('');
       }}
       maxWidth="md"
     
@@ -6970,13 +7428,14 @@ This contract is registered with ECTA and approved by NBE.
         <GhostButton brand='EXPORTER' onClick={() => {
           setBookShippingDialogOpen(false);
           setSelectedShipmentForShipping(null);
+          setShippingBookingLoadError('');
         }}>
           Cancel
         </GhostButton>
         <AnimatedButton
           variant="contained"
           brandColor={brandPrimary}
-          disabled={isBookingShipping || isLoadingShippingBooking || !shippingForm.portOfDischarge || !shippingForm.estimatedDeparture}
+          disabled={isBookingShipping || isLoadingShippingBooking || !shippingForm.shippingLine || !shippingForm.containerType || !shippingForm.portOfLoading || !shippingForm.portOfDischarge || !shippingForm.estimatedDeparture}
           loading={isBookingShipping}
           loadingLabel="Booking…"
           ledgerWrite
@@ -7009,6 +7468,9 @@ This contract is registered with ECTA and approved by NBE.
                 Fetching saved shipping details for this shipment…
               </Alert>
             )}
+            {shippingBookingLoadError && (
+              <Alert severity="warning" sx={{ mb: 2 }}>{shippingBookingLoadError}</Alert>
+            )}
 
             <Grid container spacing={2}>
               <Grid item xs={12} sm={6}>
@@ -7020,6 +7482,7 @@ This contract is registered with ECTA and approved by NBE.
                     disabled={isLoadingShippingBooking}
                     onChange={(e) => setShippingForm({ ...shippingForm, shippingLine: e.target.value })}
                   >
+                    <MenuItem value=""><em>Select shipping line</em></MenuItem>
                     <MenuItem value="Maersk Line">Maersk Line</MenuItem>
                     <MenuItem value="MSC">Mediterranean Shipping Company (MSC)</MenuItem>
                     <MenuItem value="CMA CGM">CMA CGM</MenuItem>
@@ -7037,6 +7500,7 @@ This contract is registered with ECTA and approved by NBE.
                     disabled={isLoadingShippingBooking}
                     onChange={(e) => setShippingForm({ ...shippingForm, containerType: e.target.value })}
                   >
+                    <MenuItem value=""><em>Select container type</em></MenuItem>
                     <MenuItem value="DRY">Dry Container (20ft/40ft)</MenuItem>
                     <MenuItem value="REEFER">Refrigerated Container</MenuItem>
                     <MenuItem value="OPEN_TOP">Open Top Container</MenuItem>
@@ -7051,9 +7515,10 @@ This contract is registered with ECTA and approved by NBE.
                   fullWidth
                   label="Port of Loading"
                   value={shippingForm.portOfLoading}
+                  required
                   disabled={isLoadingShippingBooking}
                   onChange={(e) => setShippingForm({ ...shippingForm, portOfLoading: e.target.value })}
-                  helperText="Ethiopian coffee typically ships from Djibouti"
+                  helperText={shippingForm.portOfLoading ? 'Loaded from saved shipment or contract details' : 'Enter the actual port of loading'}
                 />
               </Grid>
               <Grid item xs={12} sm={6}>
@@ -7064,7 +7529,7 @@ This contract is registered with ECTA and approved by NBE.
                   value={shippingForm.portOfDischarge}
                   disabled={isLoadingShippingBooking}
                   onChange={(e) => setShippingForm({ ...shippingForm, portOfDischarge: e.target.value })}
-                  helperText={shippingForm.portOfDischarge ? "Destination port loaded from shipment, contract, or saved booking" : "No destination port is saved yet; enter the actual port in the buyer's country"}
+                  helperText={shippingForm.portOfDischarge ? "Loaded from saved shipment, contract, or booking details" : `Enter the actual destination port${contracts.find((item) => item.contractId === selectedShipmentForShipping?.contractId)?.buyerCountry ? ` in ${contracts.find((item) => item.contractId === selectedShipmentForShipping?.contractId)?.buyerCountry}` : ''}`}
                 />
               </Grid>
               <Grid item xs={12} sm={6}>
@@ -7075,6 +7540,18 @@ This contract is registered with ECTA and approved by NBE.
                   disabled={isLoadingShippingBooking}
                   onChange={(e) => setShippingForm({ ...shippingForm, vesselName: e.target.value })}
                   helperText="Will be assigned by shipping line if not specified"
+                />
+              </Grid>
+              <Grid item xs={12} sm={6}>
+                <PortalField
+                  fullWidth
+                  type="date"
+                  label="Estimated Arrival Date (Optional)"
+                  value={shippingForm.estimatedArrival}
+                  disabled={isLoadingShippingBooking}
+                  onChange={(e) => setShippingForm({ ...shippingForm, estimatedArrival: e.target.value })}
+                  InputLabelProps={{ shrink: true }}
+                  helperText={shippingForm.estimatedArrival ? 'Loaded from saved shipment or booking details' : 'Leave blank if the carrier has not confirmed an arrival date'}
                 />
               </Grid>
               <Grid item xs={12} sm={6}>
@@ -7347,19 +7824,12 @@ This contract is registered with ECTA and approved by NBE.
                     <Typography variant="body2">
                       <strong>Required Documents (must be submitted to bank):</strong>
                       <br />
-                      ✅ Bill of Lading (B/L)
+                      {PAYMENT_DOCUMENT_REQUIREMENTS.map((requirement) => requirement.label).join(' · ')}
+                      {EU_DESTINATION_COUNTRIES.has(String(contracts.find((item) => item.contractId === selectedShipmentForPayment.contractId)?.buyerCountry || '').trim().toUpperCase())
+                        ? ' · EUDR Due Diligence Statement'
+                        : ''}
                       <br />
-                      ✅ Commercial Invoice
-                      <br />
-                      ✅ Packing List
-                      <br />
-                      ✅ ECTA Export Permit
-                      <br />
-                      ✅ ICO Certificate of Origin
-                      <br />
-                      ✅ Insurance Certificate
-                      <br />
-                      ✅ Customs Clearance Certificate
+                      Upload these files to this shipment. Required types are checked before submission to the bank.
                     </Typography>
                   </Alert>
 
@@ -7599,14 +8069,18 @@ This contract is registered with ECTA and approved by NBE.
                 label="Origin Region"
                 onChange={(e) => setNewShipment({...newShipment, origin: e.target.value})}
               >
-                <MenuItem value="Yirgacheffe">Yirgacheffe</MenuItem>
+              <MenuItem value="Yirgacheffe">Yirgacheffe</MenuItem>
+              <MenuItem value="Gedeo">Gedeo</MenuItem>
                 <MenuItem value="Sidamo">Sidamo</MenuItem>
                 <MenuItem value="Guji">Guji</MenuItem>
                 <MenuItem value="Limu">Limu</MenuItem>
-                <MenuItem value="Harrar">Harrar</MenuItem>
+              <MenuItem value="Harar">Harar</MenuItem>
+              <MenuItem value="Harrar">Harrar</MenuItem>
+              <MenuItem value="West Hararghe">West Hararghe</MenuItem>
                 <MenuItem value="Jimma">Jimma</MenuItem>
                 <MenuItem value="Kaffa">Kaffa</MenuItem>
                 <MenuItem value="Illubabor">Illubabor</MenuItem>
+              <MenuItem value="Bench Sheko">Bench Sheko</MenuItem>
               </Select>
             </FormControl>
           </Grid>
@@ -7648,20 +8122,54 @@ This contract is registered with ECTA and approved by NBE.
           </Grid>
 
           <Grid item xs={12} sm={6}>
-            <PortalField
-              fullWidth
-              label="ECX Lot Number"
-              value={newShipment.ecxLotNumber}
-              onChange={(e) => setNewShipment({...newShipment, ecxLotNumber: e.target.value})}
-              required={shipmentFieldValidation.ecxLotRequired}
-              placeholder="ECX-2026-XXXXX"
-              helperText={
-                shipmentFieldValidation.ecxLotRequired
-                  ? 'Warehouse receipt lot number from ECX — required for ECX channel shipments.'
-                  : 'Only required when exporting through ECX.'
-              }
-              disabled={!shipmentFieldValidation.ecxLotRequired}
-            />
+            {shipmentFieldValidation.ecxLotRequired ? (
+              <FormControl fullWidth required>
+                <InputLabel>Released ECX Lot</InputLabel>
+                <Select
+                  value={newShipment.ecxLotNumber}
+                  label="Released ECX Lot"
+                  disabled={releasedEcxLotsLoadStatus !== 'loaded' || !newShipment.contractId || getReleasedEcxLotsForContract(newShipment.contractId).length === 0}
+                  onChange={(e) => {
+                    const lot = getReleasedEcxLotsForContract(newShipment.contractId)
+                      .find((item) => item.ecxLotNumber === e.target.value);
+                    if (!lot) return;
+                    setNewShipment((current) => ({
+                      ...current,
+                      ecxLotNumber: lot.ecxLotNumber,
+                      quantity: lot.quantity > 0 ? String(lot.quantity) : current.quantity,
+                      origin: lot.origin || current.origin,
+                      grade: getShipmentGradeForEcxLot(lot.grade) || current.grade,
+                    }));
+                  }}
+                >
+                  {getReleasedEcxLotsForContract(newShipment.contractId).map((lot) => (
+                    <MenuItem key={lot.lotId || lot.ecxLotNumber} value={lot.ecxLotNumber}>
+                      {lot.ecxLotNumber} — {lot.quantity.toLocaleString()} kg — {getShipmentGradeForEcxLot(lot.grade) || 'Grade pending'} — {lot.origin || 'Origin pending'}
+                    </MenuItem>
+                  ))}
+                </Select>
+                <FormHelperText>
+                  {releasedEcxLotsLoadStatus === 'loading'
+                    ? 'Loading your released ECX lots…'
+                    : releasedEcxLotsLoadStatus === 'error'
+                      ? 'Released ECX lot data could not be loaded. Refresh the portal and try again.'
+                      : !newShipment.contractId
+                        ? 'Select the contract assigned to your ECX lot first.'
+                        : getReleasedEcxLotsForContract(newShipment.contractId).length === 0
+                          ? 'No released ECX lot is assigned to this contract yet. ECX must assign and release the lot first.'
+                          : 'Selecting a lot fills its receipt number, quantity, grade and origin.'}
+                </FormHelperText>
+              </FormControl>
+            ) : (
+              <PortalField
+                fullWidth
+                label="ECX Lot Number"
+                value={newShipment.ecxLotNumber}
+                required={false}
+                helperText="Only required when exporting through ECX."
+                disabled
+              />
+            )}
           </Grid>
 
           {shipmentFieldValidation.unionApprovalRequired && (
@@ -7868,10 +8376,10 @@ This contract is registered with ECTA and approved by NBE.
                 Book Freight · Step 10
               </PrimaryButton>
             )}
-            {selectedShipmentForDetail.status === 'DELIVERED' && !shippingBookingsLoaded && (
+            {selectedShipmentForDetail && selectedShipmentForDetail.status === 'DELIVERED' && !shippingBookingsLoaded && (
               <Chip label="Checking freight booking" size="small" variant="outlined" sx={{ alignSelf: 'center' }} />
             )}
-            {selectedShipmentForDetail.status === 'DELIVERED' && getFreightBookingForShipment(selectedShipmentForDetail.shipmentId) && (
+            {selectedShipmentForDetail && selectedShipmentForDetail.status === 'DELIVERED' && getFreightBookingForShipment(selectedShipmentForDetail.shipmentId) && (
               <Chip
                 label={`Freight booked${getFreightBookingForShipment(selectedShipmentForDetail.shipmentId).bookingId ? ` · ${getFreightBookingForShipment(selectedShipmentForDetail.shipmentId).bookingId}` : ''}`}
                 size="small"
@@ -7891,7 +8399,7 @@ This contract is registered with ECTA and approved by NBE.
                 Initiate Payment · Step 11
               </PrimaryButton>
             )}
-            {selectedShipmentForDetail.status === 'DELIVERED' &&
+            {selectedShipmentForDetail && selectedShipmentForDetail.status === 'DELIVERED' &&
               hasPaymentBankingPrerequisites(selectedShipmentForDetail) &&
               !getFreightBookingForShipment(selectedShipmentForDetail.shipmentId) && (
                 <Tooltip title={shippingBookingsLoaded ? "Complete Book Freight · Step 10 first" : "Freight booking status is unavailable. Refresh the portal to continue."}>
@@ -7903,14 +8411,14 @@ This contract is registered with ECTA and approved by NBE.
                 </Tooltip>
               )
             }
-            {canSubmitLCDocuments(selectedShipmentForDetail) && (
+            {canSubmitPaymentDocuments(selectedShipmentForDetail) && (
               <SecondaryButton brand='EXPORTER'
                 size="small"
                 startIcon={<Description />}
-                disabled={isSubmittingLCDocuments}
-                onClick={() => handleSubmitLCDocumentsForShipment(selectedShipmentForDetail)}
+                disabled={isLoadingPaymentDocumentReview || isSubmittingPaymentDocuments}
+                onClick={() => handleReviewPaymentDocumentsForShipment(selectedShipmentForDetail)}
               >
-                Submit LC Documents
+                {String(getPaymentForShipment(selectedShipmentForDetail.shipmentId)?.status || '').toUpperCase() === 'REJECTED' ? 'Correct & Resubmit Documents' : 'Review Payment Documents'}
               </SecondaryButton>
             )}
             <SecondaryButton brand='EXPORTER'
@@ -8248,6 +8756,177 @@ This contract is registered with ECTA and approved by NBE.
           );
         })()}
       </PortalDialog>
+      <PortalDialog
+        brand="EXPORTER"
+        open={paymentDocumentReviewOpen}
+        onClose={() => setPaymentDocumentReviewOpen(false)}
+        maxWidth="md"
+        title="Review Payment Documents"
+        subtitle={paymentDocumentReviewShipment ? 'Shipment ' + paymentDocumentReviewShipment.shipmentId : undefined}
+        icon={<Description color="secondary" />}
+        actions={(
+          <>
+            <GhostButton brand="EXPORTER" onClick={() => setPaymentDocumentReviewOpen(false)}>
+              Close
+            </GhostButton>
+            {paymentDocumentReviewMissing.length > 0 && (
+              <SecondaryButton brand="EXPORTER" onClick={openPaymentDocumentUploadFromReview}>
+                Upload Missing Documents
+              </SecondaryButton>
+            )}
+            <PrimaryButton
+              brand="EXPORTER"
+              startIcon={<CheckCircle />}
+              loading={isSubmittingPaymentDocuments}
+              loadingLabel="Submitting…"
+              disabled={paymentDocumentReviewMissing.length > 0 || !paymentDocumentReviewDocuments.some((document) => document.eligible)}
+              onClick={handleConfirmPaymentDocumentSubmission}
+            >
+              Confirm &amp; Submit to Bank
+            </PrimaryButton>
+          </>
+        )}
+      >
+        {paymentDocumentReviewShipment && (() => {
+          const requirements = getPaymentDocumentRequirementsForShipment(paymentDocumentReviewShipment);
+          const eligibleDocuments = paymentDocumentReviewDocuments.filter((document) => document.eligible);
+          const excludedDocuments = paymentDocumentReviewDocuments.filter((document) => !document.eligible);
+          const availableTypes = new Set(eligibleDocuments.map((document) => document.documentType));
+          return (
+            <Stack spacing={2}>
+              <Alert severity={paymentDocumentReviewMissing.length > 0 ? 'warning' : 'success'}>
+                {paymentDocumentReviewMissing.length > 0
+                  ? 'Review the available files below. Missing required files must be uploaded before submission.'
+                  : 'Required documents are present. Check the attached files before confirming submission.'}
+              </Alert>
+              {paymentDocumentReviewMissing.some((type) => ['EXPORT_PERMIT', 'INSPECTION_CERTIFICATE'].includes(type)) && (
+                <Alert severity="info">
+                  ECTA-issued inspection certificates and permits are checked against their official quality records. If one is still missing, its record may not be issued for this shipment yet.
+                </Alert>
+              )}
+
+              <Box>
+                <Typography variant="subtitle1" fontWeight={700} gutterBottom>
+                  Required Document Checklist
+                </Typography>
+                <Grid container spacing={1}>
+                  {requirements.map((requirement) => {
+                    const count = paymentDocumentReviewDocuments.filter((document) => document.documentType === requirement.type).length;
+                    const missing = !availableTypes.has(requirement.type);
+                    return (
+                      <Grid item xs={12} sm={6} key={requirement.type}>
+                        <Paper variant="outlined" sx={{ p: 1.25, display: 'flex', alignItems: 'center', gap: 1 }}>
+                          {missing ? <Warning color="warning" fontSize="small" /> : <CheckCircle color="success" fontSize="small" />}
+                          <Typography variant="body2" sx={{ flex: 1 }}>{requirement.label}</Typography>
+                          <Chip
+                            size="small"
+                            color={missing ? 'warning' : 'success'}
+                            label={missing ? 'Missing' : 'Ready (' + count + ')'}
+                          />
+                        </Paper>
+                      </Grid>
+                    );
+                  })}
+                </Grid>
+              </Box>
+
+              <Divider />
+
+              <Box>
+                <Typography variant="subtitle1" fontWeight={700} gutterBottom>
+                  Linked Documents &amp; Records ({paymentDocumentReviewDocuments.length}) · {eligibleDocuments.length} ready to submit
+                </Typography>
+                {excludedDocuments.length > 0 && (
+                  <Alert severity="info" sx={{ mb: 1.5 }}>
+                    {excludedDocuments.length} linked file(s) or workflow record(s) are shown below but are not eligible for submission. Review their status and details.
+                  </Alert>
+                )}
+                {paymentDocumentReviewDocuments.length === 0 ? (
+                  <Alert severity="info">No files or issued workflow records are linked to this shipment yet.</Alert>
+                ) : (
+                  <Stack spacing={1}>
+                    {paymentDocumentReviewDocuments.map((document) => (
+                      <Paper key={document.documentId} variant="outlined" sx={{ p: 1.25 }}>
+                        <Stack direction="row" spacing={1.5} alignItems="center">
+                          <Description color="action" />
+                          <Box sx={{ flex: 1, minWidth: 0 }}>
+                            <Typography variant="body2" fontWeight={600} noWrap title={document.fileName}>
+                              {document.fileName}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              {(document.documentType || 'Uncategorized').replace(/_/g, ' ')} · {document.entityType || 'Linked record'} · ID {document.documentId}
+                            </Typography>
+                            {document.recordSummary && (
+                              <Typography variant="caption" color="text.secondary" display="block">
+                                {document.recordSummary}
+                              </Typography>
+                            )}
+                          </Box>
+                          <Chip
+                            size="small"
+                            color={document.eligible ? 'success' : 'warning'}
+                            label={document.eligible ? 'Ready to submit' : 'Status: ' + (document.status || 'unknown')}
+                          />
+                          {document.sourceType === 'FILE' && (
+                            <>
+                              <Tooltip title="Preview file">
+                                <IconButton
+                                  aria-label={'Preview ' + document.fileName}
+                                  onClick={() => viewDocument(document.documentId)}
+                                  size="small"
+                                >
+                                  <Visibility fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                              <Tooltip title="Download file">
+                                <IconButton
+                                  aria-label={'Download ' + document.fileName}
+                                  onClick={() => downloadDocument(document.documentId)}
+                                  size="small"
+                                >
+                                  <Download fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                            </>
+                          )}
+                        </Stack>
+                      </Paper>
+                    ))}
+                  </Stack>
+                )}
+              </Box>
+            </Stack>
+          );
+        })()}
+      </PortalDialog>
+
+      <DocumentUploadDialog
+        open={paymentDocumentUploadOpen}
+        entityType="SHIPMENT"
+        entityId={paymentDocumentUploadShipment?.shipmentId}
+        onClose={() => {
+          setPaymentDocumentUploadOpen(false);
+          setPaymentDocumentUploadShipment(null);
+        }}
+        onUploadComplete={(uploadedDocuments) => {
+          const shipmentToReview = paymentDocumentUploadShipment;
+          setPaymentDocumentUploadOpen(false);
+          setPaymentDocumentUploadShipment(null);
+          showSuccess(
+            'Documents Uploaded',
+            `${uploadedDocuments.length} file(s) linked to the shipment.`,
+            'The review checklist will refresh so you can inspect the files before submitting.'
+          );
+          if (shipmentToReview) {
+            void (async () => {
+              await loadExporterData();
+              await handleReviewPaymentDocumentsForShipment(shipmentToReview);
+            })();
+          } else {
+            loadExporterData();
+          }
+        }}
+      />
     </ThemeProvider>
   );
 };

@@ -1227,28 +1227,36 @@ router.get('/:shipmentID',
         // entry before get() runs, so a cache hit is `source:"cache"`
         // and only a real ledger fetch is `source:"blockchain"` (see
         // contracts.ts GET — same fix).
-        const servedFromCache = blockchainCache.peek(CacheKeys.shipment(shipmentID));
-        shipmentData = await blockchainCache.get(
-          CacheKeys.shipment(shipmentID),
-          async () => {
-            const result = await fabricService.getShipment(shipmentID);
-            if (result.success) {
-              const data = result.data;
-              // Handle null values
-              if (data) {
-                if (data.ecxLots === null || data.ecxLots === undefined) {
-                  data.ecxLots = [];
-                }
-                if (data.documents === null || data.documents === undefined) {
-                  data.documents = [];
-                }
+        // Workflow dialogs that prefill data entered by another portal
+        // can request a fresh ledger read. Cache invalidation is local to
+        // one API process, so a load-balanced request may otherwise see a
+        // different process's five-minute-old shipment record.
+        const forceFresh = String(req.query.fresh || '').toLowerCase() === 'true';
+        const servedFromCache = !forceFresh && blockchainCache.peek(CacheKeys.shipment(shipmentID));
+        const fetchShipmentFromLedger = async () => {
+          const result = await fabricService.getShipment(shipmentID);
+          if (result.success) {
+            const data = result.data;
+            // Handle null values
+            if (data) {
+              if (data.ecxLots === null || data.ecxLots === undefined) {
+                data.ecxLots = [];
               }
-              return data;
+              if (data.documents === null || data.documents === undefined) {
+                data.documents = [];
+              }
             }
-            throw new Error('Shipment not found on blockchain');
-          },
-          5 * 60 * 1000 // 5 minute cache
-        );
+            return data;
+          }
+          throw new Error('Shipment not found on blockchain');
+        };
+        shipmentData = forceFresh
+          ? await fetchShipmentFromLedger()
+          : await blockchainCache.get(
+              CacheKeys.shipment(shipmentID),
+              fetchShipmentFromLedger,
+              5 * 60 * 1000 // 5 minute cache
+            );
 
         source = servedFromCache ? 'cache' : 'blockchain';
       } catch (blockchainError: any) {
@@ -1369,115 +1377,16 @@ router.get('/:shipmentID',
  * (fabricService.updateShipmentStatus is just invokeChaincode
  * ('UpdateShipmentStatus', …) — the two chain paths were identical.)
  */
-async function updateShipmentStatusHandler(req: Request, res: Response) {
-  try {
-    const { shipmentID } = req.params;
-    const { status, location, updatedBy } = req.body;
-    const user = (req as any).user;
-
-    // Get current shipment status for validation
-    const shipmentData = await fabricService.getShipment(shipmentID);
-    if (!shipmentData.success) {
-      return res.status(404).json({
-        success: false,
-        error: { code: 'NOT_FOUND', message: 'Shipment not found' },
-        timestamp: new Date().toISOString(),
-      });
-    }
-
-    const currentStatus = shipmentData.data?.status || shipmentData.data?.Status || 'CREATED';
-
-    // Validate status transition
-    const isValid = statusManager.validateTransition('SHIPMENT', currentStatus, status);
-    if (!isValid) {
-      return res.status(400).json({
-        success: false,
-        error: {
-          code: 'INVALID_TRANSITION',
-          message: `Cannot update shipment: Invalid status transition from ${currentStatus} to ${status}`,
-          allowedStatuses: statusManager.getNextStatuses('SHIPMENT', currentStatus),
-        },
-        timestamp: new Date().toISOString(),
-      });
-    }
-
-    const result = await fabricService.updateShipmentStatus(shipmentID, status);
-
-    if (!result.success) {
-      return res.status(400).json({
-        success: false,
-        error: {
-          code: 'UPDATE_FAILED',
-          message: result.error || 'Failed to update shipment status',
-        },
-        timestamp: new Date().toISOString(),
-      });
-    }
-
-    // Update status with cascading effects
-    await statusManager.updateEntityStatus('SHIPMENT', shipmentID, currentStatus, status);
-
-    // Record status history (the POST route's contribution — the PUT
-    // route never wrote it, so UI-driven status changes left no trail).
-    try {
-      await postgresDb.run(
-        `INSERT INTO shipment_status_history (
-          shipment_id, status, location, updated_by, blockchain_tx_id
-        ) VALUES ($1, $2, $3, $4, $5)`,
-        [shipmentID, status, location || null, updatedBy || user?.username || 'system', result.txId || null]
-      );
-    } catch (historyError: any) {
-      logger.warn(`[SHIPMENTS] Could not record status history for ${shipmentID}:`, historyError.message);
-    }
-
-    // Mirror into Postgres (the old PUT handler only updated the chain)
-    await mirrorShipmentStatusPG(shipmentID, status);
-    // Audit: this inline chain move never called the audited
-    // shipmentService method, so it left no audit_trail row.
-    // Best-effort — a failed audit write must not fail the move.
-    await logAuditBestEffort(req, {
-      entityType: 'SHIPMENT',
-      entityId: shipmentID,
-      action: 'UPDATE_STATUS',
-      oldValue: currentStatus,
-      newValue: status,
-      blockchainTxId: result.txId || undefined,
-      metadata: { status, blockchainTxId: result.txId || null },
-    }, `shipment ${shipmentID} status ${currentStatus} -> ${status}`);
-
-
-    logger.info(`Shipment status updated successfully: ${shipmentID} - ${currentStatus} → ${status}`);
-    // In-app notification (persisted feed + live WS broadcast). This
-    // handler serves both PUT and POST /:shipmentID/status, so one hook
-    // covers every generic status change.
-    await notificationService.emitWorkflowEvent({
-      type: 'shipment_status_updated',
-      title: `Shipment ${shipmentID} is now ${status}`,
-      message: `Shipment ${shipmentID} status changed from ${currentStatus} to ${status}.`,
-      entityType: 'shipment', entityId: shipmentID, severity: 'info',
-      roles: ['SHIPPING'],
-      actionUrl: '/portals/exporter?tab=shipments',
-      actionUrls: { SHIPPING: '/portals/shipping?tab=shipments' },
-    });
-    return res.json({
-      success: true,
-      data: { shipmentID, status, blockchain_tx_id: result.txId || null },
-      txId: result.txId,
-      timestamp: new Date().toISOString(),
-    });
-  } catch (error) {
-    logger.error('Error updating shipment status:', error);
-    return res.status(500).json({
-      success: false,
-      error: {
-        code: 'INTERNAL_ERROR',
-        message: 'Internal server error',
-      },
-      timestamp: new Date().toISOString(),
-    });
-  }
+async function updateShipmentStatusHandler(_req: Request, res: Response) {
+  return res.status(410).json({
+    success: false,
+    error: {
+      code: 'DEDICATED_SHIPMENT_ACTION_REQUIRED',
+      message: 'Shipment states cannot be changed through a generic status update. Use the action for the current step so its required records and audit history are created.',
+    },
+    timestamp: new Date().toISOString(),
+  });
 }
-
 router.put('/:shipmentID/status',
   authMiddleware,
   requireRole('SHIPPING', 'SHIPPING_ADMIN', 'EXPORTER', 'CUSTOMS', 'CUSTOMS_ADMIN', 'ECTA', 'ECTA_ADMIN'),
@@ -1593,8 +1502,8 @@ router.patch('/:shipmentID/buyer',
  * @swagger
  * /api/v1/shipments/{shipmentID}/reconcile-status:
  *   post:
- *     summary: Reconcile shipment status between database and blockchain
- *     description: Forces blockchain status to match the expected workflow state. Admin use only.
+ *     summary: Reconcile the PostgreSQL shipment mirror from Fabric
+ *     description: Reads the canonical lifecycle state from Fabric and mirrors it to PostgreSQL. This endpoint does not write to the ledger.
  *     tags: [Shipments]
  *     parameters:
  *       - in: path
@@ -1603,111 +1512,74 @@ router.patch('/:shipmentID/buyer',
  *         schema:
  *           type: string
  *         description: Shipment ID
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               targetStatus:
- *                 type: string
- *                 description: The status to set on blockchain
- *                 example: CUSTOMS_CLEARED
  *     responses:
  *       200:
- *         description: Status reconciled successfully
+ *         description: PostgreSQL mirror reconciled from Fabric
  *       400:
  *         description: Invalid request
+ *       502:
+ *         description: Ledger status could not be read
  *       500:
  *         description: Internal server error
  */
 router.post('/:shipmentID/reconcile-status',
   requireRole('ECTA', 'ECTA_ADMIN'),
-  [
-    param('shipmentID').notEmpty().withMessage('Shipment ID is required'),
-    body('targetStatus').notEmpty().withMessage('Target status is required'),
-  ],
+  [param('shipmentID').notEmpty().withMessage('Shipment ID is required')],
   validateRequest,
   async (req, res) => {
     try {
       const { shipmentID } = req.params;
-      const { targetStatus } = req.body;
-
-      logger.info(`🔄 Reconciling shipment status: ${shipmentID} → ${targetStatus}`);
-
-      // Get current blockchain status
       const shipmentData = await fabricService.getShipment(shipmentID);
-      if (!shipmentData.success) {
+      if (!shipmentData.success || !shipmentData.data) {
         return res.status(404).json({
           success: false,
-          error: { code: 'NOT_FOUND', message: 'Shipment not found' },
+          error: { code: 'NOT_FOUND', message: 'Shipment not found on the ledger' },
           timestamp: new Date().toISOString(),
         });
       }
 
-      const currentStatus = shipmentData.data?.status || shipmentData.data?.Status;
-      logger.info(`Current blockchain status: ${currentStatus} → Target: ${targetStatus}`);
-
-      // Force update status on blockchain (admin override)
-      await fabricService.connectAsOrg('ECTAMSP');
-      
-      const result = await fabricService.invokeChaincode('UpdateShipmentStatus', [
-        shipmentID,
-        targetStatus
-      ]);
-
-      if (result.success) {
-        await mirrorShipmentStatusPG(shipmentID, targetStatus);
-        logger.info(`✅ Status reconciled: ${shipmentID} ${currentStatus} → ${targetStatus}`);
-        // Audit: this inline chain move never called the audited
-        // shipmentService method, so it left no audit_trail row.
-        // Best-effort — a failed audit write must not fail the move.
-        await logAuditBestEffort(req, {
-          entityType: 'SHIPMENT',
-          entityId: shipmentID,
-          action: 'RECONCILE_STATUS',
-          oldValue: currentStatus,
-          newValue: targetStatus,
-          blockchainTxId: result.txId || undefined,
-          metadata: { targetStatus, blockchainTxId: result.txId || null },
-        }, `shipment ${shipmentID} reconcile ${currentStatus} -> ${targetStatus}`);
-
-        res.json({
-          success: true,
-          data: {
-            shipmentID,
-            previousStatus: currentStatus,
-            newStatus: targetStatus,
-            reconciled: true
-          },
-          txId: result.txId,
-          timestamp: new Date().toISOString(),
-        });
-      } else {
-        res.status(400).json({
+      const ledgerStatus = shipmentData.data.status || shipmentData.data.Status;
+      if (!ledgerStatus) {
+        return res.status(502).json({
           success: false,
-          error: {
-            code: 'RECONCILE_FAILED',
-            message: result.error || 'Failed to reconcile shipment status',
-          },
+          error: { code: 'LEDGER_STATUS_MISSING', message: 'The ledger shipment has no lifecycle status to mirror' },
           timestamp: new Date().toISOString(),
         });
       }
-    } catch (error) {
-      logger.error('Error reconciling shipment status:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'Internal server error',
+
+      const mirror = await postgresDb.get('SELECT status FROM shipments WHERE shipment_id = $1', [shipmentID]);
+      const previousStatus = mirror?.status || null;
+      await mirrorShipmentStatusPG(shipmentID, ledgerStatus);
+      await logAuditBestEffort(req, {
+        entityType: 'SHIPMENT',
+        entityId: shipmentID,
+        action: 'RECONCILE_STATUS_MIRROR',
+        oldValue: previousStatus || 'MISSING',
+        newValue: ledgerStatus,
+        metadata: { sourceOfTruth: 'FABRIC', ledgerStatus, chaincodeWrite: false },
+      }, `shipment ${shipmentID} PostgreSQL status mirror reconciled from Fabric`);
+
+      return res.json({
+        success: true,
+        data: {
+          shipmentID,
+          previousStatus,
+          newStatus: ledgerStatus,
+          reconciledFrom: 'FABRIC',
+          chaincodeWrite: false,
         },
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error) {
+      logger.error('Error reconciling shipment status mirror:', error);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'INTERNAL_ERROR', message: 'Could not reconcile the shipment mirror from Fabric' },
         timestamp: new Date().toISOString(),
       });
     }
   }
 );
-
 /**
  * @swagger
  * /api/v1/shipments/{shipmentID}/history:
@@ -2057,78 +1929,14 @@ router.post('/:shipmentID/bill-of-lading',
  *       500:
  *         description: Internal server error
  */
-router.put('/:shipmentID/shipping-status',
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
-  [
-    param('shipmentID').notEmpty().withMessage('Shipment ID is required'),
-    body('status').notEmpty().withMessage('Status is required'),
-  ],
-  validateRequest,
-  async (req, res) => {
-    try {
-      const { shipmentID } = req.params;
-      const { location, status } = req.body;
-
-      logger.info(`[SHIPPING] Updating shipping status: ${shipmentID} -> ${status}`);
-
-      await fabricService.connectAsOrg('ShippingMSP');
-
-      const result = await fabricService.invokeChaincode('UpdateShipmentLocation', [
-        shipmentID,
-        location || '',
-        status
-      ]);
-
-      if (result.success) {
-        // O-1: UpdateShipmentLocation sets shipment.Status = status
-        // on-chain (main.go:2511); mirror the same target status in
-        // Postgres. The chain call already validated it against
-        // validShipmentStatuses, so the value is legal here.
-        await mirrorShipmentStatusPG(shipmentID, status);
-        logger.info(`✅ [SHIPPING] Shipping status updated: ${shipmentID} -> ${status}`);
-        // Audit: this inline chain move never called the audited
-        // shipmentService method, so it left no audit_trail row.
-        // Best-effort — a failed audit write must not fail the move.
-        await logAuditBestEffort(req, {
-          entityType: 'SHIPMENT',
-          entityId: shipmentID,
-          action: 'UPDATE_LOCATION',
-          newValue: status,
-          blockchainTxId: result.txId || undefined,
-          metadata: { status, blockchainTxId: result.txId || null },
-        }, `shipment ${shipmentID} shipping-status ${status}`);
-
-        res.json({
-          success: true,
-          message: 'Shipping status updated successfully',
-          data: result.data,
-          txId: result.txId,
-          timestamp: new Date().toISOString(),
-        });
-      } else {
-        logger.error(`❌ [SHIPPING] Failed to update shipping status: ${result.error}`);
-        res.status(400).json({
-          success: false,
-          error: {
-            code: 'UPDATE_FAILED',
-            message: result.error || 'Failed to update shipping status',
-          },
-          timestamp: new Date().toISOString(),
-        });
-      }
-    } catch (error) {
-      logger.error('[SHIPPING] Error updating shipping status:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'Internal server error',
-        },
-        timestamp: new Date().toISOString(),
-      });
-    }
-  }
-);
+router.put('/:shipmentID/shipping-status', authMiddleware,
+  requireRole('SHIPPING', 'SHIPPING_ADMIN'), (_req: Request, res: Response) =>
+    res.status(410).json({
+      success: false,
+      error: { code: 'DEDICATED_SHIPMENT_ACTION_REQUIRED', message: 'Location updates cannot advance shipment state. Use the dedicated action for the current shipping step.' },
+      timestamp: new Date().toISOString(),
+    })
+  );
 
 /**
  * @swagger
@@ -2259,19 +2067,17 @@ router.post('/:shipmentID/book-freight',
       const shipment = shipmentResult.data;
       const currentStatus = shipment.Status || shipment.status;
 
-      // Leg2 #7: the canonical booking route is POST /shipping/bookings
-      // (it creates the booking record and mirrors the status); this
-      // route is the shipping-portal path to the same move, so its gate
-      // must match the status machine: FREIGHT_BOOKED is reachable from
-      // CREATED (book early) and from CUSTOMS_CLEARED (book after
-      // clearance — the literal order). The old gate required
-      // CUSTOMS_CLEARED only, so an early booking was refused here
-      // while the bookings endpoint allowed it.
-      if (currentStatus !== 'CUSTOMS_CLEARED' && currentStatus !== 'CREATED') {
+      // The Fabric status writer allows FREIGHT_BOOKED only after the
+      // ledger records customs clearance. Keep this legacy booking route
+      // aligned with that invariant; POST /shipping/bookings can still
+      // record a post-delivery carrier booking without changing shipment
+      // lifecycle status.
+      if (currentStatus !== 'CUSTOMS_CLEARED') {
         return res.status(400).json({
           success: false,
           error: {
-            message: `Shipment must be in CREATED or CUSTOMS_CLEARED status before booking freight. Current status: ${currentStatus}`
+            code: 'CUSTOMS_CLEARANCE_REQUIRED',
+            message: `A freight status transition requires customs clearance. Current status: ${currentStatus}`
           }
         });
       }
@@ -2353,86 +2159,14 @@ router.post('/:shipmentID/book-freight',
   }
 );
 
-router.post('/:shipmentID/pickup',
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
-  [
-    param('shipmentID').notEmpty().withMessage('Shipment ID is required'),
-    body('pickupBy').notEmpty().withMessage('Pickup by (shipping company) is required'),
-  ],
-  validateRequest,
-  async (req, res) => {
-    try {
-      const { shipmentID } = req.params;
-      const { pickupBy, pickupLocation, vehicleNumber, driverName } = req.body;
-
-      logger.info(`[SHIPPING] Recording pickup for shipment: ${shipmentID}`);
-
-      await fabricService.connectAsOrg('ShippingMSP');
-
-      // Generate tracking number if not provided
-      const trackingNumber = `TRK-${Date.now()}`;
-      
-      // Determine transport mode from shipment data
-      const shipmentResult = await fabricService.getShipment(shipmentID);
-      let transportMode = 'SEA'; // Default
-      if (shipmentResult.success && shipmentResult.data) {
-        transportMode = shipmentResult.data.transportMode || shipmentResult.data.TransportMode || 'SEA';
-      }
-
-      // Call blockchain with correct parameters: shipmentID, shippingCompany, transportMode, trackingNumber
-      const result = await fabricService.invokeChaincode('PickupShipment', [
-        shipmentID,
-        pickupBy, // shippingCompany
-        transportMode,
-        trackingNumber
-      ]);
-
-      if (result.success) {
-        await mirrorShipmentStatusPG(shipmentID, 'IN_TRANSIT');
-        logger.info(`✅ [SHIPPING] Shipment picked up: ${shipmentID} by ${pickupBy}`);
-        // Audit: this inline chain move never called the audited
-        // shipmentService method, so it left no audit_trail row.
-        // Best-effort — a failed audit write must not fail the move.
-        await logAuditBestEffort(req, {
-          entityType: 'SHIPMENT',
-          entityId: shipmentID,
-          action: 'PICKUP',
-          newValue: 'IN_TRANSIT',
-          blockchainTxId: result.txId || undefined,
-          metadata: { pickupBy, status: 'IN_TRANSIT', blockchainTxId: result.txId || null },
-        }, `shipment ${shipmentID} pickup`);
-
-        res.json({
-          success: true,
-          message: 'Shipment marked as picked up',
-          data: result.data,
-          txId: result.txId,
-          timestamp: new Date().toISOString(),
-        });
-      } else {
-        logger.error(`❌ [SHIPPING] Failed to record pickup: ${result.error}`);
-        res.status(400).json({
-          success: false,
-          error: {
-            code: 'PICKUP_FAILED',
-            message: result.error || 'Failed to record pickup',
-          },
-          timestamp: new Date().toISOString(),
-        });
-      }
-    } catch (error) {
-      logger.error('[SHIPPING] Error recording pickup:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'Internal server error',
-        },
-        timestamp: new Date().toISOString(),
-      });
-    }
-  }
-);
+router.post('/:shipmentID/pickup', authMiddleware,
+  requireRole('SHIPPING', 'SHIPPING_ADMIN'), (_req: Request, res: Response) =>
+    res.status(410).json({
+      success: false,
+      error: { code: 'DEDICATED_SHIPMENT_ACTION_REQUIRED', message: 'Pickup is no longer a lifecycle shortcut. Use the dedicated land-transport action after customs clearance.' },
+      timestamp: new Date().toISOString(),
+    })
+  );
 
 /**
  * @swagger
@@ -2473,75 +2207,14 @@ router.post('/:shipmentID/pickup',
  *       500:
  *         description: Internal server error
  */
-router.post('/:shipmentID/delivery',
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
-  [
-    param('shipmentID').notEmpty().withMessage('Shipment ID is required'),
-  ],
-  validateRequest,
-  async (req, res) => {
-    try {
-      const { shipmentID } = req.params;
-      const { deliveryLocation, deliveredTo, receivedBy, receiverSignature } = req.body;
-
-      logger.info(`[SHIPPING] Confirming delivery for shipment: ${shipmentID}`);
-
-      await fabricService.connectAsOrg('ShippingMSP');
-
-      // Blockchain ConfirmDelivery only needs: shipmentID, deliveryNotes
-      const deliveryNotes = `Delivered to ${deliveredTo || 'buyer'} at ${deliveryLocation || 'destination'}`;
-
-      const result = await fabricService.invokeChaincode('ConfirmDelivery', [
-        shipmentID,
-        deliveryNotes
-      ]);
-
-      if (result.success) {
-        await mirrorShipmentStatusPG(shipmentID, 'DELIVERED');
-        logger.info(`✅ [SHIPPING] Shipment delivered: ${shipmentID} to ${deliveredTo || 'buyer'}`);
-        // Audit: this inline chain move never called the audited
-        // shipmentService method, so it left no audit_trail row.
-        // Best-effort — a failed audit write must not fail the move.
-        await logAuditBestEffort(req, {
-          entityType: 'SHIPMENT',
-          entityId: shipmentID,
-          action: 'CONFIRM_DELIVERY',
-          newValue: 'DELIVERED',
-          blockchainTxId: result.txId || undefined,
-          metadata: { status: 'DELIVERED', blockchainTxId: result.txId || null },
-        }, `shipment ${shipmentID} confirm-delivery`);
-
-        res.json({
-          success: true,
-          message: 'Shipment delivery confirmed',
-          data: result.data,
-          txId: result.txId,
-          timestamp: new Date().toISOString(),
-        });
-      } else {
-        logger.error(`❌ [SHIPPING] Failed to confirm delivery: ${result.error}`);
-        res.status(400).json({
-          success: false,
-          error: {
-            code: 'DELIVERY_FAILED',
-            message: result.error || 'Failed to confirm delivery',
-          },
-          timestamp: new Date().toISOString(),
-        });
-      }
-    } catch (error) {
-      logger.error('[SHIPPING] Error confirming delivery:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'Internal server error',
-        },
-        timestamp: new Date().toISOString(),
-      });
-    }
-  }
-);
+router.post('/:shipmentID/delivery', authMiddleware,
+  requireRole('SHIPPING', 'SHIPPING_ADMIN'), (_req: Request, res: Response) =>
+    res.status(410).json({
+      success: false,
+      error: { code: 'DEDICATED_SHIPMENT_ACTION_REQUIRED', message: 'Use the final delivery action after recording destination arrival so post-delivery work and audit history are initialized.' },
+      timestamp: new Date().toISOString(),
+    })
+  );
 
 /**
  * @swagger
@@ -2582,69 +2255,14 @@ router.post('/:shipmentID/delivery',
  */
 router.post('/:shipmentID/lc-documents',
   requireRole('EXPORTER'),
-  [
-    param('shipmentID').notEmpty().withMessage('Shipment ID is required'),
-    body('lcID').notEmpty().withMessage('LC ID is required'),
-    body('documentIDs').isArray().withMessage('Document IDs must be an array'),
-  ],
-  validateRequest,
-  async (req, res) => {
-    try {
-      const { shipmentID } = req.params;
-      const { lcID, documentIDs } = req.body;
-
-      logger.info(`[SHIPMENT] Submitting LC documents for shipment: ${shipmentID}, LC: ${lcID}`);
-
-      await fabricService.connectAsOrg('ExporterMSP');
-
-      const result = await fabricService.invokeChaincode('SubmitLCDocuments', [
-        lcID,
-        JSON.stringify(documentIDs)
-      ]);
-
-      if (result.success) {
-        logger.info(`✅ [SHIPMENT] LC documents submitted: LC ${lcID}, ${documentIDs.length} documents`);
-        // Audit: this inline chain move never called the audited
-        // shipmentService method, so it left no audit_trail row.
-        // Best-effort — a failed audit write must not fail the move.
-        await logAuditBestEffort(req, {
-          entityType: 'LC',
-          entityId: lcID,
-          action: 'SUBMIT_DOCUMENTS',
-          blockchainTxId: result.txId || undefined,
-          metadata: { shipmentID, blockchainTxId: result.txId || null },
-        }, `lc ${lcID} submit-documents`);
-
-        res.json({
-          success: true,
-          message: 'LC documents submitted successfully',
-          data: result.data,
-          txId: result.txId,
-          timestamp: new Date().toISOString(),
-        });
-      } else {
-        logger.error(`❌ [SHIPMENT] Failed to submit LC documents: ${result.error}`);
-        res.status(400).json({
-          success: false,
-          error: {
-            code: 'SUBMISSION_FAILED',
-            message: result.error || 'Failed to submit LC documents',
-          },
-          timestamp: new Date().toISOString(),
-        });
-      }
-    } catch (error) {
-      logger.error('[SHIPMENT] Error submitting LC documents:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'Internal server error',
-        },
-        timestamp: new Date().toISOString(),
-      });
-    }
-  }
+  (_req: Request, res: Response) => res.status(410).json({
+    success: false,
+    error: {
+      code: 'DEPRECATED_LC_DOCUMENT_SUBMISSION',
+      message: 'Submit required documents on the delivered shipment payment so the bank can review the payment and LC together.',
+    },
+    timestamp: new Date().toISOString(),
+  }),
 );
 
 // ==================== COMPLETE COFFEE EXPORT SHIPPING WORKFLOW ENDPOINTS ====================
@@ -3215,6 +2833,8 @@ router.post('/:shipmentID/delivery/complete',
       ]);
 
       if (result.success) {
+        let postDeliveryWorkflowInitialized = false;
+        let postDeliveryWorkflowWarning: string | null = null;
         await mirrorShipmentStatusPG(shipmentID, 'DELIVERED');
         logger.info(`✅ [SHIPPING] Delivery completed: ${shipmentID}`);
         // Audit: this inline chain move never called the audited
@@ -3236,15 +2856,23 @@ router.post('/:shipmentID/delivery/complete',
           const workflowService = new PostDeliveryWorkflowService();
           const userId = (req as any).user?.userId || 1;
           
-          await workflowService.initializePostDeliveryWorkflow(
+          const initialization = await workflowService.initializePostDeliveryWorkflow(
             shipmentID,
             new Date().toISOString(),
             userId
           );
-          
-          logger.info(`📦 Post-delivery workflow initialized for: ${shipmentID}`);
+          postDeliveryWorkflowInitialized = initialization.success;
+          if (initialization.success) {
+            logger.info(`📦 Post-delivery workflow initialized for: ${shipmentID}`);
+          } else {
+            postDeliveryWorkflowWarning = initialization.error || 'Post-delivery tracker will be repaired when its status is next requested.';
+            logger.warn(`Post-delivery workflow initialization failed for ${shipmentID}: ${postDeliveryWorkflowWarning}`);
+          }
         } catch (workflowError) {
           logger.warn(`Failed to initialize post-delivery workflow (non-critical):`, workflowError);
+          postDeliveryWorkflowWarning = workflowError instanceof Error
+            ? workflowError.message
+            : 'Post-delivery tracker will be repaired when its status is next requested.';
           // Don't fail the delivery completion if workflow initialization fails
         }
         
@@ -3263,6 +2891,8 @@ router.post('/:shipmentID/delivery/complete',
           message: 'Delivery completed',
           data: result.data,
           txId: result.txId,
+          postDeliveryWorkflowInitialized,
+          postDeliveryWorkflowWarning,
           timestamp: new Date().toISOString(),
         });
       } else {

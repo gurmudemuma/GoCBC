@@ -18,13 +18,12 @@ import {
   Alert,
   CircularProgress,
   InputAdornment,
-  Paper,
   Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
 } from '@mui/material';
-import { DataGrid, GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
+import { GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
 import {
   Visibility,
   CheckCircle,
@@ -41,6 +40,7 @@ import {
 } from '@mui/icons-material';
 import { apiFetch, API_ENDPOINTS, getAuthHeaders } from '@/config/api.config';
 import { DashboardKPI } from '@/components/modern';
+import { PortalDataGrid } from '@/components/shared/portal';
 import { BlockchainStatusIcon, BlockchainTxChip } from '@/components/blockchain';
 import { useNotification } from '@/hooks/useNotification';
 import RepatriationDetailsDialog from './RepatriationDetailsDialog';
@@ -96,7 +96,12 @@ interface RepatriationStats {
   totalValue: number;
 }
 
-const RepatriationManagementTab: React.FC = () => {
+interface RepatriationManagementTabProps {
+  /** Parent refresh trigger after an NBE forex-repatriation action. */
+  refreshToken?: number;
+}
+
+const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ refreshToken = 0 }) => {
   const { showSuccess, showError, showWarning, showInfo } = useNotification();
   
   const [repatriations, setRepatriations] = useState<Repatriation[]>([]);
@@ -240,7 +245,7 @@ const RepatriationManagementTab: React.FC = () => {
   // Load data on mount
   useEffect(() => {
     fetchRepatriations();
-  }, []);
+  }, [refreshToken]);
 
   // Handle view details
   const handleViewDetails = (repatriation: Repatriation) => {
@@ -652,12 +657,12 @@ const RepatriationManagementTab: React.FC = () => {
       </Box>
 
       {/* Data Grid */}
-      <Paper sx={{ height: 600, width: '100%' }}>
-        <DataGrid
+      <PortalDataGrid brand="NBE"
           rows={filteredRepatriations}
           columns={columns}
           getRowId={(row) => row.repatriationId}
           loading={loading}
+          autoHeight
           paginationModel={{ page, pageSize }}
           onPaginationModelChange={(model) => {
             setPage(model.page);
@@ -665,15 +670,7 @@ const RepatriationManagementTab: React.FC = () => {
           }}
           pageSizeOptions={[5, 10, 25, 50]}
           disableRowSelectionOnClick
-          sx={{
-            '& .MuiDataGrid-columnHeaders': {
-              backgroundColor: NBE_COLORS.lightBronze,
-              color: 'white',
-              fontWeight: 600,
-            },
-          }}
         />
-      </Paper>
 
       {/* Details Dialog */}
       {selectedRepatriation && (

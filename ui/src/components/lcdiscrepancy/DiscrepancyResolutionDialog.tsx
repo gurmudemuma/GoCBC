@@ -109,7 +109,7 @@ const DiscrepancyResolutionDialog: React.FC<DiscrepancyResolutionDialogProps> = 
 
         {resolutionMethod === 'reject' && (
           <Grid container spacing={2}>
-            <Grid item xs={12}><Alert severity="error">Rejecting documents marks the LC EXPIRED on the ledger and in the database, and prevents payment release.</Alert></Grid>
+            <Grid item xs={12}><Alert severity="error">This rejects the exporter’s submitted shipment payment documents. The payment stays in review history as REJECTED, and the LC remains forex allocated so the exporter can correct and resubmit.</Alert></Grid>
           </Grid>
         )}
 
