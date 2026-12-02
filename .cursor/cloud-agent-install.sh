@@ -26,6 +26,16 @@ if ! grep -q "^REDIS_PASSWORD=" .env 2>/dev/null; then
   echo "REDIS_PASSWORD=$(openssl rand -base64 32 | tr -d '\n')" >> .env
 fi
 
+for fabric_var in FABRIC_ENABLED:true FABRIC_REQUIRED:true; do
+  key="${fabric_var%%:*}"
+  val="${fabric_var##*:}"
+  if grep -q "^${key}=" api/.env 2>/dev/null; then
+    sed -i "s|^${key}=.*|${key}=${val}|" api/.env
+  else
+    echo "${key}=${val}" >> api/.env
+  fi
+done
+
 for bc_file in .env.blockchain.fixed .env.blockchain; do
   if [ -s "api/$bc_file" ]; then
     continue

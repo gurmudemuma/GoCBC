@@ -2591,10 +2591,8 @@ router.post('/declaration/:declarationId/complete-inspection',
         });
       }
 
-      // Chaincode sync is best-effort (see submit above): the Postgres
-      // UNDER_REVIEW progression is recorded either way, but a failed chain
-      // call never yields a fabricated txId or a "recorded on blockchain"
-      // log line, and never overwrites a stored txId with null.
+      // Ledger-first (same rule as submit/review/clear): UNDER_REVIEW only after
+      // CompleteInspection succeeds on the consortium channel.
       let blockchainResult: any = null;
       let blockchainError: string | null = null;
       try {
@@ -2614,28 +2612,28 @@ router.post('/declaration/:declarationId/complete-inspection',
       }
       const blockchainSynced = !blockchainError && blockchainResult?.success === true;
       const blockchain_tx_id = blockchainSynced ? (blockchainResult?.txId || null) : null;
-      if (blockchainSynced) {
-        logger.info(`✅ Inspection completion recorded on blockchain: ${declarationId}, TX: ${blockchain_tx_id}`);
-      } else {
-        logger.warn(`[CUSTOMS] Declaration ${declarationId} inspection completion NOT recorded on blockchain (PG UNDER_REVIEW kept): ${blockchainError}`);
+      if (!blockchainSynced) {
+        logger.warn(
+          `[CUSTOMS] Declaration ${declarationId} inspection completion NOT recorded on blockchain, no PG change: ${blockchainError}`
+        );
+        return res.status(503).json({
+          success: false,
+          error: {
+            code: 'CUSTOMS_INSPECTION_COMPLETE_FAILED',
+            message: `Inspection completion for ${declarationId} could not be recorded on the ledger: ${blockchainError}. No status change was recorded.`,
+          },
+          data: { declarationId, blockchainSynced: false, blockchainError },
+          timestamp: new Date().toISOString(),
+        });
       }
+      logger.info(`✅ Inspection completion recorded on blockchain: ${declarationId}, TX: ${blockchain_tx_id}`);
 
-      // Now update declaration status to UNDER_REVIEW after inspection
-      if (blockchainSynced) {
-        await postgresDb.run(
-          `UPDATE customs_declarations
-           SET status = $1, blockchain_tx_id = $2, updated_at = NOW()
-           WHERE declaration_number = $3`,
-          ['UNDER_REVIEW', blockchain_tx_id, declarationId]
-        );
-      } else {
-        await postgresDb.run(
-          `UPDATE customs_declarations
-           SET status = $1, updated_at = NOW()
-           WHERE declaration_number = $2`,
-          ['UNDER_REVIEW', declarationId]
-        );
-      }
+      await postgresDb.run(
+        `UPDATE customs_declarations
+         SET status = $1, blockchain_tx_id = $2, updated_at = NOW()
+         WHERE declaration_number = $3`,
+        ['UNDER_REVIEW', blockchain_tx_id, declarationId]
+      );
 
       logger.info(`[CUSTOMS] ✅ Declaration ${declarationId} inspection completed: status=UNDER_REVIEW`);
       // Audit: this inline chain move never called the audited
