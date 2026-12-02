@@ -32,7 +32,7 @@ if command -v update-alternatives >/dev/null 2>&1; then
 fi
 
 if ! pgrep -x dockerd >/dev/null 2>&1; then
-  sudo nohup dockerd > /tmp/dockerd.log 2>&1 &
+  sudo nohup dockerd > "${HOME}/dockerd.log" 2>&1 &
 fi
 
 for _ in $(seq 1 90); do

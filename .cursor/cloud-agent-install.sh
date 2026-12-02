@@ -12,8 +12,6 @@ fi
 
 export NODE_ENV=development
 
-bash .cursor/ensure-docker.sh
-
 if [ ! -f api/.env ]; then
   cp api/.env.example api/.env
 fi
@@ -60,13 +58,5 @@ if [ -f go.mod ]; then
 fi
 
 (cd api && npm run build)
-
-if [ -f docker-compose-fabric.yml ]; then
-  if docker info >/dev/null 2>&1; then
-    docker compose -f docker-compose-fabric.yml config >/dev/null
-  else
-    sudo docker compose -f docker-compose-fabric.yml config >/dev/null
-  fi
-fi
 
 echo "GoCBC install completed"
