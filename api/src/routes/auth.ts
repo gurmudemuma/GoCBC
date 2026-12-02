@@ -30,7 +30,7 @@ const db = DatabaseService.getInstance();
  */
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: process.env.CECBS_E2E_TEST === '1' ? 500 : 10,
   standardHeaders: true,
   legacyHeaders: false,
   // Keyed by client address + username, so one account cannot be

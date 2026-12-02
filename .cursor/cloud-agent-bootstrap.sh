@@ -38,6 +38,10 @@ bash "$ROOT/.cursor/ensure-docker.sh"
 if curl -fsS --max-time 3 "http://127.0.0.1:3001/health" >/dev/null 2>&1 \
   && curl -fsS --max-time 3 "http://127.0.0.1:3000/" >/dev/null 2>&1; then
   step "2/6 — Skipped (API and UI already healthy)"
+  if [ -f "$ROOT/scripts/set-nbe-initial-data.sh" ]; then
+    step "5/6 — NBE exchange rate & COFFEE retention policy (idempotent)"
+    bash "$ROOT/scripts/set-nbe-initial-data.sh" || echo "NBE init skipped or already set"
+  fi
   step "6/6 — Readiness verification"
   bash "$ROOT/.cursor/verify-system-ready.sh"
   exit 0

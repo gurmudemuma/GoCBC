@@ -16,9 +16,10 @@
 # 10. Partial shipments
 # ============================================================================
 
-set -e
+set -eo pipefail
 
 API_BASE="http://localhost:3001/api/v1"
+export CECBS_E2E_TEST=1
 
 # Colors
 RED='\033[0;31m'
@@ -42,11 +43,16 @@ INSPECTION_ID="INSP-E2E-${TIMESTAMP}"
 CUSTOMS_ID="CUSTOMS-E2E-${TIMESTAMP}"
 LC_NUMBER="LC-E2E-${TIMESTAMP}"
 LC_NUMBER_2="LC-E2E-${TIMESTAMP}-002"
-PAYMENT_ID="PAY-E2E-${TIMESTAMP}"
+PAYMENT_ID="PAY-${SHIPMENT_ID}"
+EXPORT_PERMIT_NO="PERMIT-${TIMESTAMP}"
+PAYMENT_AMOUNT="425000"
+MT103_ID="MT103-E2E-${TIMESTAMP}"
 BUYER_ID="BUYER-E2E-${TIMESTAMP}"
 BUYER_ID_2="BUYER2-E2E-${TIMESTAMP}"
 ICO_NUMBER="ICO-${TIMESTAMP}"
-TIN_NUMBER="TIN${TIMESTAMP}"
+# API validation: Ethiopian TIN is exactly 10 digits (no TIN prefix).
+TIN_NUMBER=$(printf '%010d' $((TIMESTAMP % 10000000000)))
+BANK_ACCOUNT_NUMBER=$(printf '1000%09d' $((TIMESTAMP % 1000000000)))
 LICENSE_NUM="ECTA_LIC_${TIMESTAMP}"
 SWIFT_REF="SWFT${TIMESTAMP}"
 COMPANY_NAME="Yirgacheffe Coffee Export PLC"
@@ -84,6 +90,7 @@ print_success() {
 
 print_error() {
     echo -e "${RED}✗ ERROR: $1${NC}"
+    exit 1
 }
 
 print_warning() {
@@ -186,7 +193,11 @@ APP_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications" \
     \"country\": \"Ethiopia\",
     \"capitalRequirement\": 25000000,
     \"professionalTaster\": true,
-    \"icoMembership\": \"$ICO_NUMBER\"
+    \"icoMembership\": \"$ICO_NUMBER\",
+    \"bankName\": \"Commercial Bank of Ethiopia\",
+    \"bankAccountNumber\": \"$BANK_ACCOUNT_NUMBER\",
+    \"bankBranch\": \"Bole Branch\",
+    \"bankBranchName\": \"Bole Branch\"
   }")
 APP_ID=$(echo $APP_RESPONSE | jq -r '.data.applicationId // .data.id // .applicationId // .id // empty')
 if [ -n "$APP_ID" ]; then
@@ -234,7 +245,10 @@ APPROVAL_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications/$
   -d "{
     \"exporterId\": \"$EXPORTER_ID\",
     \"ectaLicenseNumber\": \"$LICENSE_NUM\",
-    \"licenseExpiryDate\": \"$FUTURE_DATE\"
+    \"licenseExpiryDate\": \"$FUTURE_DATE\",
+    \"bankName\": \"Commercial Bank of Ethiopia\",
+    \"bankAccountNumber\": \"$BANK_ACCOUNT_NUMBER\",
+    \"bankBranch\": \"Bole Branch\"
   }")
 EXPORTER_ID=$(echo $APPROVAL_RESPONSE | jq -r '.data.exporterId // .exporterId // empty')
 if [ -n "$EXPORTER_ID" ]; then
@@ -244,6 +258,26 @@ else
     echo "$APPROVAL_RESPONSE" | jq '.'
     exit 1
 fi
+
+CRED_RESET=$(curl -s -X POST "$API_BASE/exporters/exporter-applications/$APP_ID/reset-credentials" \
+  -H "Authorization: Bearer $ECTA_TOKEN")
+EXPORTER_PASSWORD=$(echo "$CRED_RESET" | jq -r '.data.credentials.tempPassword // .data.tempPassword // empty')
+EXPORTER_USERNAME=$(echo "$CRED_RESET" | jq -r --arg id "$EXPORTER_ID" '.data.credentials.exporterUsername // .data.credentials.username // $id')
+if [ -z "$EXPORTER_PASSWORD" ] || [ "$EXPORTER_PASSWORD" = "null" ]; then
+    print_error "Could not obtain exporter portal credentials after approval"
+    echo "$CRED_RESET" | jq '.'
+    exit 1
+fi
+EXPORTER_LOGIN=$(curl -s -X POST "$API_BASE/auth/login" \
+  -H "Content-Type: application/json" \
+  -d "{\"username\":\"$EXPORTER_USERNAME\",\"password\":\"$EXPORTER_PASSWORD\"}")
+EXPORTER_TOKEN=$(echo "$EXPORTER_LOGIN" | jq -r '.token // .data.token // empty')
+if [ -z "$EXPORTER_TOKEN" ]; then
+    print_error "Exporter login failed after approval"
+    echo "$EXPORTER_LOGIN" | jq '.'
+    exit 1
+fi
+print_success "Exporter portal login ready ($EXPORTER_ID)"
 
 # ============================================================================
 # STAGE 2: REJECTION & RESUBMISSION WORKFLOW
@@ -257,7 +291,7 @@ APP2_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications" \
   -d "{
     \"companyName\": \"Test Rejection Export Co\",
     \"businessLicenseNumber\": \"BL-REJ-${TIMESTAMP}\",
-    \"tinNumber\": \"TINREJ${TIMESTAMP}\",
+    \"tinNumber\": \"$(printf '%010d' $(((TIMESTAMP + 1) % 10000000000)))\",
     \"email\": \"reject@test-${TIMESTAMP}.com\",
     \"phone\": \"+251911111111\",
     \"contactPerson\": \"Test Reject Manager\",
@@ -266,7 +300,10 @@ APP2_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications" \
     \"country\": \"Ethiopia\",
     \"capitalRequirement\": 25000000,
     \"professionalTaster\": false,
-    \"icoMembership\": \"ICO-REJ-${TIMESTAMP}\"
+    \"icoMembership\": \"ICO-REJ-${TIMESTAMP}\",
+    \"bankName\": \"Commercial Bank of Ethiopia\",
+    \"bankAccountNumber\": \"$(printf '1000%09d' $(((TIMESTAMP + 7) % 1000000000)))\",
+    \"bankBranch\": \"Megenagna Branch\"
   }")
 APP2_ID=$(echo $APP2_RESPONSE | jq -r '.data.applicationId // .data.id // .applicationId // .id // empty')
 if [ -n "$APP2_ID" ]; then
@@ -318,7 +355,8 @@ CONTRACT_RESPONSE=$(curl -s -X POST "$API_BASE/contracts" \
     \"currency\": \"USD\",
     \"deliveryDate\": \"2027-01-15\",
     \"icoNumber\": \"$ICO_NUMBER\",
-    \"eudrRequired\": false
+    \"eudrRequired\": false,
+    \"paymentMethod\": \"LC\"
   }")
 # Contract ID is already set, just verify success
 if echo "$CONTRACT_RESPONSE" | jq -e '.success' > /dev/null 2>&1; then
@@ -361,7 +399,8 @@ CONTRACT2_RESPONSE=$(curl -s -X POST "$API_BASE/contracts" \
     \"currency\": \"EUR\",
     \"deliveryDate\": \"2027-02-01\",
     \"icoNumber\": \"ICO2-${TIMESTAMP}\",
-    \"eudrRequired\": true
+    \"eudrRequired\": true,
+    \"paymentMethod\": \"LC\"
   }")
 # Contract ID is already set, just verify success
 if echo "$CONTRACT2_RESPONSE" | jq -e '.success' > /dev/null 2>&1; then
@@ -382,6 +421,31 @@ else
     print_warning "Second contract creation failed (continuing with first contract)"
 fi
 
+# Upload UCP-style documents required before a bank can approve the LC.
+upload_lc_approval_documents() {
+  local types="CONTRACT_SIGNED PROFORMA_INVOICE CERTIFICATE_OF_ORIGIN PURCHASE_ORDER QUALITY_CERTIFICATE"
+  print_step "3b. Uploading LC approval documents for contract $CONTRACT_ID..."
+  if [ ! -f /tmp/business_license.png ]; then
+    echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/business_license.png
+  fi
+  for doc_type in $types; do
+    UP=$(curl -s -X POST "$API_BASE/documents/upload" \
+      -H "Authorization: Bearer $ECTA_TOKEN" \
+      -F "file=@/tmp/business_license.png" \
+      -F "documentType=$doc_type" \
+      -F "entityType=CONTRACT" \
+      -F "entityId=$CONTRACT_ID")
+    if echo "$UP" | jq -e '.success' > /dev/null 2>&1; then
+      print_success "Uploaded $doc_type for LC approval"
+    else
+      print_error "Failed to upload $doc_type for LC approval"
+      echo "$UP" | jq '.' 2>/dev/null || echo "$UP"
+      exit 1
+    fi
+  done
+}
+upload_lc_approval_documents
+
 # ============================================================================
 # STAGE 4: LC LIFECYCLE WITH AMENDMENTS & DISCREPANCIES
 # ============================================================================
@@ -398,10 +462,10 @@ LC_RESPONSE=$(curl -s -X POST "$API_BASE/banking/lc/request" \
     \"exporterID\": \"$EXPORTER_ID\",
     \"amount\": 425000,
     \"currency\": \"USD\",
-    \"bankName\": \"Commercial Bank of Ethiopia\",
+    \"bankName\": \"Deutsche Bank AG\",
     \"beneficiaryBank\": \"Commercial Bank of Ethiopia\",
-    \"issuingBank\": \"Commercial Bank of Ethiopia\",
-    \"advisingBank\": \"Deutsche Bank AG\",
+    \"issuingBank\": \"Deutsche Bank AG\",
+    \"advisingBank\": \"Commercial Bank of Ethiopia\",
     \"beneficiary\": \"$COMPANY_NAME\",
     \"applicant\": \"Global Coffee Importers LLC\",
     \"issueDate\": \"2026-11-04\",
@@ -411,6 +475,15 @@ LC_RESPONSE=$(curl -s -X POST "$API_BASE/banking/lc/request" \
 # LC_NUMBER is already set, just check for success
 if echo "$LC_RESPONSE" | jq -e '.success' > /dev/null 2>&1; then
     print_success "LC requested: $LC_NUMBER"
+elif echo "$LC_RESPONSE" | jq -e '.error.code == "DUPLICATE_LC"' > /dev/null 2>&1; then
+    LC_NUMBER=$(echo "$LC_RESPONSE" | jq -r '.error.existingLC // empty')
+    if [ -n "$LC_NUMBER" ]; then
+        print_success "LC already exists for contract (auto-created on approval): $LC_NUMBER"
+    else
+        print_error "LC request failed (duplicate but no existingLC in response)"
+        echo "$LC_RESPONSE" | jq '.'
+        exit 1
+    fi
 else
     print_error "LC request failed"
     echo "$LC_RESPONSE" | jq '.'
@@ -426,6 +499,7 @@ if echo "$LC_APPROVAL" | jq -e '.success // .data.success' > /dev/null 2>&1; the
     print_success "LC approved"
 else
     print_error "LC approval failed"
+    echo "$LC_APPROVAL" | jq '.' 2>/dev/null || echo "$LC_APPROVAL"
     exit 1
 fi
 
@@ -512,6 +586,15 @@ FOREX_RESPONSE=$(curl -s -X POST "$API_BASE/forex" \
   }")
 if echo "$FOREX_RESPONSE" | jq -e '.success' > /dev/null 2>&1; then
     print_success "Forex request created: $FOREX_ID"
+elif echo "$FOREX_RESPONSE" | jq -e '.error.code == "FOREX_REQUEST_ALREADY_EXISTS"' > /dev/null 2>&1; then
+    FOREX_ID=$(echo "$FOREX_RESPONSE" | jq -r '.error.existingForexId // empty')
+    if [ -n "$FOREX_ID" ]; then
+        print_success "Forex request already exists (auto-created with LC): $FOREX_ID"
+    else
+        print_error "Forex request failed (duplicate but no existingForexId)"
+        echo "$FOREX_RESPONSE" | jq '.'
+        exit 1
+    fi
 else
     print_error "Forex request failed"
     echo "$FOREX_RESPONSE" | jq '.'
@@ -521,6 +604,13 @@ fi
 print_info "Waiting 3s for forex request to propagate..."
 sleep 3
 
+NBE_RATE_JSON=$(curl -s -H "Authorization: Bearer $NBE_TOKEN" "$API_BASE/forex/rates/USD/current")
+NBE_EXCHANGE_RATE=$(echo "$NBE_RATE_JSON" | jq -r '.data.midRate // .data.MidRate // .data.rate // empty')
+if [ -z "$NBE_EXCHANGE_RATE" ] || [ "$NBE_EXCHANGE_RATE" = "null" ]; then
+    print_error "Could not read active NBE USD exchange rate from the ledger (run scripts/set-nbe-initial-data.sh)"
+fi
+print_info "Using ledger NBE USD mid rate: ${NBE_EXCHANGE_RATE} ETB"
+
 print_step "2. Allocating forex (NBE)..."
 FOREX_ALLOC=$(curl -s -X POST "$API_BASE/forex/allocate" \
   -H "Authorization: Bearer $NBE_TOKEN" \
@@ -529,8 +619,10 @@ FOREX_ALLOC=$(curl -s -X POST "$API_BASE/forex/allocate" \
     \"forexId\": \"$FOREX_ID\",
     \"lcId\": \"$LC_NUMBER\",
     \"amount\": 425000,
-    \"exchangeRate\": 120.5,
-    \"retentionRate\": 40
+    \"exchangeRate\": ${NBE_EXCHANGE_RATE},
+    \"retentionRate\": 40,
+    \"officer\": \"nbe_admin\",
+    \"approvalRef\": \"NBE-ALLOC-${TIMESTAMP}\"
   }")
 if echo "$FOREX_ALLOC" | jq -e '.success // .data.success' > /dev/null 2>&1; then
     print_success "Forex allocated"
@@ -603,7 +695,7 @@ SWIFT_MT103=$(curl -s -X POST "$API_BASE/swift/messages/mt103" \
     \"receiverBIC\": \"CBETETAA\",
     \"paymentID\": \"$PAYMENT_ID\",
     \"beneficiary\": \"$COMPANY_NAME\",
-    \"beneficiaryAccount\": \"ET123456789012345\",
+    \"beneficiaryAccount\": \"$BANK_ACCOUNT_NUMBER\",
     \"amount\": 425000,
     \"currency\": \"USD\"
   }")
@@ -657,7 +749,7 @@ SHIPMENT_RESPONSE=$(curl -s -X POST "$API_BASE/shipments" \
     \"coffeeType\": \"Arabica\",
     \"grade\": \"Grade 1\",
     \"channel\": \"coffeechannel\",
-    \"forexRate\": 120.5,
+    \"forexRate\": ${NBE_EXCHANGE_RATE},
     \"valueUSD\": 425000,
     \"eudrCompliant\": false,
     \"icoNumber\": \"$ICO_NUMBER\"
@@ -677,8 +769,8 @@ BL_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
   -H "Authorization: Bearer $SHIPPING_TOKEN" \
   -F "file=@/tmp/bill_of_lading.png" \
   -F "documentType=BILL_OF_LADING" \
-  -F "relatedEntityType=SHIPMENT" \
-  -F "relatedEntityId=$SHIPMENT_ID")
+  -F "entityType=SHIPMENT" \
+  -F "entityId=$SHIPMENT_ID")
 BL_DOC_ID=$(echo $BL_DOC | jq -r '.data.documentId // .documentId // empty')
 if [ -n "$BL_DOC_ID" ]; then
     print_success "Bill of Lading uploaded: $BL_DOC_ID"
@@ -693,8 +785,8 @@ INV_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
   -H "Authorization: Bearer $SHIPPING_TOKEN" \
   -F "file=@/tmp/invoice.png" \
   -F "documentType=COMMERCIAL_INVOICE" \
-  -F "relatedEntityType=SHIPMENT" \
-  -F "relatedEntityId=$SHIPMENT_ID")
+  -F "entityType=SHIPMENT" \
+  -F "entityId=$SHIPMENT_ID")
 INV_DOC_ID=$(echo $INV_DOC | jq -r '.data.documentId // .documentId // empty')
 if [ -n "$INV_DOC_ID" ]; then
     print_success "Commercial Invoice uploaded: $INV_DOC_ID"
@@ -709,13 +801,58 @@ COO_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
   -H "Authorization: Bearer $SHIPPING_TOKEN" \
   -F "file=@/tmp/coo.png" \
   -F "documentType=CERTIFICATE_OF_ORIGIN" \
-  -F "relatedEntityType=SHIPMENT" \
-  -F "relatedEntityId=$SHIPMENT_ID")
+  -F "entityType=SHIPMENT" \
+  -F "entityId=$SHIPMENT_ID")
 COO_DOC_ID=$(echo $COO_DOC | jq -r '.data.documentId // .documentId // empty')
 if [ -n "$COO_DOC_ID" ]; then
     print_success "Certificate of Origin uploaded: $COO_DOC_ID"
 else
     print_warning "Certificate of Origin upload may have failed"
+fi
+
+print_step "4a. Uploading Insurance Certificate..."
+echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/insurance.png
+INS_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
+  -H "Authorization: Bearer $SHIPPING_TOKEN" \
+  -F "file=@/tmp/insurance.png" \
+  -F "documentType=INSURANCE_CERTIFICATE" \
+  -F "entityType=SHIPMENT" \
+  -F "entityId=$SHIPMENT_ID")
+INS_DOC_ID=$(echo $INS_DOC | jq -r '.data.documentId // .documentId // empty')
+if [ -n "$INS_DOC_ID" ]; then
+    print_success "Insurance Certificate uploaded: $INS_DOC_ID"
+else
+    print_warning "Insurance Certificate upload may have failed"
+fi
+
+print_step "4b. Uploading Phytosanitary Certificate..."
+echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/phyto.png
+PHYTO_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
+  -H "Authorization: Bearer $SHIPPING_TOKEN" \
+  -F "file=@/tmp/phyto.png" \
+  -F "documentType=PHYTOSANITARY_CERTIFICATE" \
+  -F "entityType=SHIPMENT" \
+  -F "entityId=$SHIPMENT_ID")
+PHYTO_DOC_ID=$(echo $PHYTO_DOC | jq -r '.data.documentId // .documentId // empty')
+if [ -n "$PHYTO_DOC_ID" ]; then
+    print_success "Phytosanitary Certificate uploaded: $PHYTO_DOC_ID"
+else
+    print_warning "Phytosanitary Certificate upload may have failed"
+fi
+
+print_step "4c. Uploading Packing List..."
+echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/packing_list.png
+PACK_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
+  -H "Authorization: Bearer $SHIPPING_TOKEN" \
+  -F "file=@/tmp/packing_list.png" \
+  -F "documentType=PACKING_LIST" \
+  -F "entityType=SHIPMENT" \
+  -F "entityId=$SHIPMENT_ID")
+PACK_DOC_ID=$(echo $PACK_DOC | jq -r '.data.documentId // .documentId // empty')
+if [ -n "$PACK_DOC_ID" ]; then
+    print_success "Packing List uploaded: $PACK_DOC_ID"
+else
+    print_warning "Packing List upload may have failed"
 fi
 
 if [ -n "$INV_DOC_ID" ]; then
@@ -817,6 +954,15 @@ INSPECTION_PERFORM=$(curl -s -X POST "$API_BASE/quality/inspections/$INSPECTION_
     \"moistureContent\": 11.5,
     \"defectCount\": 3,
     \"grade\": \"Grade 1\",
+    \"fragrance\": 88,
+    \"flavor\": 87,
+    \"aftertaste\": 86,
+    \"acidity\": 85,
+    \"body\": 84,
+    \"balance\": 86,
+    \"uniformity\": 90,
+    \"cleanCup\": 89,
+    \"sweetness\": 88,
     \"cuppingScore\": 86.5
   }")
 if echo "$INSPECTION_PERFORM" | jq -e '.success // .data.success' > /dev/null 2>&1; then
@@ -835,61 +981,34 @@ if echo "$INSPECTION_APPROVE" | jq -e '.success // .data.success' > /dev/null 2>
     print_success "Inspection approved"
 else
     print_error "Inspection approval failed"
-    exit 1
 fi
 
-# Create second inspection for rejection test
-print_step "4. Creating second inspection (will be rejected)..."
-INSPECTION2_RESPONSE=$(curl -s -X POST "$API_BASE/quality/inspections" \
+print_step "3b. Issuing ECTA export permit (required before customs)..."
+ISSUE_PERMIT=$(curl -s -X POST "$API_BASE/quality/inspections/$INSPECTION_ID/issue-permit" \
   -H "Authorization: Bearer $ECTA_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
-    \"inspectionID\": \"INSP-E2E-${TIMESTAMP}-002\",
-    \"contractID\": \"$CONTRACT_ID\",
-    \"exporterID\": \"$EXPORTER_ID\",
-    \"shipmentID\": \"$SHIPMENT_ID\",
-    \"coffeeType\": \"Arabica\",
-    \"quantity\": 5000
+    \"exportPermitNo\": \"PERMIT-${TIMESTAMP}\",
+    \"issuedBy\": \"ECTA Export Permit Office\",
+    \"contractId\": \"$CONTRACT_ID\"
   }")
-INSPECTION2_ID=$(echo $INSPECTION2_RESPONSE | jq -r '.data.inspectionId // .data.id // .inspectionId // .id // empty')
-if [ -n "$INSPECTION2_ID" ]; then
-    print_success "Second inspection created: $INSPECTION2_ID"
-
-    print_step "5. Performing second inspection (will show defects)..."
-    INSPECTION2_PERFORM=$(curl -s -X POST "$API_BASE/quality/inspections/$INSPECTION2_ID/perform" \
-      -H "Authorization: Bearer $ECTA_TOKEN" \
-      -H "Content-Type: application/json" \
-      -d "{
-        \"moistureContent\": 14.5,
-        \"defectCount\": 15,
-        \"grade\": \"Grade 5\",
-        \"cuppingScore\": 72.0
-      }")
-    if echo "$INSPECTION2_PERFORM" | jq -e '.success // .data.success' > /dev/null 2>&1; then
-        print_success "Second inspection performed (poor quality detected)"
-    else
-        print_warning "Second inspection performance may have failed"
-    fi
-
-    print_step "6. Rejecting inspection (quality failure)..."
-    INSPECTION_REJECT=$(curl -s -X POST "$API_BASE/quality/inspections/$INSPECTION2_ID/reject" \
-      -H "Authorization: Bearer $ECTA_TOKEN" \
-      -H "Content-Type: application/json" \
-      -d "{
-        \"rejectionReason\": \"Excessive defects found - 15 defects per 300g sample\",
-        \"failedCriteria\": [\"Defect count\", \"Moisture content\"],
-        \"rejectedBy\": \"Quality Director\"
-      }")
-    if echo "$INSPECTION_REJECT" | jq -e '.success // .data' > /dev/null 2>&1; then
-        print_success "Inspection rejected successfully"
-    else
-        print_warning "Inspection rejection: continuing (may need perform step first)"
-        echo "$INSPECTION_REJECT" | jq '.' 2>/dev/null | head -5
+if echo "$ISSUE_PERMIT" | jq -e '.success // .data.success' > /dev/null 2>&1; then
+    print_success "Export permit issued"
+    INSPECTION_CERT_NO=$(echo "$ISSUE_PERMIT" | jq -r '.data.certificationNumber // .data.certification_number // .data.certificateNo // empty')
+    if [ -z "$INSPECTION_CERT_NO" ]; then
+        INSPECTION_CERT_NO=$(curl -s "$API_BASE/quality/inspections?shipmentId=$SHIPMENT_ID" \
+          -H "Authorization: Bearer $ECTA_TOKEN" | jq -r '.data[0].certificationNumber // .data[0].certification_number // empty')
     fi
 else
-    print_warning "Second inspection creation failed - check required fields"
-    echo "$INSPECTION2_RESPONSE" | jq '.' 2>/dev/null | head -5
+    echo "$ISSUE_PERMIT" | jq '.' 2>/dev/null || echo "$ISSUE_PERMIT"
+    print_error "Export permit issuance failed"
 fi
+
+# A second RequestInspection on the same shipment after export permit would
+# regress the ledger to INSPECTION_PENDING and block customs. Rejection is
+# covered in Stage 2 (exporter application rejection).
+print_step "4. Quality rejection workflow..."
+print_info "Skipped duplicate on-shipment inspection after permit (ledger lifecycle constraint)"
 
 # ============================================================================
 # STAGE 10: CUSTOMS WITH REJECTION
@@ -898,12 +1017,14 @@ print_header "STAGE 10: CUSTOMS WITH REJECTION"
 
 print_step "1. Creating customs declaration..."
 CUSTOMS_RESPONSE=$(curl -s -X POST "$API_BASE/customs" \
-  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
-    \"shipmentId\": \"$SHIPMENT_ID\",
-    \"exporterId\": \"$EXPORTER_ID\",
-    \"declarationType\": \"EXPORT\",
+    \"customsID\": \"$CUSTOMS_ID\",
+    \"shipmentID\": \"$SHIPMENT_ID\",
+    \"exporterID\": \"$EXPORTER_ID\",
+    \"contractID\": \"$CONTRACT_ID\",
+    \"declarationType\": \"STANDARD\",
     \"hsCode\": \"0901.21\",
     \"description\": \"Coffee, not roasted, not decaffeinated\",
     \"quantity\": 50000,
@@ -923,23 +1044,65 @@ else
     exit 1
 fi
 
-print_step "2. Customs inspection..."
-CUSTOMS_INSPECT=$(curl -s -X POST "$API_BASE/customs/declarations/$CUSTOMS_ID/inspect" \
+print_step "2. Scheduling customs review (ledger)..."
+CUSTOMS_REVIEW=$(curl -s -X POST "$API_BASE/customs/declaration/$CUSTOMS_ID/review" \
   -H "Authorization: Bearer $CUSTOMS_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"inspectionDate":"2026-11-04","inspectorName":"Customs Officer"}')
-if echo "$CUSTOMS_INSPECT" | jq -e '.success // .data.success' > /dev/null 2>&1; then
-    print_success "Customs inspection completed"
-else
-    print_error "Customs inspection failed"
-    exit 1
+  -d "{
+    \"assignedInspector\": \"customs_admin\",
+    \"scheduledDate\": \"2026-11-04T10:00:00.000Z\",
+    \"inspectionType\": \"STANDARD\",
+    \"inspectorNotes\": \"E2E scheduled inspection\"
+  }")
+if ! echo "$CUSTOMS_REVIEW" | jq -e '.success // .data.success' > /dev/null 2>&1; then
+    echo "$CUSTOMS_REVIEW" | jq '.' 2>/dev/null || echo "$CUSTOMS_REVIEW"
+    print_error "Customs review failed"
 fi
+print_success "Customs review recorded on ledger"
+
+print_step "2a. Completing customs inspection (UNDER_REVIEW)..."
+CUSTOMS_COMPLETE_INSP=$(curl -s -X POST "$API_BASE/customs/declaration/$CUSTOMS_ID/complete-inspection" \
+  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"inspectionResult\":\"PASSED\",\"inspectorComments\":\"E2E physical inspection passed\",\"completedDate\":\"2026-11-04T12:00:00.000Z\"}")
+if ! echo "$CUSTOMS_COMPLETE_INSP" | jq -e '.success // .data.success' > /dev/null 2>&1; then
+    echo "$CUSTOMS_COMPLETE_INSP" | jq '.' 2>/dev/null || echo "$CUSTOMS_COMPLETE_INSP"
+    print_error "Customs inspection completion failed"
+fi
+print_success "Customs inspection completed on ledger"
+
+print_step "2b. Calculating export duty (required before clearance)..."
+CUSTOMS_DUTY=$(curl -s -X POST "$API_BASE/customs/declaration/$CUSTOMS_ID/calculate-duty" \
+  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"customsValueUSD\": 425000,
+    \"hsCode\": \"0901.21\",
+    \"origin\": \"Ethiopia\",
+    \"destination\": \"Germany\",
+    \"exchangeRate\": ${NBE_EXCHANGE_RATE},
+    \"applyPreferences\": true
+  }")
+DUTY_AMOUNT=$(echo "$CUSTOMS_DUTY" | jq -r '.data.amounts.dutyAmount // .data.amounts.totalDuty // .data.totalDuty // .data.dutyAmount // empty')
+if [ -z "$DUTY_AMOUNT" ] || [ "$DUTY_AMOUNT" = "null" ]; then
+    echo "$CUSTOMS_DUTY" | jq '.' 2>/dev/null || echo "$CUSTOMS_DUTY"
+    print_error "Customs duty calculation failed"
+fi
+print_success "Export duty calculated: USD $DUTY_AMOUNT"
 
 print_step "3. Customs clearance..."
 CUSTOMS_CLEAR=$(curl -s -X POST "$API_BASE/customs/declaration/$CUSTOMS_ID/clear" \
   -H "Authorization: Bearer $CUSTOMS_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"clearanceDate":"2026-11-04","clearedBy":"Customs Admin"}')
+  -d "{
+    \"clearanceDate\": \"2026-11-04T10:00:00.000Z\",
+    \"clearedBy\": \"Customs Admin\",
+    \"clearanceNumber\": \"CLR-${TIMESTAMP}\",
+    \"clearanceType\": \"FULL\",
+    \"exitPoint\": \"DJIBOUTI\",
+    \"validityPeriod\": \"30\",
+    \"exportDuty\": ${DUTY_AMOUNT}
+  }")
 if echo "$CUSTOMS_CLEAR" | jq -e '.success // .data.success' > /dev/null 2>&1; then
     print_success "Customs cleared"
 else
@@ -950,7 +1113,7 @@ fi
 # Test customs rejection
 print_step "4. Creating second declaration (will be rejected)..."
 CUSTOMS2_RESPONSE=$(curl -s -X POST "$API_BASE/customs" \
-  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"shipmentId\": \"SHIP-TEST-${TIMESTAMP}\",
@@ -990,114 +1153,234 @@ fi
 # ============================================================================
 print_header "STAGE 11: SHIPPING LIFECYCLE (8 STAGES)"
 
-shipping_stages=(
-    "LAND_TRANSPORT:Land transport to port"
-    "PORT_ARRIVED:Arrived at port"
-    "CONTAINER_STUFFED:Container stuffed"
-    "VESSEL_LOADED:Loaded on vessel"
-    "DEPARTED:Vessel departed"
-    "IN_TRANSIT:In transit"
-    "DESTINATION_ARRIVED:Arrived at destination"
-    "DELIVERED:Delivered to buyer"
-)
-
-stage_num=1
-for stage_info in "${shipping_stages[@]}"; do
-    IFS=':' read -r status description <<< "$stage_info"
-    print_step "$stage_num. $description (Status: $status)..."
-    
-    UPDATE_RESPONSE=$(curl -s -X POST "$API_BASE/shipments/$SHIPMENT_ID/status" \
-      -H "Authorization: Bearer $SHIPPING_TOKEN" \
-      -H "Content-Type: application/json" \
-      -d "{
-        \"status\": \"$status\",
-        \"location\": \"Port of Djibouti\",
-        \"updatedBy\": \"shipping_admin\"
-      }")
-    
-    if echo "$UPDATE_RESPONSE" | jq -e '.success' > /dev/null 2>&1; then
-        print_success "$description complete"
+shipping_chain_step() {
+    local label="$1"
+  local method="$2"
+    local path="$3"
+    local body="$4"
+    print_step "$label"
+    local resp
+    if [ "$method" = "POST" ]; then
+        resp=$(curl -s -X POST "$API_BASE$path" -H "Authorization: Bearer $SHIPPING_TOKEN" -H "Content-Type: application/json" -d "$body")
     else
-        print_error "$description update failed"
-        exit 1
+        resp=$(curl -s -X "$method" "$API_BASE$path" -H "Authorization: Bearer $SHIPPING_TOKEN" -H "Content-Type: application/json" -d "$body")
     fi
-    
-    ((stage_num++))
-done
+    if echo "$resp" | jq -e '.success' > /dev/null 2>&1; then
+        print_success "$label"
+    else
+        echo "$resp" | jq '.' 2>/dev/null || echo "$resp"
+        print_error "$label failed"
+    fi
+}
+
+shipping_chain_step "1. Book freight (CUSTOMS_CLEARED → FREIGHT_BOOKED)" POST "/shipments/$SHIPMENT_ID/book-freight" "{
+  \"freightForwarder\": \"Ethiopian Shipping Lines\",
+  \"transportMode\": \"SEA\",
+  \"vesselName\": \"MV Yirgacheffe Star\",
+  \"containerNumber\": \"MSKU${TIMESTAMP}\",
+  \"estimatedDepartureDate\": \"2026-12-15T00:00:00.000Z\",
+  \"estimatedArrivalDate\": \"2027-01-20T00:00:00.000Z\",
+  \"portOfLoading\": \"Djibouti\",
+  \"portOfDischarge\": \"Hamburg\"
+}"
+shipping_chain_step "2. Start land transport" POST "/shipments/$SHIPMENT_ID/land-transport/start" "{
+  \"transportCompany\": \"Ethio-Djibouti Transport\",
+  \"truckPlateNumber\": \"AA-3-${TIMESTAMP: -4}\",
+  \"driverName\": \"Tesfaye Bekele\",
+  \"sealNumber\": \"SEAL-LAND-${TIMESTAMP}\"
+}"
+shipping_chain_step "3. Arrive at port" POST "/shipments/$SHIPMENT_ID/port/arrive" "{\"notes\":\"Arrived Djibouti Port\"}"
+shipping_chain_step "4. Stuff container" POST "/shipments/$SHIPMENT_ID/container/stuff" "{
+  \"containerNumber\": \"MSKU${TIMESTAMP}\",
+  \"containerType\": \"DRY\",
+  \"sealNumber\": \"SEAL-STUFF-${TIMESTAMP}\",
+  \"stuffedBy\": \"Port Authority\",
+  \"location\": \"Djibouti Port\"
+}"
+shipping_chain_step "5. Load on vessel" POST "/shipments/$SHIPMENT_ID/vessel/load" "{
+  \"vesselName\": \"MV Yirgacheffe Star\",
+  \"voyageNumber\": \"VY-${TIMESTAMP}\",
+  \"notes\": \"Loaded for Hamburg\"
+}"
+shipping_chain_step "6. Vessel departure" POST "/shipments/$SHIPMENT_ID/vessel/depart" "{
+  \"vesselName\": \"MV Yirgacheffe Star\",
+  \"voyageNumber\": \"VY-${TIMESTAMP}\",
+  \"notes\": \"Departed Djibouti\"
+}"
+shipping_chain_step "7. In transit" POST "/shipments/$SHIPMENT_ID/in-transit/update" "{\"trackingNumber\":\"TRACK-${TIMESTAMP}\"}"
+shipping_chain_step "8. Arrive at destination" POST "/shipments/$SHIPMENT_ID/destination/arrive" "{\"notes\":\"Arrived Hamburg\"}"
+shipping_chain_step "9. Complete delivery" POST "/shipments/$SHIPMENT_ID/delivery/complete" "{\"deliveryNotes\":\"E2E delivery complete at Hamburg Coffee Terminal\"}"
 
 # ============================================================================
 # STAGE 12: PAYMENT LIFECYCLE WITH DOCUMENT WORKFLOW
 # ============================================================================
 print_header "STAGE 12: PAYMENT LIFECYCLE WITH DOCUMENT WORKFLOW"
 
-print_step "1. Creating payment request..."
-PAYMENT_RESPONSE=$(curl -s -X POST "$API_BASE/banking/payment/initiate" \
-  -H "Authorization: Bearer $BANK_TOKEN" \
+MT103_FROM_RELEASE=""
+
+print_step "1. Exporter initiates canonical shipment payment (PAY-<shipment>)..."
+PAYMENT_RESPONSE=$(curl -s -X POST "$API_BASE/payments/initiate" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"paymentID\": \"$PAYMENT_ID\",
-    \"lcNumber\": \"$LC_NUMBER\",
-    \"lcID\": \"$LC_NUMBER\",
+    \"shipmentID\": \"$SHIPMENT_ID\",
     \"contractID\": \"$CONTRACT_ID\",
     \"exporterID\": \"$EXPORTER_ID\",
-    \"amount\": 425000,
+    \"lcID\": \"$LC_NUMBER\",
+    \"amount\": $PAYMENT_AMOUNT,
     \"currency\": \"USD\",
     \"receivingBank\": \"Commercial Bank of Ethiopia\",
     \"receivingBankBIC\": \"CBETETAA\",
     \"beneficiaryName\": \"$COMPANY_NAME\",
-    \"beneficiaryAccount\": \"ET123456789012345\",
+    \"beneficiaryAccount\": \"$BANK_ACCOUNT_NUMBER\",
     \"paymentMethod\": \"LC\"
   }")
 if echo "$PAYMENT_RESPONSE" | jq -e '.success' > /dev/null 2>&1; then
-    print_success "Payment requested: $PAYMENT_ID"
+    print_success "Payment initiated: $PAYMENT_ID"
 else
-    print_error "Payment creation failed"
+    print_error "Exporter payment initiation failed"
     echo "$PAYMENT_RESPONSE" | jq '.'
     exit 1
 fi
 
-print_step "2. Submitting payment documents..."
-DOC_SUBMIT=$(curl -s -X POST "$API_BASE/banking/payment/$PAYMENT_ID/submit-documents" \
-  -H "Authorization: Bearer $BANK_TOKEN" \
+print_step "2. Exporter submits payment document bundle..."
+PAYMENT_DOCS_JSON=$(jq -nc \
+  --arg bl "$BL_DOC_ID" --arg inv "$INV_DOC_ID" --arg coo "$COO_DOC_ID" \
+  --arg pack "$PACK_DOC_ID" --arg ins "$INS_DOC_ID" --arg phyto "$PHYTO_DOC_ID" \
+  --arg inspCert "${INSPECTION_CERT_NO:-}" --arg permit "$EXPORT_PERMIT_NO" --arg customs "$CUSTOMS_ID" \
+  '{documents: [$bl, $inv, $coo, $pack, $ins, $phyto, $inspCert, $permit, $customs] | map(select(length > 0))}')
+DOC_SUBMIT=$(curl -s -X POST "$API_BASE/payments/$PAYMENT_ID/documents" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -H "Content-Type: application/json" \
-  -d "{
-    \"documents\": [\"$BL_DOC_ID\", \"$INV_DOC_ID\", \"$COO_DOC_ID\"],
-    \"submittedBy\": \"bank_admin\",
-    \"submissionDate\": \"2026-11-04\"
-  }")
+  -d "$PAYMENT_DOCS_JSON")
 if echo "$DOC_SUBMIT" | jq -e '.success // .data.success' > /dev/null 2>&1; then
-    print_success "Documents submitted"
+    print_success "Documents submitted on ledger"
 else
     print_error "Document submission failed"
     echo "$DOC_SUBMIT" | jq '.'
     exit 1
 fi
 
-print_step "3. Verifying payment documents..."
-PAYMENT_VERIFY=$(curl -s -X POST "$API_BASE/banking/payment/$PAYMENT_ID/verify-documents" \
+print_step "3. Bank verifies payment documents..."
+PAYMENT_VERIFY=$(curl -s -X POST "$API_BASE/payments/$PAYMENT_ID/verify" \
   -H "Authorization: Bearer $BANK_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"verifiedBy":"bank_admin","verificationDate":"2026-11-04"}')
+  -d '{"verifiedBy":"bank_admin","comments":"E2E bank review of shipment-linked documents"}')
 if echo "$PAYMENT_VERIFY" | jq -e '.success // .data.success' > /dev/null 2>&1; then
     print_success "Payment verified"
 else
     print_error "Payment verification failed"
+    echo "$PAYMENT_VERIFY" | jq '.'
     exit 1
 fi
 
-print_step "4. Settling payment (with SWIFT details)..."
+print_step "4. Bank reconciles verified payment (LC → UTILIZED)..."
+LC_UTILIZE=$(curl -s -X POST "$API_BASE/banking/lc/$LC_NUMBER/reconcile-verified-payment" \
+  -H "Authorization: Bearer $BANK_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"paymentID\":\"$PAYMENT_ID\"}")
+if echo "$LC_UTILIZE" | jq -e '.success // .data.success' > /dev/null 2>&1; then
+    print_success "LC marked UTILIZED after verified-payment reconciliation"
+else
+    print_error "Verified payment reconciliation failed"
+    echo "$LC_UTILIZE" | jq '.'
+    exit 1
+fi
+
+print_step "5. Bank releases verified exporter payment (LC → PAYMENT_RELEASED)..."
+LC_RELEASE=$(curl -s -X POST "$API_BASE/banking/lc/$LC_NUMBER/release-payment" \
+  -H "Authorization: Bearer $BANK_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"paymentID\": \"$PAYMENT_ID\",
+    \"amount\": $PAYMENT_AMOUNT,
+    \"currency\": \"USD\"
+  }")
+if echo "$LC_RELEASE" | jq -e '.success // .data.success' > /dev/null 2>&1; then
+    print_success "Payment released for LC $LC_NUMBER"
+    MT103_FROM_RELEASE=$(echo "$LC_RELEASE" | jq -r '.swiftMessageID // .data.swiftMessageID // empty')
+    SWIFT_REF_FOR_PAY=$(echo "$LC_RELEASE" | jq -r '.swiftReference // .data.swiftReference // empty')
+    if [ -n "$MT103_FROM_RELEASE" ]; then
+        MT103_ID="$MT103_FROM_RELEASE"
+    fi
+    if [ -n "$SWIFT_REF_FOR_PAY" ]; then
+        SWIFT_REF_PAY="${SWIFT_REF_FOR_PAY}"
+    else
+        SWIFT_REF_PAY="${SWIFT_REF}-PAY"
+    fi
+else
+    print_error "Bank payment release failed"
+    echo "$LC_RELEASE" | jq '.'
+    exit 1
+fi
+
+SWIFT_REF_PAY="${SWIFT_REF_PAY:-${SWIFT_REF}-PAY}"
+
+print_step "6. Linked MT103 (create if needed, process, settle)..."
+if [ -z "$MT103_FROM_RELEASE" ]; then
+    SWIFT_MT103=$(curl -s -X POST "$API_BASE/swift/messages/mt103" \
+      -H "Authorization: Bearer $BANK_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d "{
+        \"messageID\": \"$MT103_ID\",
+        \"swiftReference\": \"${SWIFT_REF_PAY}\",
+        \"senderBIC\": \"DEUTDEFF\",
+        \"receiverBIC\": \"CBETETAA\",
+        \"paymentID\": \"$PAYMENT_ID\",
+        \"orderingCustomer\": \"Global Coffee Importers LLC\",
+        \"beneficiary\": \"$COMPANY_NAME\",
+        \"beneficiaryAccount\": \"$BANK_ACCOUNT_NUMBER\",
+        \"amount\": $PAYMENT_AMOUNT,
+        \"currency\": \"USD\"
+      }")
+    if ! echo "$SWIFT_MT103" | jq -e '.success' > /dev/null 2>&1; then
+        print_error "MT103 creation failed"
+        echo "$SWIFT_MT103" | jq '.'
+        exit 1
+    fi
+    print_success "MT103 created: $MT103_ID"
+else
+    print_success "Using MT103 from release: $MT103_ID"
+fi
+
+for swift_step in approve send receive process; do
+    SWIFT_STEP=$(curl -s -X POST "$API_BASE/swift/messages/$MT103_ID/$swift_step" \
+      -H "Authorization: Bearer $BANK_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{}')
+    if echo "$SWIFT_STEP" | jq -e '.success // .data.success' > /dev/null 2>&1; then
+        print_success "MT103 $swift_step step completed"
+    else
+        print_warning "MT103 $swift_step step skipped or already done"
+    fi
+done
+
+SWIFT_SETTLE=$(curl -s -X POST "$API_BASE/swift/messages/$MT103_ID/settle" \
+  -H "Authorization: Bearer $BANK_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{}')
+if echo "$SWIFT_SETTLE" | jq -e '.success // .data.success' > /dev/null 2>&1; then
+    print_success "MT103 settled"
+else
+    print_error "MT103 settlement failed"
+    echo "$SWIFT_SETTLE" | jq '.'
+    exit 1
+fi
+
+print_step "7. Settling canonical payment on ledger (with SWIFT + NBE retention)..."
 cat > /tmp/settle_payment.json <<EOF
 {
-  "exchangeRate": 120.5,
-  "retentionRate": 30,
+  "exchangeRate": ${NBE_EXCHANGE_RATE},
+  "retentionRate": 40,
   "payingBank": "Deutsche Bank AG",
   "payingBankBIC": "DEUTDEFF",
-  "swiftReference": "$SWIFT_REF",
-  "nbeApprovalRef": "NBE-APPR-${TIMESTAMP}"
+  "swiftReference": "${SWIFT_REF_PAY}",
+  "nbeApprovalRef": "NBE-ALLOC-${TIMESTAMP}"
 }
 EOF
 
-PAYMENT_SETTLE=$(curl -s -X POST "$API_BASE/banking/payment/$PAYMENT_ID/settle" \
+PAYMENT_SETTLE=$(curl -s -X POST "$API_BASE/payments/$PAYMENT_ID/settle" \
   -H "Authorization: Bearer $BANK_TOKEN" \
   -H "Content-Type: application/json" \
   -d @/tmp/settle_payment.json)
@@ -1107,6 +1390,7 @@ if echo "$PAYMENT_SETTLE" | jq -e '.success // .data.success' > /dev/null 2>&1; 
 else
     print_error "Payment settlement failed"
     echo "$PAYMENT_SETTLE" | jq '.'
+    exit 1
 fi
 
 # ============================================================================

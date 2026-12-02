@@ -2086,6 +2086,44 @@ router.post('/:shipmentID/book-freight',
         // Mirror FREIGHT_BOOKED into Postgres (the old handler only
         // updated the chain, so the portal query found no bookings).
         await mirrorShipmentStatusPG(shipmentID, 'FREIGHT_BOOKED');
+        // Payment initiation checks Postgres for an active freight booking;
+        // mirror the ledger booking so exporter PAY-<shipment> can proceed.
+        try {
+          const activeBooking = await postgresDb.get(
+            `SELECT booking_id FROM shipping_bookings
+             WHERE shipment_id = $1
+               AND COALESCE(UPPER(status), '') NOT IN ('CANCELLED', 'REJECTED')
+             LIMIT 1`,
+            [shipmentID]
+          );
+          if (!activeBooking) {
+            const shipmentRow = await postgresDb.get(
+              `SELECT exporter_id FROM shipments WHERE shipment_id = $1`,
+              [shipmentID]
+            );
+            const bookingId = `BOOK-${shipmentID}`;
+            await postgresDb.run(
+              `INSERT INTO shipping_bookings (
+                booking_id, shipment_id, exporter_id, carrier, vessel_name,
+                container_type, number_of_containers, origin, destination,
+                estimated_departure, estimated_arrival, status, created_at, updated_at
+              ) VALUES ($1, $2, $3, $4, $5, 'DRY', 1, $6, $7, $8, $9, 'BOOKED', NOW(), NOW())`,
+              [
+                bookingId,
+                shipmentID,
+                shipmentRow?.exporter_id || null,
+                freightForwarder,
+                vesselName || null,
+                portOfLoading || 'Djibouti Port',
+                portOfDischarge || '',
+                estimatedDepartureDate,
+                estimatedArrivalDate || null,
+              ]
+            );
+          }
+        } catch (bookingMirrorErr: any) {
+          logger.warn(`[SHIPPING] Could not mirror freight booking to Postgres for ${shipmentID}:`, bookingMirrorErr);
+        }
         logger.info(`✅ [SHIPPING] Freight booked for ${shipmentID} via ${freightForwarder}`);
         // Audit: this inline chain move never called the audited
         // shipmentService method, so it left no audit_trail row.

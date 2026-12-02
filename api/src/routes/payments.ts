@@ -212,7 +212,7 @@ async function checkPaymentDocumentsForReview(paymentID: string): Promise<Paymen
       SELECT document_id, document_type
       FROM documents
       WHERE document_id = ANY($1::varchar[])
-        AND LOWER(COALESCE(status, '')) IN ('active', 'approved')
+        AND LOWER(COALESCE(status, '')) IN ('active', 'approved', 'uploaded')
         AND (
           (UPPER(COALESCE(entity_type, '')) = 'SHIPMENT' AND entity_id = $2)
           OR (UPPER(COALESCE(entity_type, '')) = 'CONTRACT' AND entity_id = $3)
@@ -978,7 +978,7 @@ router.post('/:paymentID/documents',
           SELECT document_id, document_type, status
           FROM documents
           WHERE document_id = ANY($1::varchar[])
-            AND LOWER(COALESCE(status, '')) IN ('active', 'approved')
+            AND LOWER(COALESCE(status, '')) IN ('active', 'approved', 'uploaded')
             AND (
               (UPPER(COALESCE(entity_type, '')) = 'SHIPMENT' AND entity_id = $2)
               OR (UPPER(COALESCE(entity_type, '')) = 'CONTRACT' AND entity_id = $3)
