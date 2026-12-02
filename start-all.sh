@@ -1010,6 +1010,14 @@ start_blockchain_network() {
             write_info "Check: $COMPOSE -f docker-compose-fabric.yml logs"
             exit 1
         fi
+
+        # Host-managed API (Cloud Agent / local dev): do not keep the bind-mounted
+        # cecbs-api container — it conflicts with host node_modules and breaks migrations.
+        if [ "${CECBS_PREFER_HOST_API:-}" = "1" ] || [ "${CECBS_PREFER_HOST_API:-}" = "true" ]; then
+            write_info "CECBS_PREFER_HOST_API enabled — using host API; stopping cecbs-api container"
+            docker stop cecbs-api 2>/dev/null || true
+            docker rm -f cecbs-api 2>/dev/null || true
+        fi
         
         write_success "Fabric containers started"
         
@@ -1639,8 +1647,13 @@ initialize_database() {
                 npm run build >/dev/null 2>&1 || write_warning "API build failed"
             fi
             
-            # Check if API container is running
-            if docker ps --format '{{.Names}}' | grep -q "cecbs-api"; then
+            # Only migrate inside the container when it is actually running (not restarting).
+            cecbs_api_running=false
+            if docker ps --filter "name=^cecbs-api$" --filter "status=running" --format '{{.Names}}' | grep -q '^cecbs-api$'; then
+                cecbs_api_running=true
+            fi
+
+            if [ "$cecbs_api_running" = true ]; then
                 # Run migrations inside the Docker container where pg module is available
                 write_step "Running migrations inside API container..."
                 
@@ -1731,15 +1744,24 @@ async function runMigrations() {
 runMigrations();
 MIGRATION_EOF
                 
-                # Copy script to container's working directory and run it
-                docker cp /tmp/run-migrations-host.js cecbs-api:/app/run-migrations.js
-                docker exec -w /app cecbs-api node run-migrations.js "$DATABASE_URL"
-                local migration_result=$?
-                
-                # Cleanup
-                docker exec cecbs-api rm -f /app/run-migrations.js 2>/dev/null
+                migration_result=1
+                if docker cp /tmp/run-migrations-host.js cecbs-api:/app/run-migrations.js 2>/dev/null; then
+                    if docker exec -w /app cecbs-api node run-migrations.js "$DATABASE_URL"; then
+                        migration_result=0
+                    fi
+                    docker exec cecbs-api rm -f /app/run-migrations.js 2>/dev/null || true
+                else
+                    write_warning "Could not copy migration runner into cecbs-api; using host migration runner"
+                fi
                 rm -f /tmp/run-migrations-host.js
-                
+
+                if [ $migration_result -ne 0 ]; then
+                    write_step "Running migrations on host (api/scripts/run-dist-migrations.js)..."
+                    if DATABASE_URL="$DATABASE_URL" node "$API_DIR/scripts/run-dist-migrations.js"; then
+                        migration_result=0
+                    fi
+                fi
+
                 if [ $migration_result -eq 0 ]; then
                     write_success "All migrations completed successfully"
                     DATABASE_MIGRATED=true
@@ -1749,10 +1771,14 @@ MIGRATION_EOF
                     return 1
                 fi
             else
-                write_warning "API container not running, skipping database migrations"
-                write_info "Migrations were NOT applied by this script: they run when the API starts"
-                write_info "(api/src/server.ts runMigrations — the API refuses to start on migration failure)"
-                write_info "Start the API for migrations to apply; the final banner will show this step as SKIPPED"
+                write_step "Running migrations on host (api/scripts/run-dist-migrations.js)..."
+                if DATABASE_URL="$DATABASE_URL" node "$API_DIR/scripts/run-dist-migrations.js"; then
+                    write_success "All migrations completed successfully"
+                    DATABASE_MIGRATED=true
+                else
+                    write_error "Host migration failed"
+                    return 1
+                fi
             fi
             cd "$PROJECT_ROOT"
 
@@ -2161,6 +2187,12 @@ EOF
     fi
     if [ "$api_is_host_managed" = true ]; then
         write_info "A healthy host API is already running; its IPFS setting will be checked after the daemon is ready."
+        if ! $COMPOSE -f docker-compose-fabric.yml up -d ipfs; then
+            IPFS_STATUS="unreachable"
+            write_error "Could not start the IPFS Compose service"
+            return 1
+        fi
+    elif [ "${CECBS_PREFER_HOST_API:-}" = "1" ] || [ "${CECBS_PREFER_HOST_API:-}" = "true" ]; then
         if ! $COMPOSE -f docker-compose-fabric.yml up -d ipfs; then
             IPFS_STATUS="unreachable"
             write_error "Could not start the IPFS Compose service"
