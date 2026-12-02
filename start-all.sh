@@ -990,9 +990,23 @@ start_blockchain_network() {
             return 1
         fi
     else
+        cd "$PROJECT_ROOT"
+        # Snapshot / warm-fork boots often have stopped project containers; do
+        # not tear them down (that breaks ledger data and causes name races).
+        if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q '^peer0\.ecta'; then
+            write_info "Existing Fabric containers found (stopped); starting without compose down"
+            if [ -x "$PROJECT_ROOT/.cursor/ensure-fabric-stack.sh" ]; then
+                bash "$PROJECT_ROOT/.cursor/ensure-fabric-stack.sh"
+            else
+                $COMPOSE -f docker-compose-fabric.yml start 2>/dev/null || true
+                $COMPOSE -f docker-compose-fabric.yml up -d --no-recreate || true
+            fi
+            write_success "Fabric containers started"
+            write_step "Waiting for blockchain services to initialize..."
+            sleep 15
+        else
         # Clean up and start fresh
         write_step "Cleaning up old containers (if any)..."
-        cd "$PROJECT_ROOT"
         if [ "$CLEAN" = true ]; then
             write_warning "--clean: removing ALL data volumes (Postgres + ledger)"
             $COMPOSE -f docker-compose-fabric.yml down -v 2>/dev/null || true
@@ -1005,10 +1019,24 @@ start_blockchain_network() {
         # directly: the old `if [ $? -ne 0 ]` after this line could never
         # run, because `set -e` exits at the failing command first.
         write_step "Starting Fabric network containers..."
-        if ! $COMPOSE -f docker-compose-fabric.yml up -d; then
-            write_error "Failed to start Fabric network containers"
-            write_info "Check: $COMPOSE -f docker-compose-fabric.yml logs"
-            exit 1
+        if ! $COMPOSE -f docker-compose-fabric.yml up -d --remove-orphans 2>/tmp/cecbs-compose-up.log; then
+            write_warning "Compose up failed (common after snapshot boots); starting existing containers..."
+            $COMPOSE -f docker-compose-fabric.yml start 2>/dev/null || true
+            if ! $COMPOSE -f docker-compose-fabric.yml up -d --no-recreate 2>>/tmp/cecbs-compose-up.log; then
+                if [ -x "$PROJECT_ROOT/.cursor/ensure-fabric-stack.sh" ]; then
+                    write_step "Running stack recovery helper..."
+                    bash "$PROJECT_ROOT/.cursor/ensure-fabric-stack.sh" || {
+                        write_error "Failed to start Fabric network containers"
+                        write_info "Check: $COMPOSE -f docker-compose-fabric.yml logs"
+                        tail -30 /tmp/cecbs-compose-up.log 2>/dev/null || true
+                        exit 1
+                    }
+                else
+                    write_error "Failed to start Fabric network containers"
+                    write_info "Check: $COMPOSE -f docker-compose-fabric.yml logs"
+                    exit 1
+                fi
+            fi
         fi
 
         # Host-managed API (Cloud Agent / local dev): do not keep the bind-mounted
@@ -1024,6 +1052,7 @@ start_blockchain_network() {
         # Wait for critical services
         write_step "Waiting for blockchain services to initialize..."
         sleep 15
+        fi
     fi
     
     wait_for_port $POSTGRES_PORT "PostgreSQL" 45 || write_warning "PostgreSQL may not be ready"

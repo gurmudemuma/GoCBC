@@ -97,8 +97,24 @@ async function main() {
   // does not start migrations against a stopped database.
   if (insideCompose) return;
 
+  let databaseReady = await databaseResponds();
+  let ipfsReady = await ipfsResponds();
+  if (databaseReady && ipfsReady) {
+    console.log('PostgreSQL and IPFS are already ready; starting the API.');
+    return;
+  }
+
   console.log('Preparing PostgreSQL and IPFS for the local API...');
-  startComposeDependencies();
+  try {
+    startComposeDependencies();
+  } catch (error) {
+    [databaseReady, ipfsReady] = await Promise.all([databaseResponds(), ipfsResponds()]);
+    if (databaseReady && ipfsReady) {
+      console.log('Compose reported an error but PostgreSQL and IPFS are responding; starting the API.');
+      return;
+    }
+    throw error;
+  }
   await waitForDependencies();
   console.log('PostgreSQL and IPFS are ready; starting the API.');
 }

@@ -35,22 +35,33 @@ fi
 step "1/6 — Docker daemon"
 bash "$ROOT/.cursor/ensure-docker.sh"
 
-step "2/6 — Full stack (./start-all.sh: Fabric → chaincode → DB → API → UI)"
+if curl -fsS --max-time 3 "http://127.0.0.1:3001/health" >/dev/null 2>&1 \
+  && curl -fsS --max-time 3 "http://127.0.0.1:3000/" >/dev/null 2>&1; then
+  step "2/6 — Skipped (API and UI already healthy)"
+  step "6/6 — Readiness verification"
+  bash "$ROOT/.cursor/verify-system-ready.sh"
+  exit 0
+fi
+
+step "2/6 — Fabric stack (idempotent)"
+bash "$ROOT/.cursor/ensure-fabric-stack.sh"
+
+step "3/6 — Full stack (./start-all.sh: channel → chaincode → DB → API → UI)"
 if command -v sg >/dev/null 2>&1 && id -nG | grep -qw docker; then
   sg docker -c "cd '$ROOT' && ./start-all.sh"
 else
   ./start-all.sh
 fi
 
-step "3/6 — Portal seed users (if needed)"
+step "4/6 — Portal seed users (if needed)"
 node "$ROOT/scripts/seed-users.js" || true
 
-step "4/6 — NBE exchange rate (non-interactive defaults)"
+step "5/6 — NBE exchange rate (non-interactive defaults)"
 if [ -f "$ROOT/scripts/set-nbe-initial-data.sh" ]; then
   bash "$ROOT/scripts/set-nbe-initial-data.sh" || echo "NBE init skipped or already set (see scripts/set-nbe-initial-data.sh)"
 fi
 
-step "5/6 — Host API with Docker access (if start-all did not leave API healthy)"
+step "6/6 — API/UI (fallback if start-all did not leave them healthy)"
 if ! curl -fsS --max-time 3 "http://127.0.0.1:3001/health" >/dev/null 2>&1; then
   tmux has-session -t cecbs_api 2>/dev/null || tmux new-session -d -s cecbs_api \
     "bash -lc 'cd \"$ROOT/api\" && export REDIS_PASSWORD=\"$REDIS_PASSWORD\"; sg docker -c \"npm run dev\" >> /tmp/cecbs-api.log 2>&1'"
@@ -65,7 +76,6 @@ if ! curl -fsS --max-time 3 "http://127.0.0.1:3000/" >/dev/null 2>&1; then
     "bash -lc 'cd \"$ROOT/ui\" && npm run dev >> /tmp/cecbs-ui.log 2>&1'"
 fi
 
-step "6/6 — Readiness verification"
 bash "$ROOT/.cursor/verify-system-ready.sh"
 
 echo ""
