@@ -34,3 +34,5 @@ The `scripts/` directory contains many one-off shell and SQL utilities (deploy, 
 ## Contributing documentation
 
 Edit files under `docs/` only. Do not add duplicate “COMPLETE” or session summary markdown at repo root. API behavior: update `docs/workflows.md` when the canonical E2E script changes.
+
+See also [deployment.md](./deployment.md), [frontend.md](./frontend.md), [repository-map.md](./repository-map.md), and [extended-modules.md](./extended-modules.md).
