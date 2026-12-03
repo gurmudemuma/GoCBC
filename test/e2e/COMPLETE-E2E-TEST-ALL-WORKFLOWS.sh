@@ -41,8 +41,9 @@ SHIPMENT_ID="SHIP-E2E-${TIMESTAMP}"
 SHIPMENT_ID_PARTIAL=""
 INSPECTION_ID="INSP-E2E-${TIMESTAMP}"
 CUSTOMS_ID="CUSTOMS-E2E-${TIMESTAMP}"
-LC_NUMBER="LC-E2E-${TIMESTAMP}"
-LC_NUMBER_2="LC-E2E-${TIMESTAMP}-002"
+# Canonical LC id: created on-ledger when ECTA approves the contract (LC handoff).
+LC_NUMBER="LC-${CONTRACT_ID}"
+LC_NUMBER_2="LC-${CONTRACT_ID_2}"
 PAYMENT_ID="PAY-${SHIPMENT_ID}"
 EXPORT_PERMIT_NO="PERMIT-${TIMESTAMP}"
 PAYMENT_AMOUNT="425000"
@@ -375,6 +376,21 @@ CONTRACT_APPROVAL=$(curl -s -X POST "$API_BASE/contracts/$CONTRACT_ID/approve" \
   -d '{"comments":"Approved"}')
 if echo "$CONTRACT_APPROVAL" | jq -e '.success // .data.success' > /dev/null 2>&1; then
     print_success "First contract approved"
+    HANDOFF_LC=$(echo "$CONTRACT_APPROVAL" | jq -r '.data.lcHandoff.lcId // .lcHandoff.lcId // empty')
+    HANDOFF_STATUS=$(echo "$CONTRACT_APPROVAL" | jq -r '.data.lcHandoff.status // .lcHandoff.status // empty')
+    if [ -n "$HANDOFF_LC" ]; then
+        LC_NUMBER="$HANDOFF_LC"
+    fi
+    if [ "$HANDOFF_STATUS" = "failed" ]; then
+        print_error "LC handoff failed on contract approval"
+        echo "$CONTRACT_APPROVAL" | jq '.data.lcHandoff // .lcHandoff'
+        exit 1
+    fi
+    if [ "$LC_NUMBER" != "LC-${CONTRACT_ID}" ]; then
+        print_error "Unexpected LC id from handoff: $LC_NUMBER (expected LC-${CONTRACT_ID})"
+        exit 1
+    fi
+    print_success "LC handoff confirmed: $LC_NUMBER (${HANDOFF_STATUS:-created})"
 else
     print_error "Contract approval failed"
     exit 1
@@ -451,46 +467,18 @@ upload_lc_approval_documents
 # ============================================================================
 print_header "STAGE 4: LC LIFECYCLE WITH AMENDMENTS & DISCREPANCIES"
 
-print_step "1. Requesting LC..."
-LC_RESPONSE=$(curl -s -X POST "$API_BASE/banking/lc/request" \
-  -H "Authorization: Bearer $ECTA_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"lcID\": \"$LC_NUMBER\",
-    \"lcNumber\": \"$LC_NUMBER\",
-    \"contractID\": \"$CONTRACT_ID\",
-    \"exporterID\": \"$EXPORTER_ID\",
-    \"amount\": 425000,
-    \"currency\": \"USD\",
-    \"bankName\": \"Deutsche Bank AG\",
-    \"beneficiaryBank\": \"Commercial Bank of Ethiopia\",
-    \"issuingBank\": \"Deutsche Bank AG\",
-    \"advisingBank\": \"Commercial Bank of Ethiopia\",
-    \"beneficiary\": \"$COMPANY_NAME\",
-    \"applicant\": \"Global Coffee Importers LLC\",
-    \"issueDate\": \"2026-11-04\",
-    \"expiryDate\": \"2028-12-31\",
-    \"terms\": \"At sight\"
-  }")
-# LC_NUMBER is already set, just check for success
-if echo "$LC_RESPONSE" | jq -e '.success' > /dev/null 2>&1; then
-    print_success "LC requested: $LC_NUMBER"
-elif echo "$LC_RESPONSE" | jq -e '.error.code == "DUPLICATE_LC"' > /dev/null 2>&1; then
-    LC_NUMBER=$(echo "$LC_RESPONSE" | jq -r '.error.existingLC // empty')
-    if [ -n "$LC_NUMBER" ]; then
-        print_success "LC already exists for contract (auto-created on approval): $LC_NUMBER"
-    else
-        print_error "LC request failed (duplicate but no existingLC in response)"
-        echo "$LC_RESPONSE" | jq '.'
-        exit 1
-    fi
+print_step "1. Verifying LC from contract approval (no manual /lc/request)..."
+LC_READ=$(curl -s -H "Authorization: Bearer $BANK_TOKEN" "$API_BASE/banking/lc/$LC_NUMBER")
+if echo "$LC_READ" | jq -e '.success' > /dev/null 2>&1; then
+    LC_STATUS=$(echo "$LC_READ" | jq -r '(.data.status // .data.Status // "unknown")' | tr '[:lower:]' '[:upper:]')
+    print_success "LC on ledger: $LC_NUMBER (status ${LC_STATUS})"
 else
-    print_error "LC request failed"
-    echo "$LC_RESPONSE" | jq '.'
+    print_error "LC $LC_NUMBER not found — contract approval must create LC-${CONTRACT_ID}"
+    echo "$LC_READ" | jq '.'
     exit 1
 fi
 
-print_step "2. Approving LC..."
+print_step "2. Approving LC (bank)..."
 LC_APPROVAL=$(curl -s -X POST "$API_BASE/banking/lc/$LC_NUMBER/approve" \
   -H "Authorization: Bearer $BANK_TOKEN" \
   -H "Content-Type: application/json" \
@@ -503,7 +491,7 @@ else
     exit 1
 fi
 
-print_step "3. Issuing LC..."
+print_step "3. Issuing LC (auto-creates FOREX_${LC_NUMBER}_REQUEST)..."
 LC_ISSUANCE=$(curl -s -X POST "$API_BASE/banking/lc/$LC_NUMBER/issue" \
   -H "Authorization: Bearer $BANK_TOKEN" \
   -H "Content-Type: application/json" \
@@ -572,32 +560,14 @@ print_info "Note: Skipping actual rejection to keep LC valid for payment stage"
 # ============================================================================
 print_header "STAGE 5: FOREX ALLOCATION & REPATRIATION"
 
-print_step "1. Creating forex request..."
-FOREX_ID="FOREX_${LC_NUMBER}"
-FOREX_RESPONSE=$(curl -s -X POST "$API_BASE/forex" \
-  -H "Authorization: Bearer $BANK_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"forexID\": \"$FOREX_ID\",
-    \"contractID\": \"$CONTRACT_ID\",
-    \"exporterID\": \"$EXPORTER_ID\",
-    \"amount\": 425000,
-    \"currency\": \"USD\"
-  }")
-if echo "$FOREX_RESPONSE" | jq -e '.success' > /dev/null 2>&1; then
-    print_success "Forex request created: $FOREX_ID"
-elif echo "$FOREX_RESPONSE" | jq -e '.error.code == "FOREX_REQUEST_ALREADY_EXISTS"' > /dev/null 2>&1; then
-    FOREX_ID=$(echo "$FOREX_RESPONSE" | jq -r '.error.existingForexId // empty')
-    if [ -n "$FOREX_ID" ]; then
-        print_success "Forex request already exists (auto-created with LC): $FOREX_ID"
-    else
-        print_error "Forex request failed (duplicate but no existingForexId)"
-        echo "$FOREX_RESPONSE" | jq '.'
-        exit 1
-    fi
+print_step "1. Confirming forex request from LC issuance..."
+FOREX_ID="FOREX_${LC_NUMBER}_REQUEST"
+FOREX_READ=$(curl -s -H "Authorization: Bearer $NBE_TOKEN" "$API_BASE/forex/$FOREX_ID")
+if echo "$FOREX_READ" | jq -e '.success // .data.forexId // .data.forex_id' > /dev/null 2>&1; then
+    print_success "Forex request from LC issue: $FOREX_ID"
 else
-    print_error "Forex request failed"
-    echo "$FOREX_RESPONSE" | jq '.'
+    print_error "Forex $FOREX_ID missing — issue LC before forex allocation"
+    echo "$FOREX_READ" | jq '.'
     exit 1
 fi
 
