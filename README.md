@@ -1,141 +1,46 @@
-# GoCBC - Ethiopian Coffee Export Blockchain System
+# GoCBC — Ethiopian Coffee Export Blockchain System (CECBS)
 
-## System Overview
-
-GoCBC is a comprehensive blockchain-based coffee export management system for Ethiopia, integrating 7 organizations (ECTA, Banks, NBE, Customs, Shipping, Quality, ECX) into a unified platform.
-
-### Key Features
-- ✅ Hyperledger Fabric 2.5 blockchain
-- ✅ 6-peer multi-organization network
-- ✅ Complete export workflow management
-- ✅ Forex allocation & repatriation
-- ✅ Letter of Credit (LC) lifecycle
-- ✅ Payment processing & settlement
-- ✅ Quality inspection & customs clearance
-- ✅ Document management & digital signatures
-- ✅ SWIFT message generation
-- ✅ Real-time shipment tracking
-
-## Quick Start
-
-```bash
-# Start all services
-./start-all.sh
-
-# Stop all services
-./stop-all.sh
-
-# Run E2E tests
-./test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh
-
-# Check system health
-./test/e2e/COMPONENT-HEALTH-CHECK-V2.sh
-```
+Multi-organization platform for **exporter onboarding**, **sales contracts**, **letters of credit**, **shipments**, **customs**, **shipping**, **forex**, **SWIFT**, and **payment settlement** on Hyperledger Fabric, with a Next.js portal suite and a TypeScript API.
 
 ## Documentation
 
-| Category | Location |
-|----------|----------|
-| **Architecture** | [Docs/CODEBASE-ARCHITECTURE-ANALYSIS.md](Docs/CODEBASE-ARCHITECTURE-ANALYSIS.md) |
-| **Testing** | [Docs/POST-CLEANUP-VERIFICATION.md](Docs/POST-CLEANUP-VERIFICATION.md) |
-| **Complete Reports** | [Docs/](Docs/) |
-| **Test Scripts** | [test/e2e/](test/e2e/) |
-| **Deployment Guides** | [scripts/](scripts/) |
+**Start here:** [docs/README.md](./docs/README.md)
 
-## System Architecture
+| Topic | File |
+|-------|------|
+| Architecture | [docs/architecture.md](./docs/architecture.md) |
+| Workflows | [docs/workflows.md](./docs/workflows.md) |
+| Portals & roles | [docs/portals-and-roles.md](./docs/portals-and-roles.md) |
+| API map | [docs/api-overview.md](./docs/api-overview.md) |
+| Chaincode | [docs/chaincode.md](./docs/chaincode.md) |
+| Testing | [docs/testing.md](./docs/testing.md) |
+| Development | [docs/development.md](./docs/development.md) |
 
-```
-Frontend (React) → API (Node.js) → Blockchain (Fabric) → Database (PostgreSQL)
-                                         ↓
-                          6 Peers + 1 Orderer + 6 CouchDB
-```
+## Quick start
 
-### Components
-- **Frontend:** 7 portals (ECTA, Banks, NBE, Customs, Shipping, Quality, ECX)
-- **API:** 52 routes, 30+ services (Node.js/TypeScript)
-- **Blockchain:** 23 chaincode modules (Go)
-- **Database:** PostgreSQL with 51 tables
-
-## Directory Structure
-
-```
-GoCBC/
-├── api/                    # API server (Node.js/TypeScript)
-├── ui/                     # Frontend (React)
-├── blockchain/             # Fabric network configuration
-├── chaincodes/             # Smart contracts (Go)
-├── config/                 # Configuration files
-├── Docs/                   # 📚 Documentation & reports
-├── test/                  # 🧪 Test files & scripts
-├── logs/                   # 📋 Log files
-├── scripts/                # 🔧 Operational scripts
-├── archive/                # 📦 Archived/deprecated files
-├── start-all.sh           # Start all services
-├── stop-all.sh            # Stop all services
-└── README.md              # This file
-```
-
-## Testing
-
-### System Status
-- ✅ E2E Tests: 100% (12/12 stages passed)
-- ✅ Component Health: 95% (46/48 components)
-- ✅ All 7 Portals: Functional
-- ✅ Primary Goal: Forex allocation validated
-
-### Run Tests
 ```bash
-# Full E2E test
-cd test/e2e
-./COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh
-
-# Component health check
-./COMPONENT-HEALTH-CHECK-V2.sh
-
-# Integration tests
-cd test/integration
-./test-all-portals-comprehensive.sh
-```
-
-## Deployment
-
-### Production Deployment
-See [scripts/](scripts/) for deployment scripts.
-
-### Quick Deploy
-```bash
-# Full deployment
-./scripts/deployment/COMPLETE-DEPLOYMENT.sh
-
-# Start services
 ./start-all.sh
-
-# Verify deployment
-./test/e2e/COMPONENT-HEALTH-CHECK-V2.sh
+bash .cursor/verify-system-ready.sh
+bash test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh
 ```
 
-## Architecture Score
+- API: `http://localhost:3001` — base `/api/v1`, Swagger `/api-docs`
+- UI: `http://localhost:3000`
+- Channel: `coffeechannel` — chaincode `coffee` (Go, CCAAS)
 
-**Overall: 8.5/10** ⭐⭐⭐⭐⭐
+## Repository layout
 
-- Structure: 9/10
-- Code Quality: 8/10
-- Security: 8/10
-- Performance: 7/10
-- Testing: 7/10
-- Documentation: 8/10
-- Maintainability: 9/10
+```
+api/           REST + WebSocket gateway (Node/TypeScript)
+ui/            Next.js portals and public registration
+chaincodes/    Fabric chaincode (coffee)
+blockchain/    Network crypto and channel config
+test/          Canonical E2E and workflow tests (see docs/testing.md)
+tests/         Additional ad-hoc verification scripts
+scripts/       Operational shell/SQL tools (unchanged; see scripts/README.md)
+docs/          Project documentation (this is the only doc tree to maintain)
+```
 
-## Status
+## System status
 
-**Production Ready** ✅
-
-The system has been comprehensively validated and is approved for production deployment.
-
-## License
-
-[Add license information]
-
-## Contact
-
-[Add contact information]
+Production readiness depends on your deployment environment. For **behavioral** truth, use the canonical E2E script above (export through payment **SETTLED**). Older report-style markdown under `Docs/` was removed; do not rely on archived session summaries.

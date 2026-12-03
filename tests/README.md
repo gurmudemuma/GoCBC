@@ -1,42 +1,21 @@
-# CECBS Test Files
+# `tests/` — ad-hoc verification (repository root)
 
-Test scripts and validation utilities for the Coffee Export Blockchain System.
+This folder is **separate from** `test/`, which holds the **canonical** E2E script under `test/e2e/`.
 
-## Test Files
+## Purpose
 
-- `test-complete-workflow.js` - End-to-end workflow testing
-- `test-blockchain-connection.sh` - Blockchain connectivity test
-- `test-all-portals.sh` - All portal functionality tests
-- `test-customs-data.js` - Customs data validation
-- `test-document-display.js` - Document upload/display tests
-- `test-document-flow.sh` - Document flow testing
-- `test-payment-methods.js` - Payment method tests
-- `validate-full-integration.js` - Full integration validation
-- `verify-all-actions.js` - All actions verification
-- `verify-portal-actions.js` - Portal actions verification
-- `verify-swift-build.sh` - SWIFT build verification
-- `quick-verify.js` - Quick system verification
-- `final-actions-verification.js` - Final actions audit
-- `detailed-action-audit.js` - Detailed action audit
+Shell and Node scripts here were added for **targeted debugging**: portal tab clicks, customs UI flows, SWIFT build checks, blockchain identity probes, and similar one-off exercises. They assume a running stack (`./start-all.sh`) and correct admin credentials.
 
-## Usage
+## When to use what
 
-Most tests require the system to be running. Start services first:
+| Need | Use |
+|------|-----|
+| Prove full export → payment SETTLED | `test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh` |
+| Prove onboarding only | `test/e2e/exporter-individual-application.sh` |
+| Debug one portal or endpoint | Scripts in this `tests/` folder |
+| Understand workflows | [../docs/workflows.md](../docs/workflows.md) |
 
-```bash
-# Start blockchain
-cd blockchain && docker-compose up -d
+## Conventions
 
-# Start API
-cd api && npm start
-
-# Start UI
-cd ui && npm start
-
-# Run tests
-node tests/test-complete-workflow.js
-```
-
----
-
-For deployment testing, see `docs/deployment/` folder.
+- Many files are `.js` or `.sh` with hard-coded ids from past runs — treat output as diagnostic, not as CI gates.
+- Do not add duplicate “completion summary” markdown here; update [../docs/testing.md](../docs/testing.md) if you add a regularly run script worth documenting.

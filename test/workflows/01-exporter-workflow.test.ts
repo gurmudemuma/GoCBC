@@ -1,6 +1,11 @@
 /**
- * Exporter Portal Workflow Test
- * Tests all 8 tabs and status transitions
+ * Exporter portal API workflow (TypeScript).
+ *
+ * Exercises authenticated exporter calls: profile, contracts, forex/LC requests,
+ * shipments, customs declarations, and related status validators against a running API.
+ *
+ * Does not replace the canonical bash E2E (`test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh`).
+ * See docs/workflows.md for the full export-to-payment spine.
  */
 
 import { ExporterAPI } from '../helpers/api-client';

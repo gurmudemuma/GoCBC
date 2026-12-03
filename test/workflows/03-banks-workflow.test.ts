@@ -1,6 +1,9 @@
 /**
- * Banks Portal Workflow Test
- * Tests hierarchical structure: 4 Parents → 9 Children + 4 Payment Methods
+ * Banks portal API workflow (TypeScript).
+ *
+ * Covers LC, payment, SWIFT, and document-examination related bank routes
+ * exposed to the banks portal. Payment settlement semantics are defined in
+ * docs/workflows.md (reconcile-verified-payment, release-payment, PAY-<shipment>).
  */
 
 import { BanksAPI } from '../helpers/api-client';

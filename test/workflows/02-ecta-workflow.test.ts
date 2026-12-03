@@ -1,6 +1,11 @@
 /**
- * ECTA Portal Workflow Test
- * Tests all 10 tabs including 5-stage Quality Control workflow
+ * ECTA portal API workflow (TypeScript).
+ *
+ * Exercises ECTA-authenticated routes: exporter oversight, contracts, quality
+ * inspection stages, permits, and related list/transition endpoints.
+ *
+ * Complements but does not replace test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh.
+ * See docs/portals-and-roles.md and docs/workflows.md.
  */
 
 import { ECTAAPI } from '../helpers/api-client';

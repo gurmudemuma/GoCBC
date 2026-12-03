@@ -1,46 +1,41 @@
-# GoCBC Test Suite
+# `test/` — automated verification
 
-## Test Categories
+This directory contains the **primary test tree** for GoCBC. Project-wide testing philosophy and layout: [../docs/testing.md](../docs/testing.md).
 
-### E2E Tests (`e2e/`)
-Complete end-to-end workflow tests covering all 7 portals.
+## Canonical E2E (use this first)
 
-**Main Test:**
-- `COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh` - Comprehensive E2E test (12 stages)
-- `COMPONENT-HEALTH-CHECK-V2.sh` - System health validation
+| Script | What it proves |
+|--------|----------------|
+| `e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh` | Full spine: individual exporter apply → contract/LC → forex → shipment/docs → customs → shipping → payment **SETTLED**; reject/resubmit paths; strict pass/fail output |
+| `e2e/exporter-individual-application.sh` | Public individual apply → applicant docs → ECTA approve |
+| `e2e/COMPONENT-HEALTH-CHECK-V2.sh` | Component health (when present in tree) |
 
-**Results:** 100% success (12/12 stages passed)
+Requires API at `http://localhost:3001/api/v1` and `CECBS_E2E_TEST=1` (set in scripts).
 
-### Integration Tests (`integration/`)
-Multi-component integration tests.
+## TypeScript workflow tests
 
-**Main Tests:**
-- `test-all-portals-comprehensive.sh` - All portal functionality
-- `test-complete-workflow.sh` - Complete workflow validation
-- `continue-workflow-test.sh` - Workflow continuation
+`workflows/` — portal-oriented tests using `helpers/api-client` and status validators. They complement but do not replace the bash E2E:
 
-### Unit Tests (`unit/`)
-Individual component tests (run via npm/jest).
+| File | Scope |
+|------|--------|
+| `01-exporter-workflow.test.ts` | Exporter portal APIs and status checks |
+| `02-ecta-workflow.test.ts` | ECTA admin flows |
+| `03-banks-workflow.test.ts` | Bank / LC oriented calls |
+| `04-nbe-workflow.test.ts` | NBE / forex oriented calls |
+| `05-all-portals.test.ts` | Smoke across portal roles |
 
-### Test Scripts (`scripts/`)
-Various utility test scripts for specific components.
+Run via `run-all-workflows.ts` or your test runner when the stack is up.
 
-## Running Tests
+## Other folders
 
-```bash
-# Full E2E test
-cd e2e
-./COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh
+| Path | Notes |
+|------|--------|
+| `integration/` | Endpoint catalog / integration JSON; reference for API surface |
+| `unit/` | Unit tests |
+| `ui/` | Shell scripts validating portal tabs ([ui/README.md](./ui/README.md)) |
+| `scripts/` | **Legacy** API/Fabric probes — kept unchanged; prefer `e2e/` for workflow truth |
+| `test-results/` | Generated run summaries (not documentation) |
 
-# System health check
-cd e2e
-./COMPONENT-HEALTH-CHECK-V2.sh
+## Do not use as spec
 
-# Portal tests
-cd integration
-./test-all-portals-comprehensive.sh
-```
-
-## Test Results
-
-See `../logs/test-results/` for test execution logs.
+Removed files (`API-ENDPOINTS-REFERENCE.md`, `TEST-RESULTS-SUMMARY.md`, old `test-results/*.md`) were stale. For API routes see [../docs/api-overview.md](../docs/api-overview.md) and live Swagger.

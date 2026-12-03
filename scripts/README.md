@@ -1,51 +1,19 @@
-# CECBS Utility Scripts
+# `scripts/` — operational utilities
 
-Utility scripts for data migration, testing, and system maintenance.
+This directory contains **shell, SQL, and Node helpers** for deployment, chaincode lifecycle, database backfill, diagnostics, and local seeding. **Script bodies are not part of the documentation refresh** and are not rewritten here.
 
-## Utility Scripts (`utility/`)
+For what the product does and in what order, use:
 
-### Data Management
-- `create-simple-test-data.js` - Create simple test data
-- `create-test-shipping-data.js` - Create test shipping data
-- `recreate-test-data.js` - Recreate all test data
-- `populate-shipping-data.js` - Populate shipping data
+- [../docs/workflows.md](../docs/workflows.md) — business workflow spine
+- [../test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh](../test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh) — executable proof
 
-### Data Migration
-- `migrate-db-columns.js` - Migrate database columns
-- `migrate-old-applications.js` - Migrate old applications
-- `create-missing-users.js` - Create missing users
-- `register-missing-exporters.js` - Register missing exporters
+## Common categories (informal)
 
-### Data Verification
-- `analyze-portal-tables.js` - Analyze portal data tables
-- `check-inspection-data.js` - Check inspection data
-- `check-shipping-data.js` - Check shipping data
-- `diagnose-data-issue.js` - Diagnose data issues
+| Area | Examples in `scripts/` |
+|------|-------------------------|
+| Fabric / chaincode | approve, commit, package, deploy helpers |
+| Database | migrations support, backfills, NBE initial data (`set-nbe-initial-data.sh`) |
+| Diagnostics | API/blockchain health probes |
+| Seeding / fixes | one-off data repair (use with caution in shared envs) |
 
-### Data Fixes
-- `fix-lab-certification.js` - Fix lab certification issues
-- `fix-shipment-data.js` - Fix shipment data
-- `approve-contracts.js` - Approve pending contracts
-- `complete-pending-inspections.js` - Complete pending inspections
-
-### Old Windows Scripts
-- Various `.bat`, `.ps1`, `.sh` files for quick operations
-- Mostly for development, replaced by main scripts
-
-## Usage
-
-```bash
-# Run utility scripts from project root
-node scripts/utility/create-simple-test-data.js
-
-# Or from scripts directory
-cd scripts/utility
-node create-simple-test-data.js
-```
-
----
-
-For main operations, use scripts in project root:
-- `chaincode.sh` - Chaincode management
-- `prepare-deployment.sh` - Deployment preparation
-- `deploy-to-coffeex-cbe.sh` - Production deployment
+Run from repository root unless a script states otherwise. Prefer idempotent/bootstrap scripts referenced in [../docs/development.md](../docs/development.md) before ad-hoc fix scripts.

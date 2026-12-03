@@ -1,6 +1,8 @@
 /**
- * NBE Portal Workflow Test
- * Tests 8 tabs with 9 subtabs (3 tabs have subtabs each)
+ * NBE portal API workflow (TypeScript).
+ *
+ * Covers forex rates, allocation, retention/repatriation reporting routes used
+ * by the NBE portal. Canonical allocate step: POST /forex/allocate after LC issue.
  */
 
 import { NBEAPI } from '../helpers/api-client';

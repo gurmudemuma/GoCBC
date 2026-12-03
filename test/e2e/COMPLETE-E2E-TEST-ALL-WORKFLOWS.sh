@@ -1310,7 +1310,7 @@ require_api_success "Auxiliary customs declaration rejected" "$CUSTOMS_REJECT"
 # ============================================================================
 # STAGE 11: SHIPPING LIFECYCLE
 # ============================================================================
-print_header "STAGE 11: SHIPPING LIFECYCLE (8 STAGES)"
+print_header "STAGE 11: SHIPPING LIFECYCLE (9 CHAIN STEPS)"
 
 shipping_chain_step() {
     local label="$1"

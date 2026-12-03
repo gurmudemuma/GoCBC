@@ -1,6 +1,8 @@
 /**
- * All Remaining Portals Workflow Tests
- * Customs, Shipping, ECX - Simplified combined test
+ * Customs, shipping, and ECX portal smoke (TypeScript).
+ *
+ * Light authenticated calls for non-exporter orgs. Full customs/shipping chain
+ * steps are in test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh stages 10–11.
  */
 
 import { CustomsAPI, ShippingAPI, ECXAPI } from '../helpers/api-client';
