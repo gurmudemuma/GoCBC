@@ -42,9 +42,11 @@ DB_PASS="cecbs123"
 
 PSQL_CMD="PGPASSWORD=$DB_PASS psql -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_NAME"
 
+cd "$GO_CBC_ROOT"
+
 # Check 1: Migration files exist
 echo -e "${YELLOW}[1/5]${NC} Checking migration files..."
-MIGRATION_DIR="./api/src/migrations"
+MIGRATION_DIR="$GO_CBC_ROOT/api/src/migrations"
 if [ -d "$MIGRATION_DIR" ]; then
     MIGRATION_COUNT=$(ls -1 "$MIGRATION_DIR"/*.sql 2>/dev/null | wc -l)
     echo -e "${GREEN}✓${NC} Found $MIGRATION_COUNT migration file(s) in $MIGRATION_DIR"

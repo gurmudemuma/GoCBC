@@ -77,3 +77,16 @@ Readiness uses `sg docker` when available (see `.cursor/verify-system-ready.sh`)
 | JWT missing | `api/.env` from `api/.env.example`; install script rotates weak secrets |
 
 See [deployment.md](./deployment.md) for nginx and production hosts.
+
+## Confirm both Linux and Windows (Git Bash)
+
+After checkout, run:
+
+```bash
+bash scripts/verify-cross-platform.sh
+bash .cursor/verify-system-ready.sh   # requires ./start-system.sh first
+```
+
+**Linux:** `./start-system.sh` at the repo root.
+
+**Windows:** same commands in **Git Bash**, or double-click `scripts\run-*.bat` wrappers (they `cd` to the repo via `%~dp0` — any clone path). Chaincode scripts use `GO_CBC_ROOT` and `gocbc_docker_host_path` for `docker cp` on both platforms.

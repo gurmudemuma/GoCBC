@@ -1,4 +1,11 @@
 @echo off
+SETLOCAL
+SET "REPO=%~dp0.."
+cd /d "%REPO%"
 SET MSYS_NO_PATHCONV=1
-SET MSYS2_ARG_CONV_EXCL=*
-"C:\Program Files\Git\bin\bash.exe" -c "cd /c/goCBC && bash scripts/approve-commit.sh" > C:\goCBC\scripts\approve-out.txt 2>&1
+if exist "C:\Program Files\Git\bin\bash.exe" (
+  "C:\Program Files\Git\bin\bash.exe" -lc "bash scripts/approve-commit.sh" > "%REPO%scripts\approve-out.txt" 2>&1
+) else (
+  bash -lc "bash scripts/approve-commit.sh" > "%REPO%scripts\approve-out.txt" 2>&1
+)
+echo Done. Output in %REPO%scripts\approve-out.txt

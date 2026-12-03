@@ -3,6 +3,19 @@
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 
+_gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+while [ "$_gocbc_here" != "/" ]; do
+  if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+    # shellcheck disable=SC1091
+    . "$_gocbc_here/scripts/lib/repo-root.sh"
+    break
+  fi
+  _gocbc_here="$(dirname "$_gocbc_here")"
+done
+[ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+# shellcheck disable=SC1091
+. "$GO_CBC_ROOT/scripts/lib/init-chaincode.sh"
+
 CC_NAME="coffee"
 CC_VERSION="1.11"
 CC_SEQUENCE=1
@@ -58,7 +71,7 @@ echo ""
 echo "Committing chaincode..."
 
 # Stage TLS certs for commit
-PKG_STAGE="C:/goCBC/blockchain/channel-artifacts"
+# PKG_STAGE set by init-chaincode.sh
 for org in "${ORGS[@]}"; do
     docker cp "peer0.${org}.cecbs.et://etc/hyperledger/fabric/tls/ca.crt" "${PKG_STAGE}/tls-${org}.crt" 2>/dev/null
     docker cp "${PKG_STAGE}/tls-${org}.crt" "peer0.ecta.cecbs.et://tmp/tls-${org}.crt" 2>/dev/null

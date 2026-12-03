@@ -1,10 +1,23 @@
 #!/usr/bin/env bash
 # Full coffee chaincode lifecycle deployment (CaaS) for coffeechannel
-# Run via: scripts\run-bash.bat  (from repo root)
+# Run via: scripts\run-bash.bat  (from repo root) or: bash scripts/deploy-chaincode-full.sh
 set -euo pipefail
 
 export MSYS_NO_PATHCONV=1
 export MSYS2_ARG_CONV_EXCL="*"
+
+_gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+while [ "$_gocbc_here" != "/" ]; do
+  if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+    # shellcheck disable=SC1091
+    . "$_gocbc_here/scripts/lib/repo-root.sh"
+    break
+  fi
+  _gocbc_here="$(dirname "$_gocbc_here")"
+done
+[ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+# shellcheck disable=SC1091
+. "$GO_CBC_ROOT/scripts/lib/gocbc-docker-path.sh"
 
 CHANNEL="coffeechannel"
 CC_NAME="coffee"
@@ -49,7 +62,8 @@ echo ""
 # ── 1. Distribute orderer TLS CA ──────────────────────────────────────────────
 info "[1/6] Distributing orderer TLS CA cert..."
 # Use windows-style path for docker cp (avoids MSYS conversion issues)
-ORDERER_CA_HOST="C:/goCBC/blockchain/organizations/ordererOrganizations/cecbs.et/orderers/orderer.cecbs.et/msp/tlscacerts/tlsca.cecbs.et-cert.pem"
+ORDERER_CA_UNIX="$GO_CBC_ROOT/blockchain/organizations/ordererOrganizations/cecbs.et/orderers/orderer.cecbs.et/msp/tlscacerts/tlsca.cecbs.et-cert.pem"
+ORDERER_CA_HOST="$(gocbc_docker_host_path "$ORDERER_CA_UNIX")"
 for org in "${ORGS[@]}"; do
   docker exec "peer0.${org}.cecbs.et" mkdir -p /var/hyperledger/orderer-tls 2>/dev/null || true
   docker cp "$ORDERER_CA_HOST" "peer0.${org}.cecbs.et:/var/hyperledger/orderer-tls/tlsca.cecbs.et-cert.pem"
@@ -59,15 +73,16 @@ ok "TLS cert distributed"
 # ── 2. Build chaincode package ────────────────────────────────────────────────
 info "[2/6] Building chaincode package..."
 # Build in the blockchain/channel-artifacts dir so docker cp can find it via Windows path
-PKG_DIR="C:/goCBC/blockchain/channel-artifacts"
-mkdir -p "$PKG_DIR"
-printf '{"type":"ccaas","label":"%s"}' "$CC_LABEL" > "/c/goCBC/blockchain/channel-artifacts/metadata.json"
-printf '{"address":"coffee-chaincode:9999","dial_timeout":"10s","tls_required":false}' > "/c/goCBC/blockchain/channel-artifacts/connection.json"
-(cd "/c/goCBC/blockchain/channel-artifacts" \
+PKG_DIR_UNIX="$GO_CBC_ROOT/blockchain/channel-artifacts"
+PKG_DIR="$(gocbc_docker_host_path "$PKG_DIR_UNIX")"
+mkdir -p "$PKG_DIR_UNIX"
+printf '{"type":"ccaas","label":"%s"}' "$CC_LABEL" > "$PKG_DIR_UNIX/metadata.json"
+printf '{"address":"coffee-chaincode:9999","dial_timeout":"10s","tls_required":false}' > "$PKG_DIR_UNIX/connection.json"
+(cd "$PKG_DIR_UNIX" \
   && tar czf code.tar.gz connection.json \
   && tar czf "${CC_LABEL}.tar.gz" metadata.json code.tar.gz \
   && rm -f metadata.json connection.json code.tar.gz)
-PKG_LOCAL="${PKG_DIR}/${CC_LABEL}.tar.gz"
+PKG_LOCAL="$(gocbc_docker_host_path "$PKG_DIR_UNIX/${CC_LABEL}.tar.gz")"
 ok "Package: $PKG_LOCAL"
 
 # ── 3. Install on each peer ───────────────────────────────────────────────────
@@ -123,7 +138,7 @@ peer_exec ecta peer lifecycle chaincode checkcommitreadiness \
 info "[6/6] Committing chaincode..."
 # Copy each org's TLS CA into the ecta container so the commit can verify all peer TLS certs
 info "  Staging per-org TLS certs..."
-PKG_STAGE="C:/goCBC/blockchain/channel-artifacts"
+PKG_STAGE="$PKG_DIR"
 for org in "${ORGS[@]}"; do
   docker cp "peer0.${org}.cecbs.et:/etc/hyperledger/fabric/tls/ca.crt" "${PKG_STAGE}/tls-${org}.crt"
   docker cp "${PKG_STAGE}/tls-${org}.crt" "peer0.ecta.cecbs.et:/tmp/tls-${org}.crt"

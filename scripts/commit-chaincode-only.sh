@@ -3,6 +3,19 @@
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 
+_gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+while [ "$_gocbc_here" != "/" ]; do
+  if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+    # shellcheck disable=SC1091
+    . "$_gocbc_here/scripts/lib/repo-root.sh"
+    break
+  fi
+  _gocbc_here="$(dirname "$_gocbc_here")"
+done
+[ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+# shellcheck disable=SC1091
+. "$GO_CBC_ROOT/scripts/lib/init-chaincode.sh"
+
 CC_NAME="coffee"
 CC_VERSION="1.11"
 CC_SEQUENCE=1
@@ -21,7 +34,7 @@ fi
 echo "Using Package ID: $PKG_ID"
 
 # Staging TLS certs
-PKG_STAGE="C:/goCBC/blockchain/channel-artifacts"
+# PKG_STAGE from init-chaincode.sh
 ORGS=(ecta ecx banks nbe customs shipping)
 declare -A ORG_PORT=( [ecta]=7051 [ecx]=8051 [banks]=9051 [nbe]=10051 [customs]=11051 [shipping]=12051 )
 
