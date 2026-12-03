@@ -695,9 +695,11 @@ const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ r
       />
 
       {/* Apply Penalty Dialog */}
-      <Dialog open={penaltyDialogOpen} onClose={() => setPenaltyDialogOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Apply Non-Compliance Penalty {penaltyForm.repatriationId ? `— ${penaltyForm.repatriationId}` : ''}</DialogTitle>
-        <DialogContent>
+      <Dialog open={penaltyDialogOpen} onClose={() => setPenaltyDialogOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 2 } }}>
+        <DialogTitle sx={{ px: 2, py: 1.25 }}>
+          <Typography variant="subtitle1" fontWeight={600}>Apply Non-Compliance Penalty {penaltyForm.repatriationId ? `— ${penaltyForm.repatriationId}` : ''}</Typography>
+        </DialogTitle>
+        <DialogContent sx={{ p: 2, pt: 1.25, '& .MuiInputBase-root': { minHeight: 36 }, '& .MuiFormHelperText-root': { mt: 0.4 } }}>
           <Box sx={{ pt: 2 }}>
             <Grid container spacing={2}>
               <Grid item xs={12} sm={6}>
@@ -736,7 +738,7 @@ const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ r
             </Grid>
           </Box>
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
           <Button onClick={() => setPenaltyDialogOpen(false)} variant="outlined">Cancel</Button>
           <Button
             variant="contained"
@@ -750,9 +752,11 @@ const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ r
       </Dialog>
 
       {/* Waiver Decision Dialog */}
-      <Dialog open={waiverDialogOpen} onClose={() => setWaiverDialogOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Decide Waiver Request {waiverForm.repatriationId ? `— ${waiverForm.repatriationId}` : ''}</DialogTitle>
-        <DialogContent>
+      <Dialog open={waiverDialogOpen} onClose={() => setWaiverDialogOpen(false)} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 2 } }}>
+        <DialogTitle sx={{ px: 2, py: 1.25 }}>
+          <Typography variant="subtitle1" fontWeight={600}>Decide Waiver Request {waiverForm.repatriationId ? `— ${waiverForm.repatriationId}` : ''}</Typography>
+        </DialogTitle>
+        <DialogContent sx={{ p: 2, pt: 1.25, '& .MuiInputBase-root': { minHeight: 36 }, '& .MuiFormHelperText-root': { mt: 0.4 } }}>
           <Box sx={{ pt: 2 }}>
             <Grid container spacing={2}>
               <Grid item xs={12}>
@@ -784,7 +788,7 @@ const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ r
             </Grid>
           </Box>
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
           <Button onClick={() => setWaiverDialogOpen(false)} variant="outlined">Cancel</Button>
           <Button
             variant="contained"

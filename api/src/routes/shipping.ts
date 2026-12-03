@@ -19,7 +19,7 @@ const shipmentService = ShipmentService.getInstance();
 
 // Persisted officer decisions used to keep each Shipping Portal stage
 // visible after the shipment moves to its next lifecycle status.
-router.get('/stage-history', authMiddleware, requireRole('SHIPPING', 'SHIPPING_ADMIN'), async (_req: Request, res: Response) => {
+router.get('/stage-history', authMiddleware, requireRole('SHIPPING_OPERATOR', 'SHIPPING_APPROVER'), async (_req: Request, res: Response) => {
   try {
     const actions = [
       'BOOK_FREIGHT', 'START_LAND_TRANSPORT', 'ARRIVE_AT_PORT', 'STUFF_CONTAINER',
@@ -455,7 +455,7 @@ router.get('/tracking', authMiddleware, async (req: Request, res: Response) => {
  * Create a new shipping booking
  */
 router.post('/bookings', authMiddleware,
-  requireRole('EXPORTER', 'SHIPPING', 'SHIPPING_ADMIN', 'ECTA', 'ECTA_ADMIN'),
+  requireRole('EXPORTER', 'SHIPPING_OPERATOR', 'SHIPPING_APPROVER', 'ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     // shipmentID is REQUIRED: shipping_bookings.shipment_id is NOT NULL,
     // so a missing/empty value used to leak the Postgres not-null
@@ -674,7 +674,7 @@ router.post('/bookings', authMiddleware,
  * Record cargo loading
  */
 router.post('/bookings/:bookingId/load', authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'), (_req: Request, res: Response) =>
+  requireRole('SHIPPING_OPERATOR', 'SHIPPING_APPROVER'), (_req: Request, res: Response) =>
     res.status(410).json({
       success: false,
       error: {
@@ -686,7 +686,7 @@ router.post('/bookings/:bookingId/load', authMiddleware,
   );
 
 router.post('/bookings/:bookingId/depart', authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'), (_req: Request, res: Response) =>
+  requireRole('SHIPPING_OPERATOR', 'SHIPPING_APPROVER'), (_req: Request, res: Response) =>
     res.status(410).json({
       success: false,
       error: { code: 'DEDICATED_SHIPMENT_ACTION_REQUIRED', message: 'Record vessel departure through the linked shipment workflow so Fabric, the database mirror, and audit history advance together.' },
@@ -695,7 +695,7 @@ router.post('/bookings/:bookingId/depart', authMiddleware,
   );
 
 router.post('/bookings/:bookingId/arrive', authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'), (_req: Request, res: Response) =>
+  requireRole('SHIPPING_OPERATOR', 'SHIPPING_APPROVER'), (_req: Request, res: Response) =>
     res.status(410).json({
       success: false,
       error: { code: 'DEDICATED_SHIPMENT_ACTION_REQUIRED', message: 'Record destination arrival through the linked shipment workflow so Fabric, the database mirror, and audit history advance together.' },
@@ -704,7 +704,7 @@ router.post('/bookings/:bookingId/arrive', authMiddleware,
   );
 
 router.post('/bookings/:bookingId/deliver', authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'), (_req: Request, res: Response) =>
+  requireRole('SHIPPING_OPERATOR', 'SHIPPING_APPROVER'), (_req: Request, res: Response) =>
     res.status(410).json({
       success: false,
       error: { code: 'DEDICATED_SHIPMENT_ACTION_REQUIRED', message: 'Complete delivery through the linked shipment workflow so post-delivery actions are initialized.' },
@@ -718,7 +718,7 @@ router.post('/bookings/:bookingId/deliver', authMiddleware,
  */
 router.put('/bookings/:bookingId/amend',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'EXPORTER'),
+  requireRole('SHIPPING_OPERATOR', 'SHIPPING_APPROVER', 'EXPORTER'),
   [
     param('bookingId').notEmpty().withMessage('Booking ID is required'),
     body('amendmentReason').notEmpty().withMessage('Amendment reason is required'),
@@ -873,7 +873,7 @@ router.put('/bookings/:bookingId/amend',
  */
 router.delete('/bookings/:bookingId/cancel',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'EXPORTER'),
+  requireRole('SHIPPING_OPERATOR', 'SHIPPING_APPROVER', 'EXPORTER'),
   [
     param('bookingId').notEmpty().withMessage('Booking ID is required'),
     body('cancellationReason').notEmpty().withMessage('Cancellation reason is required'),
@@ -977,7 +977,7 @@ router.delete('/bookings/:bookingId/cancel',
  */
 router.post('/bookings/:bookingId/containers/allocate',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING_OPERATOR', 'SHIPPING_APPROVER'),
   [
     param('bookingId').notEmpty().withMessage('Booking ID is required'),
     body('containers').isArray({ min: 1 }).withMessage('At least one container is required'),
@@ -1075,7 +1075,7 @@ router.post('/bookings/:bookingId/containers/allocate',
  */
 router.post('/containers/:containerId/stuffing-report',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING_OPERATOR', 'SHIPPING_APPROVER'),
   [
     param('containerId').notEmpty().withMessage('Container ID is required'),
     body('containerNumber').notEmpty().withMessage('Container number is required'),

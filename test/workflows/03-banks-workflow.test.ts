@@ -25,7 +25,7 @@ export async function testBanksWorkflow(baseURL: string = 'http://localhost:3001
     logger.step('Step 1: Authentication as Bank Officer');
     
     try {
-      await api.login('bank_officer', 'Test@123');
+      await api.login(process.env.BANK_USERNAME || 'bank_admin', process.env.BANK_PASSWORD || 'password123');
       logger.success('Logged in as Bank Officer');
     } catch (error: any) {
       logger.fail('Login failed', error);
@@ -149,7 +149,7 @@ export async function testBanksWorkflow(baseURL: string = 'http://localhost:3001
         const paymentId = String(submittedPayment.paymentId || submittedPayment.PaymentID || submittedPayment.payment_id);
         try {
           await api.verifyPaymentDocuments(paymentId, {
-            verifiedBy: 'bank_officer',
+            verifiedBy: process.env.BANK_USERNAME || 'bank_admin',
             comments: 'Workflow integration review of the uploaded, shipment-linked payment documents.',
           });
           logger.success(`Submitted documents reviewed on canonical payment ${paymentId}`);
@@ -383,6 +383,7 @@ export async function testBanksWorkflow(baseURL: string = 'http://localhost:3001
       console.log('   ✓ Status transitions verified\n');
     } else {
       console.log(`\n⚠️  Banks Portal Workflow: ${summary.failed} test(s) failed\n`);
+      throw new Error(`Banks workflow failed (${summary.failed} checks)`);
     }
   }
 }

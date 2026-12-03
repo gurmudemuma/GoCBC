@@ -466,7 +466,7 @@ router.post('/exporter-applications',
 // harmless; the approve route's 409 pre-check is the real guarantee.
 router.get('/exporter-applications/approval-ids',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   async (req, res) => {
     try {
       const exporterSeq = await postgresDb.get(`SELECT nextval('exporter_id_seq') AS n`);
@@ -500,7 +500,7 @@ router.post('/exporter-applications/:applicationId/approve',
   // Previously authMiddleware only: ANY authenticated (or forged) user
   // could approve an application, register the exporter on-chain and
   // generate a licence. Only ECTA or system admins may do that.
-  requireRole('ECTA', 'ECTA_ADMIN', 'ADMIN'),
+  requireRole('ECTA_APPROVER'),
   [
     param('applicationId').notEmpty(),
     // LEG 1 (F7): the IDs are now server-generated when omitted (the
@@ -922,7 +922,7 @@ router.post('/exporter-applications/:applicationId/approve',
 // stops working immediately.
 router.post('/exporter-applications/:applicationId/reset-credentials',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_APPROVER'),
   [
     param('applicationId').notEmpty().withMessage('Application ID is required'),
   ],
@@ -976,7 +976,7 @@ router.post('/exporter-applications/:applicationId/reset-credentials',
 );
 
 // ALIAS for backward compatibility
-router.post('/applications/:applicationId/approve', authMiddleware, requireRole('ECTA', 'ECTA_ADMIN'), async (req, res) => {
+router.post('/applications/:applicationId/approve', authMiddleware, requireRole('ECTA_APPROVER'), async (req, res) => {
   // @ts-ignore - reuse the same logic by redirecting/forwarding to the correct route handler
   // For Express, we can just call the other route's handler or use a shared function.
   // A simple way is to just call the other endpoint via a internal redirect or just repeat the logic.
@@ -991,7 +991,7 @@ router.post('/applications/:applicationId/approve', authMiddleware, requireRole(
 // This endpoint updates the application status but KEEPS the user account for resubmission
 router.post('/exporter-applications/:applicationId/reject',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     param('applicationId').notEmpty(),
     // Validation fix (2026-11-13): trim — a whitespace-only reason passed
@@ -1745,7 +1745,7 @@ router.get('/me/profile', authMiddleware, async (req, res) => {
  */
 router.post('/',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'), // Protected route
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'), // Protected route
   [
     body('exporterID').notEmpty().withMessage('Exporter ID is required'),
     body('companyName').notEmpty().withMessage('Company name is required'),
@@ -2321,7 +2321,7 @@ router.get('/:exporterID',
  */
 router.put('/:exporterID/laboratory',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'), // Protected route
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'), // Protected route
   [
     param('exporterID').notEmpty().withMessage('Exporter ID is required'),
     body('certified').isBoolean().withMessage('Certified must be a boolean value'),
@@ -2379,7 +2379,7 @@ router.put('/:exporterID/laboratory',
 // PUT /exporters/:exporterID/status - Update exporter license status (ECTA admin only)
 router.put('/:exporterID/status',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     param('exporterID').notEmpty().withMessage('Exporter ID is required'),
     body('status').isIn(['ACTIVE', 'SUSPENDED', 'EXPIRED']).withMessage('Status must be ACTIVE, SUSPENDED, or EXPIRED'),
@@ -2501,7 +2501,7 @@ router.put('/:exporterID/status',
 // POST /exporters/:exporterID/renew-license - ECTA renews the ledger license and local application view.
 router.post('/:exporterID/renew-license',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     param('exporterID').notEmpty().withMessage('Exporter ID is required'),
     body('newExpiryDate').isISO8601().withMessage('A valid new expiry date is required'),
@@ -2825,7 +2825,7 @@ router.post('/resync',
 // POST /exporters/:exporterID/revoke - ECTA permanently revokes an exporter license.
 router.post('/:exporterID/revoke',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     param('exporterID').notEmpty().withMessage('Exporter ID is required'),
     body('reason').trim().isLength({ min: 3, max: 1000 }).withMessage('A revocation reason of 3 to 1000 characters is required'),

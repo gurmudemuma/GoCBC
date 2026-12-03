@@ -2389,7 +2389,7 @@ router.post('/:contractId/resubmit',
  */
 router.post('/:contractID/nbe-approve',
   authMiddleware,
-  requireRole('NBE', 'NBE_ADMIN'),
+  requireRole('NBE_ANALYST', 'NBE_APPROVER'),
   [
     param('contractID').notEmpty().withMessage('Contract ID is required'),
     body('approvedBy').notEmpty().withMessage('Approving officer is required'),

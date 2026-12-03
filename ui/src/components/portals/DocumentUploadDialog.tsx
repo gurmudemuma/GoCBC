@@ -389,34 +389,30 @@ export const DocumentUploadDialog: React.FC<DocumentUploadDialogProps> = ({
       fullWidth
       PaperProps={{
         sx: {
-          borderRadius: 3,
-          boxShadow: '0 8px 32px rgba(155, 48, 183, 0.2)',
-          overflow: 'hidden',
+          borderRadius: 2,
         }
       }}
     >
-      <Box sx={{ height: 3, bgcolor: '#FFD700' }} />
       <DialogTitle sx={{ 
-        pb: 2,
-        pt: 3,
+        px: 2,
+        py: 1.25,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        bgcolor: '#FFFFFF',
       }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
           <Box
             sx={{
-              p: 1.5,
+              p: 1,
               borderRadius: '50%',
               bgcolor: 'rgba(155, 48, 183, 0.1)',
               display: 'flex',
             }}
           >
-            <CloudUpload sx={{ color: '#9b30b7', fontSize: 28 }} />
+            <CloudUpload sx={{ color: '#9b30b7', fontSize: 22 }} />
           </Box>
           <Box>
-            <Typography variant="h6" sx={{ fontWeight: 600, color: '#000000' }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 600, color: '#000000' }}>
               Upload Documents
             </Typography>
             {entityType && (
@@ -433,7 +429,7 @@ export const DocumentUploadDialog: React.FC<DocumentUploadDialogProps> = ({
       
       <Divider />
       
-      <DialogContent sx={{ pt: 3, background: 'linear-gradient(180deg, #ffffff 0%, #fcf8ff 100%)' }}>
+      <DialogContent sx={{ p: 2, pt: 1.25 }}>
         {/* Info Alert */}
         <Alert 
           severity="info" 
@@ -845,16 +841,14 @@ export const DocumentUploadDialog: React.FC<DocumentUploadDialogProps> = ({
       
       <Divider />
       
-      <DialogActions sx={{ px: 3, py: 2.5, bgcolor: '#fafafa' }}>
+      <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
         <Button 
           onClick={handleClose} 
           disabled={uploading || (successfulFiles.length > 0 && !allUploaded)}
           variant="outlined"
-          size="large"
           sx={{
             borderColor: '#9b30b7',
             color: '#9b30b7',
-            textTransform: 'none',
             px: 3,
             '&:hover': {
               borderColor: '#7b1fa2',

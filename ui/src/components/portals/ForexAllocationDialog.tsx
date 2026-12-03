@@ -1,6 +1,6 @@
 import React from 'react';
-import { Dialog, DialogTitle, DialogContent, DialogActions, Button, Box, TextField } from '@mui/material';
-import { PrimaryButton } from '@/components/shared/portal';
+import { Button, Box, TextField } from '@mui/material';
+import { PrimaryButton, PortalDialog } from '@/components/shared/portal';
 
 interface AllocationForm {
   forexId: string;
@@ -24,10 +24,21 @@ interface Props {
 
 const ForexAllocationDialog: React.FC<Props> = ({ open, form, ratePolicyReady, onChange, onClose, onConfirm }) => {
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>Allocate Forex</DialogTitle>
-      <DialogContent>
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 1 }}>
+    <PortalDialog
+      brand="BANKS"
+      open={open}
+      onClose={onClose}
+      maxWidth="sm"
+      title="Allocate Forex"
+      contentSx={{ '& .MuiTextField-root': { mb: 0.25 } }}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <PrimaryButton brand="BANKS" disabled={!ratePolicyReady || form.amount <= 0 || !form.lcId || !form.officer.trim() || !form.approvalRef.trim()} loadingLabel="Allocating…" ledgerWrite onClick={async () => await onConfirm(form)}>Allocate</PrimaryButton>
+        </>
+      }
+    >
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, mt: 0.5 }}>
           <TextField label="Forex ID" size="small" value={form.forexId} disabled />
           <TextField label="LC Reference" size="small" value={form.lcId} onChange={(e) => onChange({ ...form, lcId: e.target.value })} />
           <TextField label="Amount (USD)" size="small" type="number" value={form.amount} onChange={(e) => onChange({ ...form, amount: Number(e.target.value) })} />
@@ -44,12 +55,7 @@ const ForexAllocationDialog: React.FC<Props> = ({ open, form, ratePolicyReady, o
           />
           <TextField label="Expiry Date" size="small" type="date" value={form.expiryDate ? form.expiryDate.split('T')[0] : ''} onChange={(e) => onChange({ ...form, expiryDate: e.target.value ? new Date(e.target.value).toISOString() : '' })} InputLabelProps={{ shrink: true }} />
         </Box>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        <PrimaryButton brand="BANKS" disabled={!ratePolicyReady || form.amount <= 0 || !form.lcId || !form.officer.trim() || !form.approvalRef.trim()} loadingLabel="Allocating…" ledgerWrite onClick={async () => await onConfirm(form)}>Allocate</PrimaryButton>
-      </DialogActions>
-    </Dialog>
+    </PortalDialog>
   );
 };
 

@@ -166,22 +166,22 @@ const BorderCrossingInitiationDialog: React.FC<BorderCrossingInitiationDialogPro
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 2 } }}>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2, py: 1.25 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <LocalShipping sx={{ color: CUSTOMS_COLORS.navy }} />
-          <Box><Typography variant="h6" fontWeight={600}>Initiate Border Crossing</Typography></Box>
+          <Box><Typography variant="subtitle1" fontWeight={600}>Initiate Border Crossing</Typography></Box>
         </Box>
         <IconButton onClick={onClose} size="small"><Close /></IconButton>
       </DialogTitle>
       <Divider />
       {prefilling && (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 3, pt: 2 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2, pt: 1.25 }}>
           <CircularProgress size={16} />
           <Typography variant="body2" color="text.secondary">Loading shipment and cleared declaration…</Typography>
         </Box>
       )}
-      <DialogContent>
+      <DialogContent sx={{ p: 2, pt: 1.25, '& .MuiInputBase-root': { minHeight: 36 }, '& .MuiFormHelperText-root': { mt: 0.4 } }}>
         <Grid container spacing={2}>
           <Grid item xs={12} sm={6}><TextField fullWidth label="Crossing ID *" value={form.crossingId} onChange={(e) => setForm({...form, crossingId: e.target.value})} error={!!errors.crossingId} helperText={errors.crossingId || 'Ledger key for this crossing'} /></Grid>
           <Grid item xs={12} sm={6}><TextField fullWidth label="Shipment ID *" value={form.shipmentId} onChange={(e) => setForm({...form, shipmentId: e.target.value})} error={!!errors.shipmentId} helperText={errors.shipmentId} /></Grid>
@@ -219,7 +219,7 @@ const BorderCrossingInitiationDialog: React.FC<BorderCrossingInitiationDialogPro
         </Grid>
       </DialogContent>
       <Divider />
-      <DialogActions sx={{ p: 2 }}>
+      <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
         <Button onClick={onClose} disabled={submitting}>Cancel</Button>
         <Button variant="contained" onClick={handleSubmit} disabled={submitting} startIcon={submitting ? <CircularProgress size={16} /> : <Send />} sx={{ bgcolor: CUSTOMS_COLORS.navy }}>
           {submitting ? 'Submitting...' : 'Initiate Crossing'}

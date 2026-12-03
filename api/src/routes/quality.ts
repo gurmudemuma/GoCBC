@@ -420,7 +420,7 @@ const validateRequest = (req: Request, res: Response, next: any) => {
  */
 router.post('/inspections',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     body('inspectionID').notEmpty().withMessage('Inspection ID is required'),
     body('exporterID').notEmpty().withMessage('Exporter ID is required'),
@@ -653,7 +653,7 @@ router.post('/inspections',
  */
 router.post('/inspections/:inspectionID/perform',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     param('inspectionID').notEmpty(),
   ],
@@ -1029,7 +1029,7 @@ router.post('/inspections/:inspectionID/approve',
   authMiddleware,
   // Previously auth-only despite the "@access ECTA Quality Director"
   // note on this route. Only ECTA may approve an inspection.
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     param('inspectionID').notEmpty(),
   ],
@@ -1214,7 +1214,7 @@ router.post('/inspections/:inspectionID/approve',
 // PUT version of approve for compatibility with tests
 router.put('/inspections/:inspectionID/approve',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     param('inspectionID').notEmpty(),
   ],
@@ -1276,7 +1276,7 @@ router.put('/inspections/:inspectionID/approve',
  */
 router.post('/inspections/:inspectionID/reject',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     param('inspectionID').notEmpty(),
     // Validation fix (2026-11-13): the ECTA portal sends `rejectionReason`
@@ -1351,7 +1351,7 @@ router.post('/inspections/:inspectionID/reject',
  */
 router.post('/issue',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   async (req: Request, res: Response) => {
     try {
       const { certificateID, shipmentID, inspectionID, qualityGrade, status } = req.body;
@@ -1468,7 +1468,7 @@ router.post('/issue',
  */
 router.post('/inspections/:inspectionID/issue-permit',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     param('inspectionID').notEmpty(),
   ],
@@ -1870,7 +1870,7 @@ router.post('/inspections/:inspectionID/issue-permit',
  */
 router.post('/inspections/:inspectionID/complete',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     param('inspectionID').notEmpty(),
     body('grade').notEmpty().withMessage('Grade is required'),
@@ -2234,7 +2234,7 @@ router.get('/inspections/:inspectionID',
  */
 router.post('/inspections/:inspectionID/collect-sample',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     param('inspectionID').notEmpty(),
     body('sampleWeight').isNumeric().withMessage('Sample weight must be numeric'),
@@ -2307,7 +2307,7 @@ router.post('/inspections/:inspectionID/collect-sample',
  */
 router.post('/inspections/:inspectionID/lab-results',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     param('inspectionID').notEmpty(),
     body('moistureContent').isNumeric().withMessage('Moisture content must be numeric'),
@@ -2457,7 +2457,7 @@ router.post('/inspections/:inspectionID/lab-results',
  */
 router.put('/inspections/:inspectionID/reject',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA_OFFICER', 'ECTA_APPROVER'),
   [
     param('inspectionID').notEmpty(),
     // Validation fix (2026-11-13): trim — a whitespace-only reason passed

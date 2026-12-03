@@ -664,7 +664,7 @@ export const DocumentVerificationPanel: React.FC<DocumentVerificationPanelProps>
         </Grid>
       </DialogContent>
 
-      <DialogActions sx={{ px: 3, pb: 2 }}>
+      <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
         <Box display="flex" justifyContent="space-between" width="100%">
           <Button onClick={onClose} disabled={verifying}>
             {readOnly ? 'Close' : 'Cancel'}

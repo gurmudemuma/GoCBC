@@ -19,6 +19,8 @@ Public (no portal shell): **exporter registration** (`register-exporter`), **app
 Defined in `api/src/middleware/auth.ts` (`ROLE_PERMISSIONS`). Common roles:
 
 - `ADMIN`, `ECTA`, `ECTA_ADMIN`, `BANKS`, `BANK_ADMIN`, `NBE`, `NBE_ADMIN`, `CUSTOMS`, `CUSTOMS_ADMIN`, `SHIPPING`, `SHIPPING_ADMIN`, `EXPORTER`, `APPLICANT`, `ECX`, …
+- Segregated operational roles: `ECTA_OFFICER`, `ECTA_APPROVER`, `BANK_MAKER`, `BANK_CHECKER`, `BANK_APPROVER`, `NBE_ANALYST`, `NBE_APPROVER`, `CUSTOMS_INSPECTOR`, `CUSTOMS_APPROVER`, `SHIPPING_OPERATOR`, `SHIPPING_APPROVER`, `ECX_OPERATOR`, `ECX_APPROVER`.
+- See [rbac-role-activity-matrix.md](./rbac-role-activity-matrix.md) for strict activity ownership and hierarchy.
 
 `APPLICANT` tokens carry numeric `applicationId`; routes accepting `APP-…` ids map applicants via server-side lookup (`exporters.ts`).
 

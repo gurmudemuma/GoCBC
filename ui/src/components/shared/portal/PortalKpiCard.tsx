@@ -20,6 +20,8 @@ export interface PortalKpiCardProps {
   onClick?: () => void;
   /** Selected state (e.g. active KPI filter): 2px accent border + tint. */
   selected?: boolean;
+  /** Dense visual mode for space-constrained dashboards. */
+  density?: 'default' | 'compact';
 }
 
 export const PortalKpiCard: React.FC<PortalKpiCardProps> = ({
@@ -31,15 +33,28 @@ export const PortalKpiCard: React.FC<PortalKpiCardProps> = ({
   subtitle,
   onClick,
   selected = false,
+  density = 'default',
 }) => {
   const b = getPortalBrand(brand);
   const accent = color || b.primary;
-  const clickable = Boolean(onClick);
+  const handleClick = onClick || (() => {});
+  const clickable = true;
+  const compact = density === 'compact';
+
+  const cardHeight = compact ? 102 : 140;
+  const contentPaddingY = compact ? 1.1 : 2.5;
+  const iconSize = compact ? 36 : 56;
+  const iconGlyphSize = compact ? 20 : 32;
+  const labelSize = compact ? '0.68rem' : '0.75rem';
+  const valueSize = compact ? '1.55rem' : '2.5rem';
+  const subtitleSize = compact ? '0.64rem' : '0.7rem';
+  const iconMarginBottom = compact ? 0.6 : 1.5;
+  const valueMarginTop = compact ? 0.1 : 0.75;
   return (
     <Card
-      onClick={onClick}
+      onClick={handleClick}
       sx={{
-        height: 140,
+        height: cardHeight,
         borderRadius: 3,
         textAlign: 'center',
         cursor: clickable ? 'pointer' : 'default',
@@ -75,31 +90,31 @@ export const PortalKpiCard: React.FC<PortalKpiCardProps> = ({
     >
       <CardContent
         sx={{
-          py: 2.5,
+          py: contentPaddingY,
           px: 2,
           height: '100%',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          '&:last-child': { pb: 2.5 },
+          '&:last-child': { pb: contentPaddingY },
         }}
       >
         <Box
           sx={{
-            width: 56,
-            height: 56,
+            width: iconSize,
+            height: iconSize,
             borderRadius: '50%',
             background: `linear-gradient(135deg, ${accent}25 0%, ${accent}35 100%)`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            mb: 1.5,
+            mb: iconMarginBottom,
             color: accent,
             boxShadow: `0 6px 16px ${accent}30, 0 2px 8px ${accent}20`,
             transition: 'all 0.3s ease',
             '& .MuiSvgIcon-root': { 
-              fontSize: 32,
+              fontSize: iconGlyphSize,
               filter: `drop-shadow(0 2px 4px ${accent}50)`,
             },
           }}
@@ -112,7 +127,7 @@ export const PortalKpiCard: React.FC<PortalKpiCardProps> = ({
             color: '#555',
             textTransform: 'uppercase',
             fontWeight: 700,
-            fontSize: '0.75rem',
+            fontSize: labelSize,
             letterSpacing: 1,
             mb: 0.5,
           }}
@@ -125,15 +140,15 @@ export const PortalKpiCard: React.FC<PortalKpiCardProps> = ({
             fontWeight: 800, 
             color: accent, 
             lineHeight: 1, 
-            mt: 0.75,
-            fontSize: '2.5rem',
+            mt: valueMarginTop,
+            fontSize: valueSize,
             textShadow: `0 2px 8px ${accent}25`,
           }}
         >
           {value}
         </Typography>
         {subtitle ? (
-          <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.7rem', mt: 0.5 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ fontSize: subtitleSize, mt: 0.5 }}>
             {subtitle}
           </Typography>
         ) : null}

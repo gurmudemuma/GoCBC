@@ -23,7 +23,7 @@ export async function testNBEWorkflow(baseURL: string = 'http://localhost:3001/a
     logger.step('Step 1: Authentication as NBE Officer');
     
     try {
-      await api.login('nbe_officer', 'Test@123');
+      await api.login(process.env.NBE_USERNAME || 'nbe_admin', process.env.NBE_PASSWORD || 'password123');
       logger.success('Logged in as NBE Officer');
     } catch (error: any) {
       logger.fail('Login failed', error);
@@ -343,6 +343,7 @@ export async function testNBEWorkflow(baseURL: string = 'http://localhost:3001/a
       console.log('   ✓ Status transitions verified\n');
     } else {
       console.log(`\n⚠️  NBE Portal Workflow: ${summary.failed} test(s) failed\n`);
+      throw new Error(`NBE workflow failed (${summary.failed} checks)`);
     }
   }
 }

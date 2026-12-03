@@ -55,16 +55,16 @@ const PhysicalInspectionDialog: React.FC<PhysicalInspectionDialogProps> = ({ ope
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 2 } }}>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2, py: 1.25 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Assessment sx={{ color: CUSTOMS_COLORS.navy }} />
-          <Box><Typography variant="h6" fontWeight={600}>Physical Inspection</Typography><Typography variant="caption">{crossing.crossingId}</Typography></Box>
+          <Box><Typography variant="subtitle1" fontWeight={600}>Physical Inspection</Typography><Typography variant="caption">{crossing.crossingId}</Typography></Box>
         </Box>
         <IconButton onClick={onClose} size="small"><Close /></IconButton>
       </DialogTitle>
       <Divider />
-      <DialogContent>
+      <DialogContent sx={{ p: 2, pt: 1.25, '& .MuiInputBase-root': { minHeight: 36 }, '& .MuiFormHelperText-root': { mt: 0.4 } }}>
         <Grid container spacing={2}>
           <Grid item xs={12} sm={6}><TextField fullWidth label="Inspector Name *" value={form.inspectorName} onChange={(e) => setForm({...form, inspectorName: e.target.value})} error={!!error} helperText={error} /></Grid>
           <Grid item xs={12} sm={6}><TextField fullWidth type="datetime-local" label="Inspection Date" value={form.inspectionDate} onChange={(e) => setForm({...form, inspectionDate: e.target.value})} InputLabelProps={{ shrink: true }} /></Grid>
@@ -88,7 +88,7 @@ const PhysicalInspectionDialog: React.FC<PhysicalInspectionDialogProps> = ({ ope
         </Grid>
       </DialogContent>
       <Divider />
-      <DialogActions sx={{ p: 2 }}>
+      <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
         <Button onClick={onClose} disabled={submitting}>Cancel</Button>
         <Button variant="contained" onClick={handleSubmit} disabled={submitting} startIcon={submitting ? <CircularProgress size={16} /> : <Send />} sx={{ bgcolor: CUSTOMS_COLORS.navy }}>
           {submitting ? 'Saving...' : 'Complete Inspection'}

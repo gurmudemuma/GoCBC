@@ -553,7 +553,7 @@ router.get('/lc/:lcID/document-checklist', authMiddleware, async (req, res) => {
  */
 router.post('/lc/:lcID/approve',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),  // ✅ Only banks can approve LCs
+  requireRole(['BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('lcID').notEmpty().withMessage('LC ID is required'),
   ],
@@ -948,7 +948,7 @@ router.post('/lc/:lcID/approve',
  */
 router.post('/lc/:lcID/reject',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('lcID').notEmpty().withMessage('LC ID is required'),
     body('rejectionReason').isString().trim().isLength({ min: 10, max: 500 })
@@ -1061,7 +1061,7 @@ router.post('/forex/:forexID/reject',
   // Previously auth-only: any authenticated user could reject a forex
   // request. Only the issuing bank may do that (LC approve/reject in
   // this file already require BANKS).
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('forexID').notEmpty().withMessage('Forex ID is required'),
     body('rejectionReason').isString().trim().isLength({ min: 10, max: 500 })
@@ -1188,7 +1188,7 @@ router.post('/forex/:forexID/reject',
  */
 router.post('/lc/issue',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),  // ✅ Only banks can issue LCs
+  requireRole(['BANK_APPROVER']),
   requireServiceCharge(async (req) => {
     const lcId = String(req.body.lcID || req.body.lcId || '');
     let payerId = String(req.body.exporterID || req.body.exporterId || '');
@@ -1414,7 +1414,7 @@ router.post('/lc/issue',
  */
 router.post('/lc/standby/issue',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_APPROVER']),
   [
     body('standbyLCNumber').notEmpty().withMessage('Standby LC number is required'),
     body('contractId').notEmpty().withMessage('Contract ID is required'),
@@ -1630,7 +1630,7 @@ router.get('/lc/standby/:standbyId',
  */
 router.post('/lc/:lcID/issue',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),  // ✅ Only banks can issue LCs
+  requireRole(['BANK_APPROVER']),
   [
     param('lcID').notEmpty().withMessage('LC ID is required'),
     body('terms').notEmpty().withMessage('LC terms are required'),
@@ -2345,7 +2345,7 @@ router.post('/lc/:lcID/allocate-forex',
  */
 router.post('/lc/:lcID/amend',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('lcID').notEmpty().withMessage('LC ID is required'),
     body('amendmentReason').notEmpty().withMessage('Amendment reason is required'),
@@ -2481,11 +2481,11 @@ router.post('/lc/:lcID/amend',
 router.get('/lc',
   authMiddleware,
   requireRole([
-    'BANKS', 'BANK_ADMIN',
-    'NBE', 'NBE_ADMIN',
+    'BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER',
+    'NBE_ANALYST', 'NBE_APPROVER',
     'EXPORTER',
-    'ECTA', 'ECTA_ADMIN',
-    'SHIPPING', 'SHIPPING_ADMIN'
+    'ECTA_OFFICER', 'ECTA_APPROVER',
+    'SHIPPING_OPERATOR', 'SHIPPING_APPROVER'
   ]),
   async (req, res) => {
   try {
@@ -3009,11 +3009,11 @@ router.post('/lc/resync',
 router.get('/lcs',
   authMiddleware,
   requireRole([
-    'BANKS', 'BANK_ADMIN',
-    'NBE', 'NBE_ADMIN',
+    'BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER',
+    'NBE_ANALYST', 'NBE_APPROVER',
     'EXPORTER',
-    'ECTA', 'ECTA_ADMIN',
-    'SHIPPING', 'SHIPPING_ADMIN'
+    'ECTA_OFFICER', 'ECTA_APPROVER',
+    'SHIPPING_OPERATOR', 'SHIPPING_APPROVER'
   ]),
   async (req, res) => {
   // Alias for /lc endpoint
@@ -3238,11 +3238,11 @@ router.get('/payments', async (req, res) => {
 router.get('/lc/:lcID',
   authMiddleware,
   requireRole([
-    'BANKS', 'BANK_ADMIN',
-    'NBE', 'NBE_ADMIN',
+    'BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER',
+    'NBE_ANALYST', 'NBE_APPROVER',
     'EXPORTER',
-    'ECTA', 'ECTA_ADMIN',
-    'SHIPPING', 'SHIPPING_ADMIN'
+    'ECTA_OFFICER', 'ECTA_APPROVER',
+    'SHIPPING_OPERATOR', 'SHIPPING_APPROVER'
   ]),
   async (req, res) => {
   try {
@@ -3725,7 +3725,7 @@ router.get('/forex', async (req, res) => {
 // banks review them through /payments/:paymentID/verify.
 router.post('/payment/:paymentID/submit-documents',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   (_req, res) => res.status(410).json({
     success: false,
     error: {
@@ -3738,7 +3738,7 @@ router.post('/payment/:paymentID/submit-documents',
 
 router.post('/payment/:paymentID/verify-documents',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_CHECKER', 'BANK_APPROVER']),
   (_req, res) => res.status(410).json({
     success: false,
     error: {
@@ -3759,7 +3759,7 @@ router.post('/payment/:paymentID/verify-documents',
  */
 router.post('/payment/initiate',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER']),
   [
     body('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('contractID').notEmpty().withMessage('Contract ID is required'),
@@ -3903,7 +3903,7 @@ router.post('/payment/initiate',
  */
 router.post('/payment/:paymentID/release-documents',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
   ],
@@ -3964,7 +3964,7 @@ router.post('/payment/:paymentID/release-documents',
  */
 router.post('/payment/:paymentID/receive-advance',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('advancePercentage').isFloat({ min: 0, max: 100 })
@@ -4034,7 +4034,7 @@ router.post('/payment/:paymentID/receive-advance',
  */
 router.post('/payment/:paymentID/receive-balance',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('amountReceived').isFloat({ min: 0 })
@@ -4101,7 +4101,7 @@ router.post('/payment/:paymentID/receive-balance',
  */
 router.put('/payment/:paymentID/status',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   (_req, res) => res.status(410).json({
     success: false,
     error: {
@@ -4166,7 +4166,7 @@ router.get('/payment/by-method/:method',
  */
 router.post('/payment/:paymentID/settle',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_APPROVER']),
   (_req, res) => res.status(410).json({
     success: false,
     error: {
@@ -4181,7 +4181,7 @@ router.post('/payment/:paymentID/settle',
  */
 router.post('/cad',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     body('collectionID').notEmpty().withMessage('Collection ID is required'),
     body('contractID').notEmpty().withMessage('Contract ID is required'),
@@ -4265,7 +4265,7 @@ router.post('/cad',
  */
 router.put('/cad/:collectionID/status',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('collectionID').notEmpty().withMessage('Collection ID is required'),
     body('status').isIn(['SENT', 'FORWARDED', 'PRESENTED', 'ACCEPTED', 'REJECTED'])
@@ -4332,7 +4332,7 @@ router.put('/cad/:collectionID/status',
  */
 router.post('/cad/:collectionID/payment',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']), // Only the collecting bank records a CAD payment (chaincode enforces BanksMSP too)
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']), // Only the collecting bank records a CAD payment (chaincode enforces BanksMSP too)
   [
     param('collectionID').notEmpty().withMessage('Collection ID is required'),
     body('amountReceived').isFloat({ gt: 0 }).withMessage('Amount must be positive'),
@@ -4500,7 +4500,7 @@ router.get('/cad/:collectionID',
  */
 router.post('/consignment/register',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     body('consignmentID').notEmpty().withMessage('Consignment ID is required'),
     body('exporterID').notEmpty().withMessage('Exporter ID is required'),
@@ -4588,7 +4588,7 @@ router.post('/consignment/register',
  */
 router.put('/consignment/:consignmentID/status',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('consignmentID').notEmpty().withMessage('Consignment ID is required'),
     body('status').isIn(['PERMITTED', 'SHIPPED', 'SOLD', 'SETTLED', 'OUTSTANDING'])
@@ -4702,7 +4702,7 @@ router.put('/consignment/:consignmentID/status',
  */
 router.post('/consignment/:consignmentID/payment',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('consignmentID').notEmpty().withMessage('Consignment ID is required'),
     body('amountReceived').isFloat({ gt: 0 }).withMessage('Amount must be positive'),
@@ -5042,7 +5042,7 @@ async function fetchLedgerLcStatusMap(): Promise<Map<string, { status: string; d
 // LC document examination is handled only through the canonical payment review queue.
 router.post('/lc/:lcID/examine-documents',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   (_req: Request, res: Response) => res.status(410).json({
     success: false,
     error: {
@@ -5062,7 +5062,7 @@ router.post('/lc/:lcID/examine-documents',
  */
 router.post('/lc/:lcID/reconcile-verified-payment',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('lcID').notEmpty().withMessage('LC ID is required'),
     body('paymentID').isString().trim().notEmpty().withMessage('Payment ID is required'),
@@ -5205,7 +5205,7 @@ router.post('/lc/:lcID/reconcile-verified-payment',
  */
 router.post('/lc/:lcID/release-payment',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_APPROVER']),
   [
     param('lcID').notEmpty().withMessage('LC ID is required'),
     body('amount').notEmpty().withMessage('Payment amount is required'),
@@ -5634,7 +5634,7 @@ router.post('/lc/:lcID/release-payment',
 // ==================== LC DISCREPANCY ROUTES ====================
 
 // POST /api/v1/banking/lc/:lcId/discrepancy/report — Report LC discrepancy
-router.post('/lc/:lcId/discrepancy/report', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), [
+router.post('/lc/:lcId/discrepancy/report', authMiddleware, requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']), [
   param('lcId').notEmpty(),
   body('discrepancyId').isString().trim().notEmpty(),
   body('discrepancyType').isString().trim().notEmpty(),
@@ -5751,7 +5751,7 @@ function mapDiscrepancyChainError(error: string | undefined): { status: number; 
 }
 
 // POST /api/v1/banking/lc/:lcId/discrepancy/:discrepancyId/resolve — Resolve discrepancy
-router.post('/lc/:lcId/discrepancy/:discrepancyId/resolve', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), [
+router.post('/lc/:lcId/discrepancy/:discrepancyId/resolve', authMiddleware, requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']), [
   param('lcId').notEmpty(),
   param('discrepancyId').notEmpty(),
   body('resolution').isString().trim().isLength({ min: 1, max: 500 }),
@@ -5839,7 +5839,7 @@ router.post('/lc/:lcId/discrepancy/:discrepancyId/resolve', authMiddleware, requ
 });
 
 // POST /api/v1/banking/lc/:lcId/discrepancy/:discrepancyId/waive — Waive discrepancy
-router.post('/lc/:lcId/discrepancy/:discrepancyId/waive', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), [
+router.post('/lc/:lcId/discrepancy/:discrepancyId/waive', authMiddleware, requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']), [
   param('lcId').notEmpty(),
   param('discrepancyId').notEmpty(),
   body('waiverReason').isString().trim().isLength({ min: 1, max: 500 }),
@@ -5926,7 +5926,7 @@ router.post('/lc/:lcId/discrepancy/:discrepancyId/waive', authMiddleware, requir
 });
 
 // POST /api/v1/banking/lc/:lcId/documents/reject — Reject LC documents
-router.post('/lc/:lcId/documents/reject', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), [
+router.post('/lc/:lcId/documents/reject', authMiddleware, requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']), [
   param('lcId').notEmpty(),
   body('rejectionReason').isString().trim().isLength({ min: 10, max: 500 }),
 ], validateRequest,
@@ -6070,7 +6070,7 @@ router.get('/lc/discrepancies/pending', authMiddleware, async (req: Request, res
 // Legacy LC-only review aliases are disabled. The bank reviews the exporter-
 // submitted payment documents through the canonical payment review endpoint.
 router.post('/lc/:lcId/examine', authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   (_req: Request, res: Response) => res.status(410).json({
     success: false,
     error: {
@@ -6110,7 +6110,7 @@ export default router;
  */
 router.post('/lc/:lcID/transfer',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('lcID').notEmpty().withMessage('LC ID is required'),
     body('originalBeneficiary').notEmpty().withMessage('Original beneficiary is required'),
@@ -6244,7 +6244,7 @@ router.post('/lc/:lcID/transfer',
  */
 router.post('/lc/:lcID/deferred-payment/record',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('lcID').notEmpty().withMessage('LC ID is required'),
     body('documentPresentationDate').notEmpty().withMessage('Document presentation date is required'),
@@ -6338,7 +6338,7 @@ router.post('/lc/:lcID/deferred-payment/record',
  */
 router.post('/lc/:lcID/acceptance-financing',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('lcID').notEmpty().withMessage('LC ID is required'),
     body('financingAmount').isNumeric().withMessage('Financing amount must be numeric'),
@@ -6437,7 +6437,7 @@ router.post('/lc/:lcID/acceptance-financing',
  */
 router.post('/payment/:paymentID/apply-forex',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('paymentAmount').isNumeric().withMessage('Payment amount must be numeric'),

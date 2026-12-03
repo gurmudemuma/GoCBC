@@ -116,6 +116,7 @@ import BlockchainBadge from '@/components/blockchain/BlockchainBadge';
 import { BlockchainStatusIcon, BlockchainTxChip } from '@/components/blockchain';
 
 import { useNotification } from '@/hooks/useNotification';
+import { useSingleDialogState } from '@/hooks/useSingleDialogState';
 import { extractTxId } from '@/utils/txId';
 import { UnifiedPaymentWorkflow } from './UnifiedPaymentWorkflow';
 import { useAuth } from '@/contexts/AuthContext';
@@ -410,6 +411,13 @@ const BanksPortal: React.FC = () => {
   // Document Validation Dialog state
   const [validationDialogOpen, setValidationDialogOpen] = useState(false);
   const [validationData, setValidationData] = useState<any>(null);
+  const contractReviewDialog = useSingleDialogState<'contractDetails' | 'validation'>('contractDetails');
+  const {
+    activeDialog: contractReviewActiveDialog,
+    openDialog: openContractReviewDialog,
+    closeDialog: closeContractReviewDialog,
+    isDialogOpen: isContractReviewDialogOpen,
+  } = contractReviewDialog;
   
   // Bulk selection state
   const [selectedLCIds, setSelectedLCIds] = useState<string[]>([]);
@@ -424,7 +432,6 @@ const BanksPortal: React.FC = () => {
     documentType: '',
     remarks: '',
   });
-  const [paymentReleaseOpen, setPaymentReleaseOpen] = useState(false);
   // F1 (removed): `lcAmendmentOpen` was declared here but never set — the
   // amend dialog is driven by `dialogType === 'lcAmend'` instead.
   const [forexDetailsOpen, setForexDetailsOpen] = useState(false);
@@ -718,6 +725,27 @@ const BanksPortal: React.FC = () => {
     resolutionRate: 0,
     avgTime: 0,
   });
+
+  useEffect(() => {
+    if (validationDialogOpen) {
+      openContractReviewDialog('validation');
+      return;
+    }
+    if (contractReviewActiveDialog === 'validation') {
+      closeContractReviewDialog('validation');
+    }
+  }, [validationDialogOpen, contractReviewActiveDialog, openContractReviewDialog, closeContractReviewDialog]);
+
+  useEffect(() => {
+    const contractDetailsVisible = !!selectedContract && dialogType === null && !validationDialogOpen;
+    if (contractDetailsVisible) {
+      openContractReviewDialog('contractDetails');
+      return;
+    }
+    if (contractReviewActiveDialog === 'contractDetails') {
+      closeContractReviewDialog('contractDetails');
+    }
+  }, [selectedContract, dialogType, validationDialogOpen, contractReviewActiveDialog, openContractReviewDialog, closeContractReviewDialog]);
 
   // Search and Filter State
   const [searchTerm, setSearchTerm] = useState('');
@@ -1995,7 +2023,11 @@ const BanksPortal: React.FC = () => {
         'This contract has been approved by ECTA. You can now issue a Letter of Credit for this contract.' :
         'Review contract details and current status.'
     });
-    setValidationDialogOpen(true);
+    // Keep "Review Contract" on a single modal path (PortalDialog).
+    // The legacy validation dialog is still used for approval/rejection flows.
+    setValidationDialogOpen(false);
+    setDialogType(null);
+    openContractReviewDialog('contractDetails');
   };
 
   const handleApproveLC = async (lcId: string, exporterId: string) => {
@@ -3748,7 +3780,7 @@ const BanksPortal: React.FC = () => {
     <ThemeProvider theme={banksTheme}>
       <PortalShell brand="BANKS" title="Banks Portal" subtitle="Commercial Bank of Ethiopia">
         {/* Professional KPI Cards - Dynamic per Tab */}
-        <Grid container spacing={3} sx={{ mb: 3 }}>
+        <Grid container spacing={1.5} sx={{ mb: 1.5 }}>
           {(() => {
             // Dynamic KPI cards based on active tab (like ShippingPortal)
             const kpis = activeTab === 0 ? [
@@ -4324,7 +4356,7 @@ const BanksPortal: React.FC = () => {
               }
               
               return (
-              <Grid item xs={12} sm={6} md={3} key={index}>
+              <Grid item xs={12} sm={6} md={3} lg={activeTab === 4 ? 2 : 3} key={index}>
                 <PortalKpiCard
                   brand="BANKS"
                   icon={kpi.icon}
@@ -4332,6 +4364,7 @@ const BanksPortal: React.FC = () => {
                   value={kpi.value}
                   color={kpi.color}
                   subtitle={kpi.subtitle}
+                  density="compact"
                   selected={Boolean(kpi.clickable && ((kpi.method && selectedPaymentMethod === kpi.method) || kpi.selected))}
                   onClick={kpi.clickable ? (kpi.onClick || (() => { if (kpi.method) setSelectedPaymentMethod(kpi.method); })) : undefined}
                 />
@@ -5215,8 +5248,8 @@ const BanksPortal: React.FC = () => {
 
       {/* Dialogs and Modals */}
       {/* Contract Detail Dialog */}
-            <PortalDialog brand="BANKS" open={!!selectedContract && dialogType === null} onClose={() => setSelectedContract(null)} maxWidth="md" title="Contract Details" actions={<>
-          <GhostButton brand="BANKS" onClick={() => setSelectedContract(null)}>
+            <PortalDialog brand="BANKS" open={!!selectedContract && dialogType === null && !validationDialogOpen && isContractReviewDialogOpen('contractDetails')} onClose={() => { setSelectedContract(null); closeContractReviewDialog('contractDetails'); }} maxWidth="md" title="Contract Details" actions={<>
+          <GhostButton brand="BANKS" onClick={() => { setSelectedContract(null); closeContractReviewDialog('contractDetails'); }}>
             Close
           </GhostButton>
           <AnimatedButton
@@ -7544,10 +7577,11 @@ const BanksPortal: React.FC = () => {
 
       {/* Document Validation Dialog */}
       <DocumentValidationDialog
-        open={validationDialogOpen}
+        open={validationDialogOpen && isContractReviewDialogOpen('validation')}
         onClose={() => {
           setValidationDialogOpen(false);
           setValidationData(null);
+          closeContractReviewDialog('validation');
         }}
         data={validationData}
         readOnly={validationData?.readOnly ?? (validationData?.entityId && !validationData.entityId.includes('REQUESTED'))} // Read-only unless this item explicitly enables review actions
@@ -7564,6 +7598,7 @@ const BanksPortal: React.FC = () => {
           showSuccess('Approval Successful', `${validationData?.entityType} approved successfully.${notes ? `\n\nNotes: ${notes}` : ''}`);
           setValidationDialogOpen(false);
           setValidationData(null);
+          closeContractReviewDialog('validation');
         }}
         onReject={async (reason) => {
           if (validationData?.entityType === 'LETTER OF CREDIT') {
@@ -7592,6 +7627,7 @@ const BanksPortal: React.FC = () => {
           );
           setValidationDialogOpen(false);
           setValidationData(null);
+          closeContractReviewDialog('validation');
         }}
         approveLabel="Approve LC"
         rejectLabel="Reject LC"
@@ -7600,11 +7636,21 @@ const BanksPortal: React.FC = () => {
       {/* Tab 4: SWIFT Messages */}
       {activeTab === 4 && (
         <PortalCard brand="BANKS" title="SWIFT Message Management">
-          <Alert severity="info" sx={{ mb: 2 }}>
+          <Alert severity="info" sx={{ mb: 1.5, py: 0.5 }}>
             The server selects Manual, Mock, or SWIFT Alliance Cloud transport. The confirmation step names the active mode before acting. A real Alliance Cloud submission, a mock sending-bank action, a buyer-bank response, a transmission report, and payment settlement are separate records.
           </Alert>
 
-          <Box sx={{ mb: 2, display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
+          <Box
+            sx={{
+              mb: 1.5,
+              display: 'flex',
+              gap: 1,
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              '& .MuiInputBase-root': { minHeight: 36 },
+              '& .MuiButton-root': { minHeight: 34, textTransform: 'none' },
+            }}
+          >
             <TextField
               size="small"
               placeholder="Search SWIFT messages..."
@@ -7625,7 +7671,7 @@ const BanksPortal: React.FC = () => {
                 setFilterStatus(e.target.value);
                 setCurrentPage(0);
               }}
-              sx={{ flex: '0 1 180px', minWidth: 160 }}
+              sx={{ flex: '0 1 170px', minWidth: 150 }}
             >
               <MenuItem value="ALL">All Status</MenuItem>
               <MenuItem value="DRAFT">Draft</MenuItem>
@@ -7645,7 +7691,7 @@ const BanksPortal: React.FC = () => {
                 setAmountMin(e.target.value);
                 setCurrentPage(0);
               }}
-              sx={{ width: 120 }}
+              sx={{ width: 110 }}
             />
             <TextField
               size="small"
@@ -7655,7 +7701,7 @@ const BanksPortal: React.FC = () => {
                 setAmountMax(e.target.value);
                 setCurrentPage(0);
               }}
-              sx={{ width: 120 }}
+              sx={{ width: 110 }}
             />
             <Button
               size="small"
@@ -7708,7 +7754,7 @@ const BanksPortal: React.FC = () => {
               Export CSV
             </SecondaryButton>
             <Box sx={{ flexGrow: 1 }} />
-            <Typography variant="body2" color="text.secondary">
+            <Typography variant="caption" color="text.secondary">
               Showing {getFilteredSwiftMessages().length} messages
             </Typography>
           </Box>
@@ -7716,7 +7762,13 @@ const BanksPortal: React.FC = () => {
             <Alert severity="warning">No SWIFT messages available for the selected filters.</Alert>
           ) : (
             <TableContainer>
-              <Table>
+              <Table
+                size="small"
+                sx={{
+                  '& .MuiTableCell-head': { py: 0.9 },
+                  '& .MuiTableCell-body': { py: 0.7, verticalAlign: 'top' },
+                }}
+              >
                 <TableHead>
                   <TableRow>
                     <TableCell sx={{ width: '13%' }}><strong>Message ID</strong></TableCell>
@@ -7727,7 +7779,7 @@ const BanksPortal: React.FC = () => {
                     <TableCell sx={{ width: '9%' }}><strong>Amount</strong></TableCell>
                     <TableCell sx={{ width: '9%' }}><strong>Status</strong></TableCell>
                     <TableCell sx={{ width: '7%' }}><strong>Date</strong></TableCell>
-                    <TableCell align="right" sx={{ width: '20%' }}><strong>Actions</strong></TableCell>
+                    <TableCell align="right" sx={{ width: '20%', pr: 1.5 }}><strong>Actions</strong></TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -7740,7 +7792,7 @@ const BanksPortal: React.FC = () => {
                       <TableCell>{msg.receiverBic || 'N/A'}</TableCell>
                       <TableCell><strong>${(msg.amount || 0).toLocaleString()} {msg.currency || 'USD'}</strong></TableCell>
                       <TableCell>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.4, flexWrap: 'wrap' }}>
                           <StatusChip label={msg.status || 'N/A'} status={chipStatus(msg.status)} />
                           {msg.networkTransmission?.state && (
                             <Tooltip title={`Real Alliance Cloud submission state: ${msg.networkTransmission.state}${msg.networkTransmission.distributionId ? ` · distribution ${msg.networkTransmission.distributionId}` : ''}`}>
@@ -7762,8 +7814,8 @@ const BanksPortal: React.FC = () => {
                         </Box>
                       </TableCell>
                       <TableCell>{msg.sentDate ? new Date(msg.sentDate).toLocaleDateString() : msg.createdAt ? new Date(msg.createdAt).toLocaleDateString() : 'N/A'}</TableCell>
-                      <TableCell align="right">
-                        <Box sx={{ display: 'flex', gap: 0.75, justifyContent: 'flex-end', flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
+                      <TableCell align="right" sx={{ py: 0.75, pr: 1.5 }}>
+                        <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end', flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
                           <SecondaryButton brand="BANKS"
                             size="small"
                             startIcon={<Visibility />}
@@ -7875,7 +7927,19 @@ const BanksPortal: React.FC = () => {
           )}
 
           {getFilteredSwiftMessages().length > 0 && (
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 2, pt: 2, borderTop: '1px solid', borderColor: 'divider' }}>
+            <Box
+              sx={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                mt: 1.5,
+                pt: 1.5,
+                borderTop: '1px solid',
+                borderColor: 'divider',
+                '& .MuiInputBase-root': { minHeight: 34 },
+                '& .MuiButton-root': { minHeight: 32, textTransform: 'none' },
+              }}
+            >
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                 <Typography variant="body2" color="black">Rows per page:</Typography>
                 <TextField
@@ -7923,7 +7987,7 @@ const BanksPortal: React.FC = () => {
       {/* Tab 2: Document Examination */}
       {activeTab === 2 && (
         <PortalCard brand="BANKS" title="Document Examination">
-          <Alert severity="info" sx={{ mb: 3 }}>
+          <Alert severity="info" sx={{ mb: 1.5, py: 0.5 }}>
             <Typography variant="body2">
               Review the exporter’s submitted payment documents here. A successful review advances the linked LC and payment together; release is available only after that review.
             </Typography>
@@ -7939,13 +8003,13 @@ const BanksPortal: React.FC = () => {
             </Alert>
           )}
 
-          <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
-            <Box display="flex" alignItems="center" justifyContent="space-between" gap={2} mb={1.5}>
+          <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+            <Box display="flex" alignItems="center" justifyContent="space-between" gap={1.5} mb={1}>
               <Box>
-                <Typography variant="h6">
+                <Typography variant="subtitle1">
                   {documentExaminationFilter === 'VERIFIED' ? 'Reviewed Payment Documents' : 'Payment Documents Awaiting Examination'} ({getFilteredPaymentDocumentReviews().length})
                 </Typography>
-                <Typography variant="body2" color="text.secondary">
+                <Typography variant="caption" color="text.secondary">
                   {documentExaminationFilter === 'VERIFIED'
                     ? 'Reviewed submissions remain available here for document and decision history as payment progresses.'
                     : 'Exporter submissions appear here after their payment status becomes DOCUMENTS_SUBMITTED.'}
@@ -7968,7 +8032,13 @@ const BanksPortal: React.FC = () => {
               </Alert>
             ) : (
               <TableContainer>
-                <Table size="small">
+                <Table
+                  size="small"
+                  sx={{
+                    '& .MuiTableCell-head': { py: 0.9 },
+                    '& .MuiTableCell-body': { py: 0.7, verticalAlign: 'top' },
+                  }}
+                >
                   <TableHead>
                     <TableRow>
                       <TableCell><strong>Payment ID</strong></TableCell>
@@ -8005,7 +8075,7 @@ const BanksPortal: React.FC = () => {
                               status={chipStatus(String(payment.status || payment.Status || 'DOCUMENTS_SUBMITTED').toUpperCase())}
                             />
                           </TableCell>
-                          <TableCell align="right">
+                        <TableCell align="right" sx={{ py: 0.7 }}>
                             <PrimaryButton
                               brand="BANKS"
                               size="small"
@@ -8028,11 +8098,11 @@ const BanksPortal: React.FC = () => {
           </Paper>
 
           {documentExaminationFilter !== 'VERIFIED' && (
-            <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
-              <Typography variant="h6" gutterBottom>
+            <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+              <Typography variant="subtitle1" gutterBottom>
                 Payment Document Review History ({getFilteredPaymentDocumentReviews(true).length})
               </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+              <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>
                 Completed and rejected submissions remain available here as the payment progresses.
               </Typography>
               {getFilteredPaymentDocumentReviews(true).length > 0
@@ -8041,7 +8111,7 @@ const BanksPortal: React.FC = () => {
             </Paper>
           )}
 
-          <Alert severity="info" sx={{ mb: 3 }}>
+          <Alert severity="info" sx={{ mb: 1.5, py: 0.5 }}>
             LC document approval is recorded by reviewing the exporter’s submitted payment above. Forex allocation alone does not create a bank review task.
           </Alert>
 
@@ -8051,13 +8121,23 @@ const BanksPortal: React.FC = () => {
       {/* Tab 3: Payment Release */}
       {activeTab === 3 && (
         <PortalCard brand="BANKS" title="Payment Release">
-          <Alert severity="info" sx={{ mb: 3 }}>
+          <Alert severity="info" sx={{ mb: 1.5, py: 0.5 }}>
             <Typography variant="body2">
               Verified shipment payments stay in the release queue until released. After the linked MT103 is SETTLED, open the same payment from Payment Operations → Payment Methods → Payment Records (or View Payment in release history) and choose Settle Payment. The linked LC settles with it.
             </Typography>
           </Alert>
 
-          <Box sx={{ mb: 3, display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
+          <Box
+            sx={{
+              mb: 1.5,
+              display: 'flex',
+              gap: 1,
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              '& .MuiInputBase-root': { minHeight: 36 },
+              '& .MuiButton-root': { minHeight: 34, textTransform: 'none' },
+            }}
+          >
             <TextField
               size="small"
               placeholder="Search payment releases..."
@@ -8066,7 +8146,7 @@ const BanksPortal: React.FC = () => {
                 setSearchTerm(e.target.value);
                 setCurrentPage(0);
               }}
-              sx={{ minWidth: 280 }}
+              sx={{ minWidth: 260 }}
             />
             <Button
               size="small"
@@ -8082,7 +8162,7 @@ const BanksPortal: React.FC = () => {
               Clear Filters
             </Button>
             <Box sx={{ flexGrow: 1 }} />
-            <Typography variant="body2" color="black">
+            <Typography variant="caption" color="text.secondary">
               Showing {getPaginatedData(getFilteredPaymentReleaseLCs()).length} of {getFilteredPaymentReleaseLCs().length}
             </Typography>
           </Box>
@@ -8095,11 +8175,17 @@ const BanksPortal: React.FC = () => {
             </Alert>
           ) : (
             <Box>
-              <Typography variant="h6" sx={{ mb: 2 }}>
+              <Typography variant="subtitle1" sx={{ mb: 1 }}>
                 {paymentReleaseFilter === 'RELEASED_TODAY' ? 'Payments Released Today' : paymentReleaseFilter === 'TOTAL_RELEASED' ? 'Total Released Payments This Month' : 'Payment Release Work Queue'} ({getFilteredPaymentReleaseLCs().length})
               </Typography>
               <TableContainer>
-                <Table>
+                <Table
+                  size="small"
+                  sx={{
+                    '& .MuiTableCell-head': { py: 0.9 },
+                    '& .MuiTableCell-body': { py: 0.7, verticalAlign: 'top' },
+                  }}
+                >
                   <TableHead>
                     <TableRow>
                       <TableCell sx={{ width: '15%' }}><strong>LC ID</strong></TableCell>
@@ -8143,8 +8229,8 @@ const BanksPortal: React.FC = () => {
                         <TableCell>
                           {releaseDateForLc(lc) ? new Date(releaseDateForLc(lc) as string).toLocaleDateString() : (lc.requestDate ? new Date(lc.requestDate).toLocaleDateString() : 'N/A')}
                         </TableCell>
-                        <TableCell>
-                          <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                        <TableCell sx={{ py: 0.75 }}>
+                          <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                             <SecondaryButton brand="BANKS"
                               size="small"
                               startIcon={<Assignment />}
@@ -8208,7 +8294,7 @@ const BanksPortal: React.FC = () => {
                                   Reconcile Verified Review
                                 </PrimaryButton>
                               )}
-                              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, alignItems: 'flex-end', maxWidth: 360 }}>
+                              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.4, alignItems: 'flex-end', maxWidth: 360 }}>
                                 {releaseBlockers.map((reason) => (
                                   <Chip key={reason} icon={<Error />} label={reason} color="warning" size="small" />
                                 ))}
@@ -8226,9 +8312,21 @@ const BanksPortal: React.FC = () => {
 
               {/* Pagination Controls */}
               {getFilteredPaymentReleaseLCs().length > 0 && (
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 2, pt: 2, borderTop: '1px solid', borderColor: 'divider' }}>
+                <Box
+                  sx={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    mt: 1.5,
+                    pt: 1.5,
+                    borderTop: '1px solid',
+                    borderColor: 'divider',
+                    '& .MuiInputBase-root': { minHeight: 34 },
+                    '& .MuiButton-root': { minHeight: 32, textTransform: 'none' },
+                  }}
+                >
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                    <Typography variant="body2" color="black">Rows per page:</Typography>
+                    <Typography variant="caption" color="text.secondary">Rows per page:</Typography>
                     <TextField
                       select
                       size="small"
@@ -8244,7 +8342,7 @@ const BanksPortal: React.FC = () => {
                     </TextField>
                   </Box>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                    <Typography variant="body2" color="black">
+                    <Typography variant="caption" color="text.secondary">
                       Page {currentPage + 1} shows items {currentPage * rowsPerPage + 1}-{Math.min((currentPage + 1) * rowsPerPage, getFilteredPaymentReleaseLCs().length)} of {getFilteredPaymentReleaseLCs().length}
                     </Typography>
                     <Box sx={{ display: 'flex', gap: 1 }}>
@@ -8271,18 +8369,24 @@ const BanksPortal: React.FC = () => {
             </Box>
           )}
 
-          <Paper variant="outlined" sx={{ p: 2, mt: 3 }}>
-            <Typography variant="h6" gutterBottom>
+          <Paper variant="outlined" sx={{ p: 1.5, mt: 2 }}>
+            <Typography variant="subtitle1" gutterBottom>
               All-Time Payment Release History ({getFilteredPaymentReleaseHistory().length})
             </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>
               Released and settled records stay here after leaving the active queue. LC release, payment, and linked MT103 statuses are shown separately; the payment remains VERIFIED until final settlement is recorded.
             </Typography>
             {getFilteredPaymentReleaseHistory().length === 0 ? (
               <Alert severity="info">{releaseHistoryLCs.length === 0 ? 'No payment release actions have been recorded yet.' : 'No release history records match this search.'}</Alert>
             ) : (
               <TableContainer>
-                <Table size="small">
+                <Table
+                  size="small"
+                  sx={{
+                    '& .MuiTableCell-head': { py: 0.9 },
+                    '& .MuiTableCell-body': { py: 0.7, verticalAlign: 'top' },
+                  }}
+                >
                   <TableHead>
                     <TableRow>
                       <TableCell><strong>LC ID</strong></TableCell>
@@ -8326,7 +8430,7 @@ const BanksPortal: React.FC = () => {
                             <strong>{payment?.currency || payment?.Currency || lc.currency || 'USD'} {releaseAmountForLc(lc).toLocaleString()}</strong>
                           </TableCell>
                           <TableCell>
-                            <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+                            <Box sx={{ display: 'flex', gap: 0.4, flexWrap: 'wrap' }}>
                               <StatusChip label={`LC ${lcStatus || 'UNKNOWN'}`} status={chipStatus(lcStatus)} />
                               {paymentStatus && <StatusChip label={`PAYMENT ${paymentStatus}`} status={chipStatus(paymentStatus)} />}
                               {swiftMessage ? (
@@ -8341,7 +8445,7 @@ const BanksPortal: React.FC = () => {
                           </TableCell>
                           <TableCell>{releasedAt ? new Date(releasedAt).toLocaleString() : 'Timestamp unavailable'}</TableCell>
                           <TableCell align="right">
-                            <Box sx={{ display: 'flex', gap: 0.75, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                            <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                               {payment && isCanonicalShipmentPayment && (
                                 <SecondaryButton brand="BANKS" size="small" startIcon={<Visibility />} onClick={() => {
                                   setSelectedPaymentForDetails(payment);

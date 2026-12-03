@@ -489,8 +489,10 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
 
       {/* Inspection Details Dialog */}
       <Dialog open={detailsDialogOpen} onClose={() => setDetailsDialogOpen(false)} maxWidth="md" fullWidth>
-        <DialogTitle sx={{ pb: 1 }}>Quality Inspection Details</DialogTitle>
-        <DialogContent sx={{ pt: 2 }}>
+        <DialogTitle sx={{ px: 2, py: 1.25 }}>
+          <Typography variant="subtitle1" fontWeight={600}>Quality Inspection Details</Typography>
+        </DialogTitle>
+        <DialogContent sx={{ p: 2, pt: 1.25, '& .MuiInputBase-root': { minHeight: 36 }, '& .MuiAlert-root': { borderRadius: 1.5 } }}>
           {selectedInspection && (
             <Grid container spacing={2}>
               <Grid item xs={12}>
@@ -673,7 +675,7 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
             </Grid>
           )}
         </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}>
+        <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
           <Button onClick={() => setDetailsDialogOpen(false)}>Close</Button>
           {selectedInspection && ['APPROVED', 'QUALITY_APPROVED', 'PERMIT_ISSUED'].includes(getStatus(selectedInspection)) && getExportPermitNo(selectedInspection) !== 'Not Issued' && (
             <AnimatedButton

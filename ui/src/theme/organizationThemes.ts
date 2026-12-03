@@ -249,6 +249,39 @@ export const createOrganizationTheme = (organization: keyof typeof organizationC
           disableEnforceFocus: true,
           disableAutoFocus: true,
         },
+        styleOverrides: {
+          paper: {
+            borderRadius: 10,
+          },
+        },
+      },
+      MuiDialogTitle: {
+        styleOverrides: {
+          root: {
+            padding: '10px 16px',
+            display: 'flex',
+            alignItems: 'center',
+            fontWeight: 600,
+            minHeight: 48,
+          },
+        },
+      },
+      MuiDialogContent: {
+        styleOverrides: {
+          root: {
+            padding: '10px 16px 16px 16px',
+          },
+        },
+      },
+      MuiDialogActions: {
+        styleOverrides: {
+          root: {
+            padding: '10px 16px',
+            gap: 8,
+            borderTop: '1px solid #e0e0e0',
+            backgroundColor: '#f5f5f5',
+          },
+        },
       },
       MuiSelect: {
         defaultProps: {
@@ -448,6 +481,27 @@ export const createOrganizationTheme = (organization: keyof typeof organizationC
                 borderBottom: `2px solid ${alpha(colors.primary, 0.24)}`,
               },
             }),
+          },
+        },
+      },
+      MuiTable: {
+        defaultProps: {
+          size: 'small',
+        },
+        styleOverrides: {
+          root: {
+            tableLayout: 'auto',
+            '& .MuiTableCell-root .MuiButton-root': {
+              minHeight: 30,
+              padding: '4px 10px',
+              fontSize: '0.75rem',
+              textTransform: 'none',
+              lineHeight: 1.2,
+            },
+            '& .MuiTableCell-root .MuiIconButton-root': {
+              width: 30,
+              height: 30,
+            },
           },
         },
       },

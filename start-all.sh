@@ -381,7 +381,13 @@ verify_peer_external_builders() {
                 for script in detect build release run; do
                     test -x "/builders/ccaas/bin/$script" || exit 1
                 done
-                grep -Fq "chaincode/server/connection.json" /builders/ccaas/bin/release || exit 1
+                release_file="/builders/ccaas/bin/release"
+                test -f "$release_file" || exit 1
+                release_content=$(cat "$release_file" 2>/dev/null || true)
+                case "$release_content" in
+                    *"chaincode/server/connection.json"*) ;;
+                    *) exit 1 ;;
+                esac
             ' >/dev/null 2>&1; then
                 all_ready=false
                 break
@@ -1129,6 +1135,18 @@ ensure_peer_configuration() {
     write_step "Ensuring peer configuration files are properly set..."
     
     local peer_config_dir="$PROJECT_ROOT/blockchain/peer-config"
+    local mounted_core_yaml
+    # If peers already exist, trust the live bind-mount source so updates
+    # apply to what containers really read (handles moved/renamed worktrees).
+    mounted_core_yaml=$(docker inspect peer0.ecta.cecbs.et \
+        --format '{{range .Mounts}}{{if eq .Destination "/etc/hyperledger/fabric/core.yaml"}}{{.Source}}{{end}}{{end}}' \
+        2>/dev/null || true)
+    if [ -n "$mounted_core_yaml" ]; then
+        peer_config_dir=$(dirname "$mounted_core_yaml")
+        if [ "$peer_config_dir" != "$PROJECT_ROOT/blockchain/peer-config" ]; then
+            write_warning "Peer core.yaml mount points to $peer_config_dir (different from current workspace); syncing config there"
+        fi
+    fi
     local core_yaml="$peer_config_dir/core.yaml"
     local config_changed=false
     
@@ -1184,7 +1202,20 @@ EOF
 setup_external_builders() {
     write_step "Setting up external builders for CCAAS chaincode..."
     
-    local builders_dir="$PROJECT_ROOT/builders/ccaas/bin"
+    local builders_root="$PROJECT_ROOT/builders"
+    local mounted_builders_root
+    # If peers already exist, use the bind-mount source from Docker so we
+    # regenerate scripts in the directory containers actually consume.
+    mounted_builders_root=$(docker inspect peer0.ecta.cecbs.et \
+        --format '{{range .Mounts}}{{if eq .Destination "/builders"}}{{.Source}}{{end}}{{end}}' \
+        2>/dev/null || true)
+    if [ -n "$mounted_builders_root" ]; then
+        builders_root="$mounted_builders_root"
+        if [ "$builders_root" != "$PROJECT_ROOT/builders" ]; then
+            write_warning "Peer /builders mount points to $builders_root (different from current workspace); syncing builders there"
+        fi
+    fi
+    local builders_dir="$builders_root/ccaas/bin"
     local builders_changed=false
     
     # Check if builders already exist and are correct

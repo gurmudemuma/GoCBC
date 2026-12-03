@@ -13,6 +13,7 @@ dotenv.config({ path: path.join(apiDir, '.env') });
 
 const ipfsEnvPath = path.join(apiDir, '.env.ipfs');
 const composeFile = path.join(projectRoot, 'docker-compose-fabric.yml');
+const projectEnvPath = path.join(projectRoot, '.env');
 const databaseUrl = process.env.DATABASE_URL || 'postgresql://cecbs:cecbs123@localhost:5432/cecbs';
 const insideCompose = process.env.IPFS_HOST === 'ipfs' || fs.existsSync('/.dockerenv');
 
@@ -66,8 +67,14 @@ async function ipfsResponds() {
 }
 
 function startComposeDependencies() {
+  const composeEnv = { ...process.env };
+  const redisPassword = resolveRedisPassword();
+  if (redisPassword) {
+    composeEnv.REDIS_PASSWORD = redisPassword;
+  }
   const result = spawnSync('docker', ['compose', '-f', composeFile, 'up', '-d', 'postgres', 'ipfs'], {
     cwd: projectRoot,
+    env: composeEnv,
     stdio: 'inherit',
     windowsHide: true,
   });
@@ -75,6 +82,27 @@ function startComposeDependencies() {
     const reason = result.error ? result.error.message : `exit code ${result.status}`;
     throw new Error(`Could not start local PostgreSQL/IPFS with Docker Compose (${reason}).`);
   }
+}
+
+function resolveRedisPassword() {
+  const fromProcess = (process.env.REDIS_PASSWORD || '').trim();
+  if (fromProcess) return fromProcess;
+
+  if (fs.existsSync(projectEnvPath)) {
+    const projectEnv = fs.readFileSync(projectEnvPath, 'utf8');
+    const match = projectEnv.match(/^REDIS_PASSWORD=(.*)$/m);
+    if (match && match[1].trim()) {
+      return match[1].trim();
+    }
+  }
+
+  const generated = crypto.randomBytes(32).toString('base64');
+  fs.appendFileSync(
+    projectEnvPath,
+    `${fs.existsSync(projectEnvPath) && !fs.readFileSync(projectEnvPath, 'utf8').endsWith('\n') ? '\n' : ''}REDIS_PASSWORD=${generated}\n`,
+    { mode: 0o600, flag: fs.existsSync(projectEnvPath) ? 'a' : 'wx' },
+  );
+  return generated;
 }
 
 async function waitForDependencies() {

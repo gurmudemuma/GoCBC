@@ -387,6 +387,64 @@ export const InsuranceCertificates: React.FC = () => {
         </DialogActions>
       </Dialog>
 
+      {/* View Details Dialog */}
+      <Dialog
+        open={viewDialogOpen && !!selectedCertificate}
+        onClose={() => setViewDialogOpen(false)}
+        maxWidth="md"
+        fullWidth
+      >
+        <DialogTitle>Insurance Certificate Details</DialogTitle>
+        <DialogContent>
+          {selectedCertificate && (
+            <Grid container spacing={2} sx={{ mt: 1 }}>
+              <Grid item xs={12} md={6}>
+                <TextField label="Certificate Number" value={selectedCertificate.certificateNumber || '-'} fullWidth InputProps={{ readOnly: true }} />
+              </Grid>
+              <Grid item xs={12} md={6}>
+                <TextField label="Policy Number" value={selectedCertificate.policyNumber || '-'} fullWidth InputProps={{ readOnly: true }} />
+              </Grid>
+              <Grid item xs={12} md={6}>
+                <TextField label="Shipment ID" value={selectedCertificate.shipmentID || '-'} fullWidth InputProps={{ readOnly: true }} />
+              </Grid>
+              <Grid item xs={12} md={6}>
+                <TextField label="Contract ID" value={selectedCertificate.contractID || '-'} fullWidth InputProps={{ readOnly: true }} />
+              </Grid>
+              <Grid item xs={12} md={6}>
+                <TextField label="Insured Value" value={`${selectedCertificate.currency || 'USD'} ${Number(selectedCertificate.insuredValue || 0).toLocaleString()}`} fullWidth InputProps={{ readOnly: true }} />
+              </Grid>
+              <Grid item xs={12} md={6}>
+                <TextField label="Coverage Type" value={selectedCertificate.coverageType || '-'} fullWidth InputProps={{ readOnly: true }} />
+              </Grid>
+              <Grid item xs={12} md={6}>
+                <TextField label="Vessel Name" value={selectedCertificate.vesselName || '-'} fullWidth InputProps={{ readOnly: true }} />
+              </Grid>
+              <Grid item xs={12} md={6}>
+                <TextField label="Voyage Number" value={selectedCertificate.voyageNumber || '-'} fullWidth InputProps={{ readOnly: true }} />
+              </Grid>
+              <Grid item xs={12} md={6}>
+                <TextField label="Container Number" value={selectedCertificate.containerNumber || '-'} fullWidth InputProps={{ readOnly: true }} />
+              </Grid>
+              <Grid item xs={12} md={6}>
+                <TextField label="Issued By" value={selectedCertificate.issuedBy || '-'} fullWidth InputProps={{ readOnly: true }} />
+              </Grid>
+              <Grid item xs={12}>
+                <TextField label="Route" value={`${selectedCertificate.portOfLoading || '-'} -> ${selectedCertificate.portOfDischarge || '-'}`} fullWidth InputProps={{ readOnly: true }} />
+              </Grid>
+              <Grid item xs={12}>
+                <TextField label="Goods Description" value={selectedCertificate.goodsDescription || '-'} fullWidth InputProps={{ readOnly: true }} multiline rows={2} />
+              </Grid>
+              <Grid item xs={12}>
+                <TextField label="Status" value={selectedCertificate.status || '-'} fullWidth InputProps={{ readOnly: true }} />
+              </Grid>
+            </Grid>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setViewDialogOpen(false)}>Close</Button>
+        </DialogActions>
+      </Dialog>
+
       {/* Claim Dialog */}
       <Dialog open={claimDialogOpen} onClose={() => setClaimDialogOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>Record Insurance Claim</DialogTitle>

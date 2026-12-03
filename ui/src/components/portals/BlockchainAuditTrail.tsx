@@ -111,8 +111,6 @@ const BlockchainAuditTrail: React.FC<BlockchainAuditTrailProps> = ({
   const [verification, setVerification] = useState<ChainVerification | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>('');
-  const [selectedLog, setSelectedLog] = useState<BlockchainAuditLog | null>(null);
-  const [detailsOpen, setDetailsOpen] = useState(false);
 
   const fetchBlockchainAuditTrail = async () => {
     setLoading(true);
@@ -147,16 +145,6 @@ const BlockchainAuditTrail: React.FC<BlockchainAuditTrailProps> = ({
       fetchBlockchainAuditTrail();
     }
   }, [entityType, entityId]);
-
-  const handleOpenDetails = (log: BlockchainAuditLog) => {
-    setSelectedLog(log);
-    setDetailsOpen(true);
-  };
-
-  const handleCloseDetails = () => {
-    setDetailsOpen(false);
-    setSelectedLog(null);
-  };
 
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);

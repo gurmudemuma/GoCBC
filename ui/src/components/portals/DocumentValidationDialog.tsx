@@ -204,13 +204,13 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
       maxWidth="md"
       fullWidth
       PaperProps={{
-        sx: { minHeight: '70vh' }
+        sx: { minHeight: '70vh', borderRadius: 2 }
       }}
     >
-      <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', pb: 1 }}>
+      <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', px: 2, py: 1.25 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Description color="primary" />
-          <Typography variant="h6" component="div">
+          <Typography variant="subtitle1" component="div" sx={{ fontWeight: 600 }}>
             {data.title}
           </Typography>
         </Box>
@@ -221,7 +221,15 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
 
       <Divider />
 
-      <DialogContent>
+      <DialogContent
+        sx={{
+          p: 2,
+          pt: 1.25,
+          '& .MuiInputBase-root': { minHeight: 36 },
+          '& .MuiFormHelperText-root': { mt: 0.4 },
+          '& .MuiAlert-root': { borderRadius: 1.5 },
+        }}
+      >
         {approveDisabled && !readOnly && showApprovalOption && (
           <Alert severity="warning" sx={{ mb: 2 }}>{approveDisabledReason}</Alert>
         )}
@@ -245,7 +253,7 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
         </Paper>
 
         {/* Tabs for Different Sections */}
-        <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
+        <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 0.5 }}>
           <Tabs value={tabValue} onChange={(e, newValue) => setTabValue(newValue)}>
             <Tab label="Prerequisites" />
             <Tab label={`Documents (${data.documents.length})`} />
@@ -728,7 +736,7 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
 
       <Divider />
 
-      <DialogActions sx={{ px: 3, py: 2 }}>
+      <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
         <Button onClick={handleClose} variant="outlined" color="inherit">
           {readOnly ? 'Close' : 'Cancel'}
         </Button>

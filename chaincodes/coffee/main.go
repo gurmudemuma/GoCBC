@@ -3504,49 +3504,15 @@ func main() {
 		log.Printf("  - TLS Disabled: %v", server.TLSProps.Disabled)
 		log.Printf("  - Chaincode interface: %T", server.CC)
 
-		// Start server.Start() in a goroutine to capture errors
-		done := make(chan error, 1)
-		go func() {
-			log.Printf("→ Calling server.Start() - this will block if successful...")
-			log.Printf("→ Listening for peer connections on %s...", address)
-			err := server.Start()
-			if err != nil {
-				log.Printf("✗ CRITICAL ERROR: server.Start() failed: %v", err)
-				log.Printf("   CCID: %s", server.CCID)
-				log.Printf("   Address: %s", server.Address)
-				log.Printf("   Chaincode type: %T", server.CC)
-				done <- err
-			} else {
-				log.Printf("⚠️  server.Start() returned without error (unexpected)")
-				done <- nil
-			}
-		}()
-
-		// Monitor if server is running
-		go func() {
-			for i := 1; i <= 10; i++ {
-				time.Sleep(2 * time.Second)
-				log.Printf("✓ Chaincode server running... (%ds elapsed)", i*2)
-			}
-		}()
-
-		// Check if server started or failed
-		time.Sleep(1 * time.Second)
-		select {
-		case err := <-done:
-			if err != nil {
-				log.Panicf("FATAL: Chaincode server.Start() failed: %v", err)
-			} else {
-				log.Panicf("FATAL: server.Start() returned without blocking")
-			}
-		default:
-			log.Printf("✓ Server appears to be running (Start() did not return in 1s)")
+		// Start server in the foreground: if Serve returns later with an error
+		// (for example transport/preface failures), the process must fail so
+		// Docker restart policy can recover with a clean listener.
+		log.Printf("→ Calling server.Start() - this will block while serving...")
+		log.Printf("→ Listening for peer connections on %s...", address)
+		if err := server.Start(); err != nil {
+			log.Panicf("FATAL: chaincode server exited: %v", err)
 		}
-
-		// Block main thread forever while server runs
-		log.Printf("✓ Main thread blocking - chaincode server should be handling requests")
-
-		select {}
+		log.Panicf("FATAL: chaincode server exited without error (unexpected)")
 	} else {
 		// Traditional mode - chaincode started by peer
 		log.Printf("Starting Coffee Chaincode (Traditional Mode)")

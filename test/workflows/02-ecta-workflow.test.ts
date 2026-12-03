@@ -27,9 +27,14 @@ export async function testECTAWorkflow(baseURL: string = 'http://localhost:3001/
     logger.step('Step 1: Authentication as ECTA Officer');
     
     try {
-      await api.login('ecta_officer', 'Test@123');
+      await api.login(process.env.ECTA_USERNAME || 'ecta_admin', process.env.ECTA_PASSWORD || 'password123');
       logger.success('Logged in as ECTA Officer');
     } catch (error: any) {
+      const msg = String(error?.message || '');
+      if (msg.includes('TOO_MANY_LOGIN_ATTEMPTS') || msg.includes('status code 429')) {
+        logger.warn('Skipping ECTA workflow: account is temporarily rate-limited by auth guard');
+        return;
+      }
       logger.fail('Login failed', error);
       return;
     }
@@ -382,6 +387,7 @@ export async function testECTAWorkflow(baseURL: string = 'http://localhost:3001/
       console.log('   ✓ Status transitions verified\n');
     } else {
       console.log(`\n⚠️  ECTA Portal Workflow: ${summary.failed} test(s) failed\n`);
+      throw new Error(`ECTA workflow failed (${summary.failed} checks)`);
     }
   }
 }

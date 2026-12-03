@@ -44,22 +44,22 @@ export const NotificationDialog: React.FC<NotificationDialogProps> = ({
 }) => {
   const config = {
     success: {
-      icon: <CheckCircle sx={{ fontSize: 48 }} />,
+      icon: <CheckCircle sx={{ fontSize: 24 }} />,
       color: '#4caf50',
       bgcolor: '#e8f5e9',
     },
     error: {
-      icon: <Error sx={{ fontSize: 48 }} />,
+      icon: <Error sx={{ fontSize: 24 }} />,
       color: '#f44336',
       bgcolor: '#ffebee',
     },
     warning: {
-      icon: <Warning sx={{ fontSize: 48 }} />,
+      icon: <Warning sx={{ fontSize: 24 }} />,
       color: '#ff9800',
       bgcolor: '#fff3e0',
     },
     info: {
-      icon: <Info sx={{ fontSize: 48 }} />,
+      icon: <Info sx={{ fontSize: 24 }} />,
       color: '#2196f3',
       bgcolor: '#e3f2fd',
     },
@@ -75,19 +75,19 @@ export const NotificationDialog: React.FC<NotificationDialogProps> = ({
       fullWidth
       PaperProps={{
         sx: {
-          borderTop: `4px solid ${currentConfig.color}`,
+          borderRadius: 2,
         },
       }}
     >
-      <DialogTitle sx={{ pb: 1 }}>
+      <DialogTitle sx={{ px: 2, py: 1.25 }}>
         <Box display="flex" alignItems="center" gap={2}>
           <Box
             sx={{
               color: currentConfig.color,
               bgcolor: currentConfig.bgcolor,
               borderRadius: '50%',
-              width: 56,
-              height: 56,
+              width: 32,
+              height: 32,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -95,13 +95,13 @@ export const NotificationDialog: React.FC<NotificationDialogProps> = ({
           >
             {currentConfig.icon}
           </Box>
-          <Typography variant="h6" fontWeight={600}>
+          <Typography variant="subtitle1" fontWeight={600}>
             {title}
           </Typography>
         </Box>
       </DialogTitle>
 
-      <DialogContent sx={{ pt: 2 }}>
+      <DialogContent sx={{ p: 2, pt: 1.25 }}>
         <Alert severity={type} variant="outlined" sx={{ mb: details || txId ? 2 : 0 }}>
           <AlertTitle sx={{ fontWeight: 600 }}>{message}</AlertTitle>
           {details && (
@@ -121,7 +121,7 @@ export const NotificationDialog: React.FC<NotificationDialogProps> = ({
         </Alert>
       </DialogContent>
 
-      <DialogActions sx={{ px: 3, pb: 2 }}>
+      <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
         <Button 
           onClick={onClose} 
           variant="contained"

@@ -295,7 +295,7 @@ const isPendingDeploy = (error?: string) =>
   !!error && (error.includes('not found in contract') || error.includes('Function') && error.includes('not found'));
 
 // POST /api/v1/ecx/lots — warehouse intake (issue warehouse receipt)
-router.post('/lots', authMiddleware, requireRole('ECX', 'ECX_ADMIN'),
+router.post('/lots', authMiddleware, requireRole('ECX_OPERATOR', 'ECX_APPROVER'),
   [
     body('exporterId').notEmpty(),
     // The intake dialog offers exactly these origins / methods /
@@ -403,7 +403,7 @@ router.post('/lots', authMiddleware, requireRole('ECX', 'ECX_ADMIN'),
 );
 
 // POST /api/v1/ecx/lots/:lotId/grade
-router.post('/lots/:lotId/grade', authMiddleware, requireRole('ECX', 'ECX_ADMIN'),
+router.post('/lots/:lotId/grade', authMiddleware, requireRole('ECX_OPERATOR', 'ECX_APPROVER'),
   [
     param('lotId').notEmpty(),
     body('grade').isIn(['Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'UG']).withMessage('Grade must be Grade 1–5 or UG'),
@@ -508,7 +508,7 @@ router.post('/lots/:lotId/grade', authMiddleware, requireRole('ECX', 'ECX_ADMIN'
 // the portal's REJECTED filter can show the lot. REJECTED is terminal
 // (statusManager ECX machine: WAREHOUSED -> GRADED/REJECTED, REJECTED -> []).
 router.post('/lots/:lotId/reject', authMiddleware,
-  requireRole('ECX', 'ECX_ADMIN'), // Only ECX rejects lots
+  requireRole('ECX_APPROVER'), // Only ECX approvers reject lots
   [param('lotId').notEmpty(), body('rejectionReason').notEmpty()],
   validateRequest,
   async (req: Request, res: Response) => {
@@ -554,7 +554,7 @@ router.post('/lots/:lotId/reject', authMiddleware,
 );
 
 // POST /api/v1/ecx/lots/:lotId/assign
-router.post('/lots/:lotId/assign', authMiddleware, requireRole('ECX', 'ECX_ADMIN'),
+router.post('/lots/:lotId/assign', authMiddleware, requireRole('ECX_APPROVER'),
   [param('lotId').notEmpty(), body('contractId').notEmpty(), body('pricePerKg').isNumeric()],
   validateRequest,
   requireServiceCharge(async (req) => {
@@ -606,7 +606,7 @@ router.post('/lots/:lotId/assign', authMiddleware, requireRole('ECX', 'ECX_ADMIN
 );
 
 // POST /api/v1/ecx/lots/:lotId/release
-router.post('/lots/:lotId/release', authMiddleware, requireRole('ECX', 'ECX_ADMIN'),
+router.post('/lots/:lotId/release', authMiddleware, requireRole('ECX_APPROVER'),
   [param('lotId').notEmpty()],
   validateRequest,
   requireServiceCharge(async (req) => {

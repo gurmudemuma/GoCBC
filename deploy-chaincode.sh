@@ -118,6 +118,7 @@ run_chaincode_warmup() {
     local warmup_output=""
     local query_status=1
     local attempt
+    local query_timeout=25
 
     echo ""
     echo -e "${YELLOW}Checking live chaincode query readiness...${NC}"
@@ -127,16 +128,31 @@ run_chaincode_warmup() {
     fi
 
     for attempt in $(seq 1 6); do
-        warmup_output=$(docker exec peer0.ecta.cecbs.et peer chaincode query \
-            -C coffeechannel -n coffee \
-            -c '{"Args":["QueryAllLCs"]}' 2>&1)
+        if command -v timeout >/dev/null 2>&1; then
+            warmup_output=$(timeout "${query_timeout}s" docker exec \
+                -e CORE_PEER_LOCALMSPID=ECTAMSP \
+                -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
+                peer0.ecta.cecbs.et peer chaincode query \
+                -C coffeechannel -n coffee \
+                -c '{"Args":["QueryAllLCs"]}' 2>&1)
+        else
+            warmup_output=$(docker exec \
+                -e CORE_PEER_LOCALMSPID=ECTAMSP \
+                -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
+                peer0.ecta.cecbs.et peer chaincode query \
+                -C coffeechannel -n coffee \
+                -c '{"Args":["QueryAllLCs"]}' 2>&1)
+        fi
         query_status=$?
         if [ "$query_status" -eq 0 ]; then
             echo -e "${GREEN}Chaincode query readiness passed on peer0.ecta (attempt ${attempt}/6).${NC}"
             return 0
         fi
+        if [ "$query_status" -eq 124 ]; then
+            warmup_output="Warm-up query timed out after ${query_timeout}s (attempt ${attempt}/6)."
+        fi
         if [ "$attempt" -lt 6 ]; then
-            echo -e "${YELLOW}  Warm-up query attempt ${attempt}/6 failed; retrying in 10s...${NC}"
+            echo -e "${YELLOW}  Warm-up query attempt ${attempt}/6 failed (rc=${query_status}); retrying in 10s...${NC}"
             sleep 10
         fi
     done
@@ -160,6 +176,42 @@ run_chaincode_warmup() {
     echo -e "${YELLOW}Chaincode server log (last 50 lines):${NC}"
     docker logs --tail 50 coffee-chaincode 2>&1 || true
     return 1
+}
+
+ensure_ccaas_release_layout() {
+    local repaired_any=0
+    local peer
+    local -a peers=(
+        peer0.ecta.cecbs.et
+        peer0.ecx.cecbs.et
+        peer0.banks.cecbs.et
+        peer0.nbe.cecbs.et
+        peer0.customs.cecbs.et
+        peer0.shipping.cecbs.et
+    )
+
+    for peer in "${peers[@]}"; do
+        if docker exec "$peer" sh -c '
+            set -e
+            repaired=0
+            for d in /var/hyperledger/production/externalbuilder/builds/coffee-*/release; do
+                [ -d "$d" ] || continue
+                if [ -f "$d/connection.json" ] && [ ! -f "$d/chaincode/server/connection.json" ]; then
+                    mkdir -p "$d/chaincode/server"
+                    cp "$d/connection.json" "$d/chaincode/server/connection.json"
+                    repaired=1
+                fi
+            done
+            [ "$repaired" -eq 0 ] || echo repaired
+        ' 2>/dev/null | grep -q '^repaired$'; then
+            repaired_any=1
+            echo -e "${YELLOW}  Repaired legacy CCAAS release layout on ${peer}${NC}"
+        fi
+    done
+
+    if [ "$repaired_any" -eq 1 ]; then
+        echo -e "${YELLOW}  Legacy release layouts were repaired; warm-up will retry with fixed metadata paths.${NC}"
+    fi
 }
 
 echo -e "${YELLOW}Checking if chaincode is already deployed...${NC}"
@@ -187,6 +239,7 @@ if echo "$DEPLOYED_QUERY" | grep -q "Version:"; then
     if [ -n "$DEPLOYED_SOURCE_HASH" ] && \
        [ "$CURRENT_SOURCE_HASH" = "$DEPLOYED_SOURCE_HASH" ]; then
         echo -e "${YELLOW}Committed source matches local source; skipping another lifecycle upgrade and checking live readiness.${NC}"
+        ensure_ccaas_release_layout
         if run_chaincode_warmup; then
             exit 0
         fi
@@ -674,30 +727,21 @@ if [ -n "$SERVER_CRASH_LINE" ]; then
     exit 1
 fi
 # (d) Listening evidence: "About to start…" is printed immediately
-# before Start(); "Chaincode server running..." is printed by the
-# monitor goroutine every 2 s once Start() is serving. Wait up to
-# ~30 s for the running line — the TCP probe above already passed, so
-# it should be there, but a just-started server may not have printed
-# its first tick yet.
+# before Start(). For current CCAAS main.go, Start() runs in the
+# foreground (no heartbeat goroutine), so there is no
+# "Chaincode server running..." marker anymore. Require gRPC listener
+# creation in logs plus the already-passed peer TCP probe.
 if ! echo "$SERVER_BLOCK" | grep -q "About to start chaincode server at"; then
     echo -e "${RED}✗ FAIL: no 'About to start chaincode server' line in the server log — the server never reached Start()${NC}"
     echo "$SERVER_BLOCK" | tail -30
     exit 1
 fi
-SERVER_RUNNING=0
-for i in $(seq 1 15); do
-    if docker logs "$SERVER_CONTAINER_ID" 2>&1 | grep -q "Chaincode server running..."; then
-        SERVER_RUNNING=1
-        break
-    fi
-    sleep 2
-done
-if [ "$SERVER_RUNNING" -ne 1 ]; then
-    echo -e "${RED}✗ FAIL: no 'Chaincode server running...' line in the server log after ~30 s — Start() never reported serving (the TCP probe passed, but the server may be stuck before serving)${NC}"
+if ! echo "$SERVER_BLOCK" | grep -q "ListenSocket created"; then
+    echo -e "${RED}✗ FAIL: no 'ListenSocket created' line in the server log — gRPC listener did not start${NC}"
     docker logs --tail 30 coffee-chaincode 2>&1 || true
     exit 1
 fi
-echo -e "${GREEN}✓ Server is running and serving (log shows 'Chaincode server running...')${NC}"
+echo -e "${GREEN}✓ Server is running and serving (gRPC listener created; peer TCP probe passed)${NC}"
 # (e) Proxy env on the peer containers: a set http(s)_proxy WITHOUT a
 # NO_PROXY covering the fabric hostnames routes the peer's gRPC dial
 # through the proxy, which hangs exactly like the 300 s timeout while

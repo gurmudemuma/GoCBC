@@ -2538,9 +2538,9 @@ const inspectHandler = async (req: Request, res: Response) => {
 
 // Register both plural and singular routes
 router.post('/declarations/:id/inspect', authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'), param('id').notEmpty(), inspectHandler);
+  requireRole('CUSTOMS_INSPECTOR'), param('id').notEmpty(), inspectHandler);
 router.post('/declaration/:declarationId/inspect', authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'), param('declarationId').notEmpty(), inspectHandler);
+  requireRole('CUSTOMS_INSPECTOR'), param('declarationId').notEmpty(), inspectHandler);
 
 /**
  * POST /api/v1/customs/declarations/:id/clear
@@ -2558,7 +2558,7 @@ router.post('/declaration/:declarationId/inspect', authMiddleware,
  */
 router.post('/declaration/:declarationId/complete-inspection',
   authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'),
+  requireRole('CUSTOMS_INSPECTOR'),
   [
     param('declarationId').notEmpty(),
     // A FAILED result must never complete an inspection: the route moves
@@ -2686,7 +2686,7 @@ router.post('/declaration/:declarationId/reject',
   // declaration. Only customs officers may do that. (Leg2 #14: the
   // CUSTOMS_ADMIN role was missing here while clear and review list
   // both CUSTOMS, CUSTOMS_ADMIN.)
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'),
+  requireRole('CUSTOMS_APPROVER'),
   [
     param('declarationId').notEmpty(),
     body('rejectionReason').trim().notEmpty(),
@@ -2808,7 +2808,7 @@ router.post('/declaration/:declarationId/reject',
  */
 router.post('/declaration/:declarationId/clear',
   authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'),
+  requireRole('CUSTOMS_APPROVER'),
   [
     param('declarationId').notEmpty(),
     // VAT used to be stored unchecked: a negative vatAmount landed in

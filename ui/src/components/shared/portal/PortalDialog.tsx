@@ -38,10 +38,12 @@ export interface PortalDialogProps extends Omit<DialogProps, 'title' | 'onClose'
   /** DialogActions content (typically GhostButton Cancel + PrimaryButton). */
   actions?: React.ReactNode;
   contentSx?: SxProps<Theme>;
+  /** Density preset for internal spacing and typography. */
+  density?: 'auto' | 'default' | 'compact';
 }
 
 export const PortalDialog: React.FC<PortalDialogProps> = ({
-  brand: _brand,
+  brand,
   title,
   subtitle,
   icon,
@@ -49,37 +51,75 @@ export const PortalDialog: React.FC<PortalDialogProps> = ({
   onClose,
   actions,
   contentSx,
+  density = 'auto',
   children,
   ...rest
-}) => (
-  <Dialog fullWidth {...rest} onClose={onClose}>
-    <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-      {icon}
-      <Box sx={{ flexGrow: 1 }}>
-        <Typography variant="h6" sx={{ fontWeight: 600, lineHeight: 1.3 }}>
-          {title}
-        </Typography>
-        {subtitle ? (
-          <Typography variant="caption" color="text.secondary">
-            {subtitle}
-          </Typography>
-        ) : null}
-      </Box>
-      {titleAccessory}
-      {onClose ? (
-        <IconButton onClick={onClose} size="small" aria-label="Close dialog">
-          <CloseIcon />
-        </IconButton>
-      ) : null}
-    </DialogTitle>
-    <DialogContent sx={{ p: 3, pt: 2, ...(contentSx as object) }}>{children}</DialogContent>
-    {actions ? <PortalDialogActions>{actions}</PortalDialogActions> : null}
-  </Dialog>
-);
+}) => {
+  const compact = density === 'compact' || density === 'auto';
 
-export const PortalDialogActions: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  return (
+    <Dialog fullWidth {...rest} onClose={onClose}>
+      <DialogTitle
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: compact ? 0.75 : 1,
+          px: compact ? 2 : 3,
+          py: compact ? 1.25 : 2,
+        }}
+      >
+        {icon}
+        <Box sx={{ flexGrow: 1 }}>
+          <Typography variant={compact ? 'subtitle1' : 'h6'} sx={{ fontWeight: 600, lineHeight: 1.25 }}>
+            {title}
+          </Typography>
+          {subtitle ? (
+            <Typography variant="caption" color="text.secondary">
+              {subtitle}
+            </Typography>
+          ) : null}
+        </Box>
+        {titleAccessory}
+        {onClose ? (
+          <IconButton onClick={onClose} size="small" aria-label="Close dialog">
+            <CloseIcon fontSize={compact ? 'small' : 'medium'} />
+          </IconButton>
+        ) : null}
+      </DialogTitle>
+      <DialogContent
+        sx={{
+          p: compact ? 2 : 3,
+          pt: compact ? 1.25 : 2,
+          ...(compact
+            ? {
+                '& .MuiInputBase-root': { minHeight: 36 },
+                '& .MuiFormHelperText-root': { mt: 0.4 },
+                '& .MuiAlert-root': { mb: 1.5 },
+              }
+            : {}),
+          ...(contentSx as object),
+        }}
+      >
+        {children}
+      </DialogContent>
+      {actions ? <PortalDialogActions compact={compact}>{actions}</PortalDialogActions> : null}
+    </Dialog>
+  );
+};
+
+export const PortalDialogActions: React.FC<{ children: React.ReactNode; compact?: boolean }> = ({ children, compact = false }) => (
   <DialogActions
-    sx={{ px: 3, py: 2, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 1 }}
+    sx={{
+      px: compact ? 2 : 3,
+      py: compact ? 1.25 : 2,
+      bgcolor: '#f5f5f5',
+      borderTop: '1px solid #e0e0e0',
+      gap: compact ? 0.75 : 1,
+      '& .MuiButton-root': {
+        minHeight: compact ? 32 : 36,
+        textTransform: 'none',
+      },
+    }}
   >
     {children}
   </DialogActions>

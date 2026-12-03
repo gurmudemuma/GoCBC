@@ -59,6 +59,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsToolti
 import api, { formatDate, formatCurrency, getStatusColor } from '@/utils/api';
 import { apiFetch, getAuthHeaders, API_BASE_URL } from '@/config/api.config';
 import { useTabFromQuery } from '@/hooks/useTabFromQuery';
+import { useSingleDialogState } from '@/hooks/useSingleDialogState';
 import { usePortalLiveRefresh, type LiveNotificationRow } from '@/utils/useLiveNotifications';
 import AuditTrailViewer from './AuditTrailViewer';
 import { DocumentValidationDialog } from './DocumentValidationDialog';
@@ -278,6 +279,13 @@ const ShippingPortal: React.FC = () => {
   const [showAuditTrail, setShowAuditTrail] = useState(false);
   const [auditEntityType, setAuditEntityType] = useState<'SHIPMENT' | 'BOOKING' | 'CONTAINER'>('SHIPMENT');
   const [auditEntityId, setAuditEntityId] = useState<string>('');
+  const auditDialogGate = useSingleDialogState<'auditTrail'>(null);
+  const {
+    activeDialog: activeAuditDialog,
+    openDialog: openAuditDialog,
+    closeDialog: closeAuditDialog,
+    isDialogOpen: isAuditDialogOpen,
+  } = auditDialogGate;
 
   // Approval/Verification Dialog State
   const [approvalDialog, setApprovalDialog] = useState<ApprovalDialogData>({
@@ -325,6 +333,17 @@ const ShippingPortal: React.FC = () => {
     message: '',
     severity: 'success'
   });
+
+  useEffect(() => {
+    if (showAuditTrail) {
+      openAuditDialog('auditTrail');
+      return;
+    }
+    if (activeAuditDialog === 'auditTrail') {
+      closeAuditDialog('auditTrail');
+    }
+  }, [showAuditTrail, activeAuditDialog, openAuditDialog, closeAuditDialog]);
+
   // Shipping's success surface is a Snackbar with a plain message string,
   // so the ledger txId is appended to the message text (short form).
   const txSuffix = (res: unknown): string => {
@@ -4153,16 +4172,6 @@ const ShippingPortal: React.FC = () => {
         
       </PortalDialog>
 
-      {/* Audit Trail Viewer */}
-      {showAuditTrail && auditEntityType && (
-        <AuditTrailViewer
-          open={showAuditTrail}
-          entityType={auditEntityType as 'SHIPMENT' | 'BOOKING' | 'CONTAINER'}
-          entityId={auditEntityId}
-          onClose={() => setShowAuditTrail(false)}
-        />
-      )}
-
       {/* Professional Bill of Lading / Airway Bill Recording Dialog */}
       <PortalDialog
         brand="SHIPPING"
@@ -4656,8 +4665,11 @@ const ShippingPortal: React.FC = () => {
       <AuditTrailViewer
         entityType={auditEntityType}
         entityId={auditEntityId}
-        open={showAuditTrail}
-        onClose={() => setShowAuditTrail(false)}
+        open={showAuditTrail && isAuditDialogOpen('auditTrail')}
+        onClose={() => {
+          setShowAuditTrail(false);
+          closeAuditDialog('auditTrail');
+        }}
       />
 
       {/* Workflow Approval/Verification Dialog */}

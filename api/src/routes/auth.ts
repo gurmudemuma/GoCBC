@@ -58,8 +58,9 @@ const APPLICANT_PERMISSIONS = ['application:view', 'application:resubmit'];
  *  anything). Stored permissions are merged, never a replacement
  *  for the role baseline. */
 function buildPermissions(role: string, storedPermissions: unknown): string[] {
+  const roleKey = String(role || 'EXPORTER').toUpperCase();
   const roleConfig =
-    ROLE_PERMISSIONS[role as keyof typeof ROLE_PERMISSIONS] ||
+    ROLE_PERMISSIONS[roleKey as keyof typeof ROLE_PERMISSIONS] ||
     ROLE_PERMISSIONS.EXPORTER;
   const permissions = new Set<string>(roleConfig.permissions);
   try {

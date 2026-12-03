@@ -16,11 +16,11 @@ const DiscrepancyDetailsDialog: React.FC<DiscrepancyDetailsDialogProps> = ({ ope
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 2 } }}>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2, py: 1.25 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Warning sx={{ color: CBE_COLORS.warning }} />
-          <Box><Typography variant="h6" fontWeight={600}>Discrepancy Details</Typography><Typography variant="caption">{discrepancy.discrepancyId}</Typography></Box>
+          <Box><Typography variant="subtitle1" fontWeight={600}>Discrepancy Details</Typography><Typography variant="caption">{discrepancy.discrepancyId}</Typography></Box>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           {discrepancy.txId && <BlockchainTxChip txId={discrepancy.txId} />}
@@ -28,7 +28,7 @@ const DiscrepancyDetailsDialog: React.FC<DiscrepancyDetailsDialogProps> = ({ ope
         </Box>
       </DialogTitle>
       <Divider />
-      <DialogContent>
+      <DialogContent sx={{ p: 2, pt: 1.25, '& .MuiAlert-root': { borderRadius: 1.5 } }}>
         <Box sx={{ p: 2, bgcolor: '#fff3e0', borderRadius: 1, mb: 3 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
             <Warning sx={{ fontSize: 48, color: getSeverityColor(discrepancy.severity) }} />
@@ -120,7 +120,7 @@ const DiscrepancyDetailsDialog: React.FC<DiscrepancyDetailsDialogProps> = ({ ope
         )}
       </DialogContent>
       <Divider />
-      <DialogActions sx={{ p: 2 }}>
+      <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
         <Button onClick={onClose}>Close</Button>
       </DialogActions>
     </Dialog>

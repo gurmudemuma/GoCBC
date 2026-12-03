@@ -420,7 +420,7 @@ export const CustomsClearedShipments: React.FC = () => {
             </>
           )}
         </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}>
+        <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
           <Button onClick={handleCloseViewDialog}>
             Close
           </Button>

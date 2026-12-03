@@ -25,7 +25,7 @@ export async function testCustomsWorkflow(baseURL: string = 'http://localhost:30
 
   try {
     logger.step('Step 1: Authentication as Customs Officer');
-    await api.login('customs_officer', 'Test@123');
+    await api.login(process.env.CUSTOMS_USERNAME || 'customs_admin', process.env.CUSTOMS_PASSWORD || 'password123');
     logger.success('Logged in as Customs Officer');
 
     // Tab 0: Submitted
@@ -127,7 +127,10 @@ export async function testCustomsWorkflow(baseURL: string = 'http://localhost:30
   } catch (error: any) {
     logger.fail('Error in Customs workflow', error);
   } finally {
-    logger.summary();
+    const summary = logger.summary();
+    if (summary.failed > 0) {
+      throw new Error(`Customs workflow failed (${summary.failed} checks)`);
+    }
   }
 }
 
@@ -140,7 +143,7 @@ export async function testShippingWorkflow(baseURL: string = 'http://localhost:3
 
   try {
     logger.step('Step 1: Authentication as Shipping Agent');
-    await api.login('shipping_agent', 'Test@123');
+    await api.login(process.env.SHIPPING_USERNAME || 'shipping_admin', process.env.SHIPPING_PASSWORD || 'password123');
     logger.success('Logged in as Shipping Agent');
 
     logger.step('Step 2: Get All Shipments');
@@ -209,7 +212,10 @@ export async function testShippingWorkflow(baseURL: string = 'http://localhost:3
   } catch (error: any) {
     logger.fail('Error in Shipping workflow', error);
   } finally {
-    logger.summary();
+    const summary = logger.summary();
+    if (summary.failed > 0) {
+      throw new Error(`Shipping workflow failed (${summary.failed} checks)`);
+    }
   }
 }
 
@@ -222,7 +228,7 @@ export async function testECXWorkflow(baseURL: string = 'http://localhost:3001/a
 
   try {
     logger.step('Step 1: Authentication as ECX Officer');
-    await api.login('ecx_officer', 'Test@123');
+    await api.login(process.env.ECX_USERNAME || 'ecx_admin', process.env.ECX_PASSWORD || 'password123');
     logger.success('Logged in as ECX Officer');
 
     // Tab 0: Coffee Lots (WAREHOUSED → GRADED → ASSIGNED → RELEASED)
@@ -331,7 +337,10 @@ export async function testECXWorkflow(baseURL: string = 'http://localhost:3001/a
   } catch (error: any) {
     logger.fail('Error in ECX workflow', error);
   } finally {
-    logger.summary();
+    const summary = logger.summary();
+    if (summary.failed > 0) {
+      throw new Error(`ECX workflow failed (${summary.failed} checks)`);
+    }
   }
 }
 

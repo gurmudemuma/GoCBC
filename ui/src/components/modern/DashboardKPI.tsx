@@ -208,6 +208,7 @@ export const DashboardKPI: React.FC<DashboardKPIProps> = ({
   onClick,
   subtitle,
 }) => {
+  const handleClick = onClick || (() => {});
   const getTrendIcon = () => {
     switch (trend) {
       case 'up':
@@ -224,9 +225,9 @@ export const DashboardKPI: React.FC<DashboardKPIProps> = ({
   return (
     <KPICard
       brandColor={brandColor}
-      clickable={!!onClick}
-      onClick={onClick}
-      elevation={onClick ? 2 : 1}
+      clickable={true}
+      onClick={handleClick}
+      elevation={2}
     >
       {loading ? (
         <>

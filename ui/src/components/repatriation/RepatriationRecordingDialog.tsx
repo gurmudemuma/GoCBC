@@ -157,10 +157,20 @@ const RepatriationRecordingDialog: React.FC<Props> = ({ open, onClose, onSuccess
   };
 
   return (
-    <Dialog open={open} onClose={handleClose} maxWidth="md" fullWidth>
-      <DialogTitle>Record Repatriation Evidence</DialogTitle>
+    <Dialog open={open} onClose={handleClose} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 2 } }}>
+      <DialogTitle sx={{ px: 2, py: 1.25 }}>
+        <Typography variant="subtitle1" fontWeight={600}>Record Repatriation Evidence</Typography>
+      </DialogTitle>
       <Divider />
-      <DialogContent>
+      <DialogContent
+        sx={{
+          p: 2,
+          pt: 1.25,
+          '& .MuiInputBase-root': { minHeight: 36 },
+          '& .MuiFormHelperText-root': { mt: 0.4 },
+          '& .MuiAlert-root': { borderRadius: 1.5 },
+        }}
+      >
         <Box sx={{ pt: 2 }}>
           <Alert severity="info" sx={{ mb: 2 }}>
             Record the actual foreign-currency retention and conversion amounts with their bank evidence. NBE policy and the exchange rate are verified against ledger state.
@@ -209,7 +219,7 @@ const RepatriationRecordingDialog: React.FC<Props> = ({ open, onClose, onSuccess
           )}
         </Box>
       </DialogContent>
-      <DialogActions sx={{ p: 2 }}>
+      <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
         <Button onClick={handleClose} disabled={submitting}>Cancel</Button>
         <Button
           variant="contained"

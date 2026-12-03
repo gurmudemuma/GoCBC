@@ -176,6 +176,34 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
 
   // Get method configuration
   const selectedMethodConfig = PAYMENT_METHODS.find(m => m.id === selectedPaymentMethod);
+  const tableHeaderCellSx = {
+    bgcolor: '#111111',
+    color: CBE_COLORS.golden,
+    fontWeight: 700,
+    fontSize: '0.78rem',
+    py: 1,
+    px: 1.5,
+    borderBottom: 'none',
+    whiteSpace: 'nowrap',
+  } as const;
+
+  const tableBodyCellSx = {
+    py: 0.8,
+    px: 1.5,
+    borderBottomColor: 'rgba(0,0,0,0.08)',
+    verticalAlign: 'top',
+  } as const;
+
+  const compactActionButtonSx = {
+    minHeight: 30,
+    px: 1.2,
+    fontSize: '0.75rem',
+    fontWeight: 600,
+    textTransform: 'none',
+    lineHeight: 1.15,
+    whiteSpace: 'nowrap',
+    '& .MuiSvgIcon-root': { fontSize: 14 },
+  } as const;
 
   // Get payments for selected method - FILTER TO ONLY SHOW ITEMS AWAITING BANK ACTION
   const getPaymentsForMethod = () => {
@@ -505,86 +533,36 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
           </Box>
         ) : (
           <TableContainer>
-            <Table>
+            <Table
+              size="small"
+              sx={{
+                '& .MuiTableCell-head': tableHeaderCellSx,
+                '& .MuiTableCell-body': tableBodyCellSx,
+              }}
+            >
               <TableHead>
                 <TableRow>
-                  <TableCell sx={{ 
-                    bgcolor: CBE_COLORS.black,
-                    color: CBE_COLORS.golden,
-                    fontWeight: 700,
-                    fontSize: '0.875rem',
-                    py: 1,
-                    px: 2,
-                    borderBottom: 'none'
-                  }}>
+                  <TableCell>
                     {selectedPaymentMethod === 'LC' ? 'Contract/LC ID' : 'ID'}
                   </TableCell>
-                  <TableCell sx={{ 
-                    bgcolor: CBE_COLORS.black,
-                    color: CBE_COLORS.golden,
-                    fontWeight: 700,
-                    fontSize: '0.875rem',
-                    py: 1,
-                    px: 2,
-                    borderBottom: 'none'
-                  }}>
+                  <TableCell>
                     Exporter
                   </TableCell>
                   {selectedPaymentMethod === 'LC' && (
-                    <TableCell sx={{ 
-                      bgcolor: CBE_COLORS.black,
-                      color: CBE_COLORS.golden,
-                      fontWeight: 700,
-                      fontSize: '0.875rem',
-                      py: 1,
-                      px: 2,
-                      borderBottom: 'none'
-                    }}>
+                    <TableCell>
                       Buyer
                     </TableCell>
                   )}
-                  <TableCell sx={{ 
-                    bgcolor: CBE_COLORS.black,
-                    color: CBE_COLORS.golden,
-                    fontWeight: 700,
-                    fontSize: '0.875rem',
-                    py: 1,
-                    px: 2,
-                    borderBottom: 'none'
-                  }}>
+                  <TableCell>
                     Amount
                   </TableCell>
-                  <TableCell sx={{ 
-                    bgcolor: CBE_COLORS.black,
-                    color: CBE_COLORS.golden,
-                    fontWeight: 700,
-                    fontSize: '0.875rem',
-                    py: 1,
-                    px: 2,
-                    borderBottom: 'none'
-                  }}>
+                  <TableCell>
                     Workflow Progress
                   </TableCell>
-                  <TableCell sx={{ 
-                    bgcolor: CBE_COLORS.black,
-                    color: CBE_COLORS.golden,
-                    fontWeight: 700,
-                    fontSize: '0.875rem',
-                    py: 1,
-                    px: 2,
-                    borderBottom: 'none'
-                  }}>
+                  <TableCell>
                     Status
                   </TableCell>
-                  <TableCell sx={{ 
-                    bgcolor: CBE_COLORS.black,
-                    color: CBE_COLORS.golden,
-                    fontWeight: 700,
-                    fontSize: '0.875rem',
-                    py: 1,
-                    px: 2,
-                    borderBottom: 'none'
-                  }}>
+                  <TableCell align="right">
                     Actions
                   </TableCell>
                 </TableRow>
@@ -609,12 +587,12 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
                       key={payment.id}
                       sx={{
                         '&:hover': {
-                          bgcolor: 'rgba(155, 48, 183, 0.05)',
+                          bgcolor: 'rgba(155, 48, 183, 0.04)',
                         },
                       }}
                     >
                       <TableCell>
-                        <Typography variant="body2" sx={{ fontWeight: 600, color: CBE_COLORS.black }}>
+                        <Typography variant="body2" sx={{ fontWeight: 600, color: CBE_COLORS.black, fontSize: '0.8rem', fontFamily: 'monospace' }}>
                           {payment.id}
                         </Typography>
                       </TableCell>
@@ -682,8 +660,8 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
                           }}
                         />
                       </TableCell>
-                      <TableCell>
-                        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                      <TableCell align="right">
+                        <Box sx={{ display: 'flex', gap: 0.6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                           <Button
                             size="small"
                             variant="outlined"
@@ -692,8 +670,7 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
                             sx={{
                               borderColor: CBE_COLORS.purple,
                               color: CBE_COLORS.purple,
-                              fontWeight: 600,
-                              textTransform: 'none',
+                              ...compactActionButtonSx,
                               '&:hover': {
                                 borderColor: CBE_COLORS.purpleDark,
                                 bgcolor: 'rgba(155, 48, 183, 0.05)',
@@ -720,8 +697,7 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
                                 sx={{
                                   bgcolor: CBE_COLORS.golden,
                                   color: CBE_COLORS.black,
-                                  fontWeight: 600,
-                                  textTransform: 'none',
+                                  ...compactActionButtonSx,
                                   '&:hover': {
                                     bgcolor: CBE_COLORS.goldenLight,
                                   },
@@ -736,8 +712,7 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
                                 sx={{
                                   borderColor: '#d32f2f',
                                   color: '#d32f2f',
-                                  fontWeight: 600,
-                                  textTransform: 'none',
+                                  ...compactActionButtonSx,
                                   '&:hover': {
                                     borderColor: '#b71c1c',
                                     bgcolor: 'rgba(211, 47, 47, 0.05)',
@@ -763,8 +738,7 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
                               sx={{
                                 bgcolor: CBE_COLORS.golden,
                                 color: CBE_COLORS.black,
-                                fontWeight: 600,
-                                textTransform: 'none',
+                                ...compactActionButtonSx,
                                 '&:hover': {
                                   bgcolor: CBE_COLORS.goldenLight,
                                 },
@@ -819,15 +793,15 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
         
         {/* Pagination Controls */}
         {payments.length > 0 && (
-          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 2, pt: 2, borderTop: '1px solid', borderColor: 'divider' }}>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 1.5, pt: 1.5, borderTop: '1px solid', borderColor: 'divider', '& .MuiButton-root': { textTransform: 'none', minHeight: 32 } }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Typography variant="body2" color="black">Rows per page:</Typography>
+              <Typography variant="caption" color="text.secondary">Rows per page:</Typography>
               <TextField
                 select
                 size="small"
                 value={rowsPerPage}
                 onChange={(e) => handleRowsPerPageChange(parseInt(e.target.value))}
-                sx={{ width: 80 }}
+                sx={{ width: 80, '& .MuiInputBase-root': { minHeight: 34 } }}
               >
                 <MenuItem value={5}>5</MenuItem>
                 <MenuItem value={10}>10</MenuItem>
@@ -837,7 +811,7 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
               </TextField>
             </Box>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-              <Typography variant="body2" color="black">
+              <Typography variant="caption" color="text.secondary">
                 Page {currentPage + 1} shows items {currentPage * rowsPerPage + 1}-{Math.min((currentPage + 1) * rowsPerPage, payments.length)} of {payments.length}
               </Typography>
               <Box sx={{ display: 'flex', gap: 1 }}>

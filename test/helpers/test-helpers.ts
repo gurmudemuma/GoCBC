@@ -47,8 +47,11 @@ export class TestLogger {
     console.log(`  ℹ️  ${message}`);
   }
 
-  warn(message: string): void {
+  warn(message: string, error?: any): void {
     console.log(`  ⚠️  ${message}`);
+    if (error) {
+      console.log(`     Warning: ${error.message || error}`);
+    }
   }
 
   data(label: string, value: any): void {

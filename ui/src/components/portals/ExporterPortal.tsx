@@ -87,6 +87,7 @@ import { useForm, Controller } from 'react-hook-form';
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
 import api from '@/utils/api';
 import { couchDBService } from '@/services/couchdbService';
+import { useSingleDialogState } from '@/hooks/useSingleDialogState';
 import PostDeliveryWorkflowPanel from '../shared/PostDeliveryWorkflowPanel';
 
 // Modern Components - 2026 Design
@@ -486,6 +487,13 @@ const ExporterPortal: React.FC = () => {
   const [createShipmentDialogOpen, setCreateShipmentDialogOpen] = useState(false);
   const [contractDetailDialogOpen, setContractDetailDialogOpen] = useState(false);
   const [shipmentDetailDialogOpen, setShipmentDetailDialogOpen] = useState(false);
+  const detailDialogGate = useSingleDialogState<'contractMain' | 'contractPending' | 'shipmentDetail'>(null);
+  const {
+    activeDialog: detailActiveDialog,
+    openDialog: openDetailDialog,
+    closeDialog: closeDetailDialog,
+    isDialogOpen: isDetailDialogOpen,
+  } = detailDialogGate;
   const [customsDeclarationDialogOpen, setCustomsDeclarationDialogOpen] = useState(false);
   const [bookShippingDialogOpen, setBookShippingDialogOpen] = useState(false);
   const [paymentSettlementDialogOpen, setPaymentSettlementDialogOpen] = useState(false);
@@ -517,6 +525,36 @@ const ExporterPortal: React.FC = () => {
   const [isLoadingPaymentDetails, setIsLoadingPaymentDetails] = useState(false);
   const [isInitiatingPayment, setIsInitiatingPayment] = useState(false);
   const [isSubmittingPaymentDocuments, setIsSubmittingPaymentDocuments] = useState(false);
+
+  useEffect(() => {
+    if (contractDialogOpen) {
+      openDetailDialog('contractMain');
+      return;
+    }
+    if (detailActiveDialog === 'contractMain') {
+      closeDetailDialog('contractMain');
+    }
+  }, [contractDialogOpen, detailActiveDialog, openDetailDialog, closeDetailDialog]);
+
+  useEffect(() => {
+    if (contractDetailDialogOpen) {
+      openDetailDialog('contractPending');
+      return;
+    }
+    if (detailActiveDialog === 'contractPending') {
+      closeDetailDialog('contractPending');
+    }
+  }, [contractDetailDialogOpen, detailActiveDialog, openDetailDialog, closeDetailDialog]);
+
+  useEffect(() => {
+    if (shipmentDetailDialogOpen) {
+      openDetailDialog('shipmentDetail');
+      return;
+    }
+    if (detailActiveDialog === 'shipmentDetail') {
+      closeDetailDialog('shipmentDetail');
+    }
+  }, [shipmentDetailDialogOpen, detailActiveDialog, openDetailDialog, closeDetailDialog]);
   // Reports tab (tab 6) — controlled inputs for the real export endpoint
   const [reportStartDate, setReportStartDate] = useState('2026-01-01');
   const [reportEndDate, setReportEndDate] = useState('2026-12-31');
@@ -1384,6 +1422,7 @@ const ExporterPortal: React.FC = () => {
   const handleContractDialogClose = () => {
     setContractDialogOpen(false);
     setSelectedContract(null);
+    closeDetailDialog('contractMain');
   };
 
   const handleContractDocumentSelect = async (
@@ -4372,138 +4411,6 @@ const ExporterPortal: React.FC = () => {
           />
         </Box>
 
-        {/* Contract Details Dialog */}
-        <PortalDialog brand='EXPORTER' 
-          open={contractDialogOpen} 
-          onClose={handleContractDialogClose}
-          maxWidth="md"
-        
-  title="Contract Details"
-  subtitle={selectedContract?.contractId}
-  actions={<>
-            <GhostButton brand='EXPORTER' onClick={handleContractDialogClose}>Close</GhostButton>
-            <Button variant="contained" startIcon={<Download />}>
-              Download PDF
-            </Button>
-          
-  </>}
->
-            {selectedContract && (
-              <>
-                {/* BLOCKCHAIN PROOF BADGE */}
-                <BlockchainBadge
-                  entityId={selectedContract.contractId}
-                  entityType="CONTRACT"
-                  chaincode="coffee"
-                  channel="coffeechannel"
-                  compact
-                />
-              
-              <Grid container spacing={2}>
-                <Grid item xs={12}>
-                  <Alert severity="info">
-                    <Typography variant="body2">
-                      <strong>Status:</strong> <StatusChip status={selectedContract.status} />
-                    </Typography>
-                  </Alert>
-                </Grid>
-                
-                <Grid item xs={12} sm={6}>
-                  <Typography variant="caption" color="text.secondary">Buyer Name</Typography>
-                  <Typography variant="body1">{selectedContract.buyerName}</Typography>
-                </Grid>
-                
-                <Grid item xs={12} sm={6}>
-                  <Typography variant="caption" color="text.secondary">Buyer Country</Typography>
-                  <Typography variant="body1">{selectedContract.buyerCountry}</Typography>
-                </Grid>
-                
-                <Grid item xs={12} sm={6}>
-                  <Typography variant="caption" color="text.secondary">Coffee Type</Typography>
-                  <Typography variant="body1">{selectedContract.coffeeType}</Typography>
-                </Grid>
-                
-                <Grid item xs={12} sm={6}>
-                  <Typography variant="caption" color="text.secondary">Quantity</Typography>
-                  <Typography variant="body1">{selectedContract.quantity ? Number(selectedContract.quantity).toLocaleString() : '0'} kg</Typography>
-                </Grid>
-                
-                <Grid item xs={12} sm={6}>
-                  <Typography variant="caption" color="text.secondary">Price per kg</Typography>
-                  <Typography variant="body1">${selectedContract.pricePerKg.toFixed(2)}</Typography>
-                </Grid>
-                
-                <Grid item xs={12} sm={6}>
-                  <Typography variant="caption" color="text.secondary">Total Value</Typography>
-                  <Typography variant="body1" fontWeight="bold">
-                    ${selectedContract.totalValue ? Number(selectedContract.totalValue).toLocaleString() : '0'} {selectedContract.currency}
-                  </Typography>
-                </Grid>
-                
-                {selectedContract.registrationDate && (
-                  <Grid item xs={12} sm={6}>
-                    <Typography variant="caption" color="text.secondary">Registration Date</Typography>
-                    <Typography variant="body1">
-                      {new Date(selectedContract.registrationDate).toLocaleDateString()}
-                    </Typography>
-                  </Grid>
-                )}
-                
-                {selectedContract.approvalDate && (
-                  <Grid item xs={12} sm={6}>
-                    <Typography variant="caption" color="text.secondary">NBE Approval Date</Typography>
-                    <Typography variant="body1">
-                      {new Date(selectedContract.approvalDate).toLocaleDateString()}
-                    </Typography>
-                  </Grid>
-                )}
-                
-                {selectedContract.nbeReferenceNumber && (
-                  <Grid item xs={12}>
-                    <Typography variant="caption" color="text.secondary">NBE Reference Number</Typography>
-                    <Typography variant="body1">{selectedContract.nbeReferenceNumber}</Typography>
-                  </Grid>
-                )}
-                
-                {/* Document Management Panel */}
-                <Grid item xs={12}>
-                  <Divider sx={{ my: 2 }} />
-                  <Alert severity="warning" sx={{ mb: 2 }}>
-                    <Typography variant="body2">
-                      <strong>Exporter Responsibility:</strong> You must sign all contract documents (SALES_CONTRACT, PROFORMA_INVOICE, COMMERCIAL_INVOICE, PACKING_LIST) 
-                      before submission to bank for LC processing. Your signature confirms document authenticity and accuracy.
-                    </Typography>
-                  </Alert>
-                  <DocumentManagementPanel
-                    entityType="CONTRACT"
-                    entityId={selectedContract.contractId}
-                    title="Contract Documents (Exporter Must Sign)"
-                    allowUpload={true}
-                    allowSign={true}
-                    allowedSignatureTypes={['UPLOAD', 'APPROVE']}
-                    defaultSignatureType="APPROVE"
-                    showSignatureTracker={true}
-                    requiredDocuments={[
-                      'SALES_CONTRACT',
-                      'PROFORMA_INVOICE',
-                      'COMMERCIAL_INVOICE',
-                      'PACKING_LIST'
-                    ]}
-                    onDocumentSigned={(docId, data) => {
-                      console.log('Exporter document signed:', docId, data);
-                      // Document signed successfully - signature recorded on blockchain
-                    }}
-                    onDocumentUploaded={(doc) => {
-                      console.log('Exporter document uploaded:', doc);
-                      // Document uploaded successfully
-                    }}
-                  />
-                </Grid>
-              </Grid>
-              </>
-            )}
-          </PortalDialog>
-
         {/* Create Contract Dialog */}
         <PortalDialog brand='EXPORTER' 
           open={createContractDialogOpen} 
@@ -6476,7 +6383,7 @@ const ExporterPortal: React.FC = () => {
     </PortalDialog>
 
     {/* Contract Detail Dialog */}
-    <PortalDialog brand='EXPORTER' open={contractDialogOpen} onClose={handleContractDialogClose} maxWidth="md"
+    <PortalDialog brand='EXPORTER' open={contractDialogOpen && isDetailDialogOpen('contractMain')} onClose={handleContractDialogClose} maxWidth="md"
   title="Contract Details"
   actions={<>
         <GhostButton brand='EXPORTER' onClick={handleContractDialogClose}>Close</GhostButton>
@@ -6649,10 +6556,11 @@ This contract is registered with ECTA and approved by NBE.
 
     {/* Professional Contract Detail Dialog - for Shipments Tab PENDING rows */}
     <PortalDialog brand='EXPORTER'
-      open={contractDetailDialogOpen}
+      open={contractDetailDialogOpen && isDetailDialogOpen('contractPending')}
       onClose={() => {
         setContractDetailDialogOpen(false);
         setSelectedContractForDetail(null);
+        closeDetailDialog('contractPending');
       }}
       maxWidth="md"
       PaperProps={{
@@ -8333,8 +8241,11 @@ This contract is registered with ECTA and approved by NBE.
 
     {/* Shipment Detail Dialog */}
     <PortalDialog brand='EXPORTER'
-      open={shipmentDetailDialogOpen}
-      onClose={() => setShipmentDetailDialogOpen(false)}
+      open={shipmentDetailDialogOpen && isDetailDialogOpen('shipmentDetail')}
+      onClose={() => {
+        setShipmentDetailDialogOpen(false);
+        closeDetailDialog('shipmentDetail');
+      }}
       maxWidth="md"
     
   title="📦 Shipment Details"

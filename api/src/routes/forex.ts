@@ -77,7 +77,7 @@ function existingForexRequestResponse(existingForex: any, submittedForexId: stri
 // LEG 1 (F5a): exporters may file their own forex request. Exporters
 // are not Fabric members, so the API signs their request as ECTAMSP
 // (the LC-request precedent); the caller must own the exporterId.
-router.post('/', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN', 'BANK OFFICER', 'FOREX OFFICER', 'EXPORTER']), async (req, res) => {
+router.post('/', authMiddleware, requireRole(['BANK_MAKER', 'EXPORTER']), async (req, res) => {
   try {
     const { forexID, contractID, exporterID, lcNumber, amount, currency, status } = req.body;
     
@@ -610,7 +610,7 @@ router.post('/retention-policy', authMiddleware, requireRole(['NBE', 'NBE_ADMIN'
 });
 
 // POST /api/v1/forex/exchange-rate — NBE sets official exchange rate
-router.post('/exchange-rate', authMiddleware, requireRole(['NBE', 'NBE_ADMIN', 'NBE OFFICER']), async (req, res) => {
+router.post('/exchange-rate', authMiddleware, requireRole(['NBE_ANALYST', 'NBE_APPROVER']), async (req, res) => {
   try {
     const user = (req as any).user;
     const { rateID, currency, buyingRate, sellingRate, setBy } = req.body;
@@ -849,7 +849,7 @@ router.post('/rates', authMiddleware, requireRole(['NBE', 'NBE_ADMIN', 'NBE OFFI
 // POST /api/v1/forex/request — create forex request
 // NOTE: LC ID removed from parameters to prevent SDK-level state queries
 // LC will be linked during NBE allocation phase
-router.post('/request', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN', 'BANK OFFICER', 'FOREX OFFICER', 'EXPORTER']), async (req, res) => {
+router.post('/request', authMiddleware, requireRole(['BANK_MAKER', 'EXPORTER']), async (req, res) => {
   try {
     // LEG 1 (F5b): accept the LC id the bank form sends. It used to be
     // destructured away here, and the PG mirror below had no lc_id
@@ -1091,7 +1091,7 @@ router.post('/request', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN', 'BAN
 });
 
 // POST /api/v1/forex/:forexId/confirm — NBE confirms forex request (REQUESTED → CONFIRMED)
-router.post('/:forexId/confirm', authMiddleware, requireRole(['NBE', 'NBE_ADMIN', 'NBE OFFICER']), [
+router.post('/:forexId/confirm', authMiddleware, requireRole(['NBE_APPROVER']), [
   param('forexId').notEmpty().withMessage('forexId is required'),
   body('comments').optional().isString().withMessage('comments must be a string'),
 ], validateRequest, async (req, res) => {
@@ -1250,7 +1250,7 @@ router.post('/:forexId/confirm', authMiddleware, requireRole(['NBE', 'NBE_ADMIN'
 
 // POST /api/v1/forex/allocate — Bank allocates forex per NBE policy
 // Per NBE FXD/01/2024: Banks can allocate without prior NBE approval
-router.post('/allocate', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN', 'BANK OFFICER', 'FOREX OFFICER', 'NBE', 'NBE_ADMIN', 'NBE OFFICER']), async (req, res) => {
+router.post('/allocate', authMiddleware, requireRole(['BANK_CHECKER', 'BANK_APPROVER', 'NBE_APPROVER']), async (req, res) => {
   try {
     const user = (req as any).user;
     const { forexId, lcId, amount, exchangeRate, retentionRate, officer, approvalRef, expiryDate } = req.body;
@@ -1380,7 +1380,7 @@ router.post('/allocate', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN', 'BA
 });
 
 // POST /api/v1/forex/:forexID/allocate — Alias with forexID in path
-router.post('/:forexID/allocate', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN', 'BANK OFFICER', 'FOREX OFFICER', 'NBE', 'NBE_ADMIN', 'NBE OFFICER']), async (req, res) => {
+router.post('/:forexID/allocate', authMiddleware, requireRole(['BANK_CHECKER', 'BANK_APPROVER', 'NBE_APPROVER']), async (req, res) => {
   try {
     const { forexID } = req.params;
     const user = (req as any).user;

@@ -42,20 +42,30 @@ export class GoCBCApiClient {
    * (auth.ts:234), so the token lives at response.data.data.token.
    */
   async login(username: string, password: string): Promise<any> {
-    try {
-      const response = await this.client.post('/auth/login', {
-        username,
-        password,
-      });
+    let lastError: any;
+    for (let attempt = 1; attempt <= 7; attempt += 1) {
+      try {
+        const response = await this.client.post('/auth/login', {
+          username,
+          password,
+        });
 
-      if (response.data?.data?.token) {
-        this.token = response.data.data.token;
+        if (response.data?.data?.token) {
+          this.token = response.data.data.token;
+        }
+
+        return response.data;
+      } catch (error: any) {
+        lastError = error;
+        const status = error?.response?.status;
+        if (status === 429 && attempt < 7) {
+          await new Promise((resolve) => setTimeout(resolve, 12000));
+          continue;
+        }
+        break;
       }
-
-      return response.data;
-    } catch (error: any) {
-      throw new Error(`Login failed: ${error.response?.data?.message || error.message}`);
     }
+    throw new Error(`Login failed: ${lastError?.response?.data?.message || lastError?.message}`);
   }
 
   /**
@@ -149,6 +159,16 @@ export class GoCBCApiClient {
     );
     return response.data;
   }
+
+  protected toArray(payload: any, nestedKey?: string): any[] {
+    if (Array.isArray(payload)) return payload;
+    if (nestedKey && Array.isArray(payload?.[nestedKey])) return payload[nestedKey];
+    if (Array.isArray(payload?.data)) return payload.data;
+    if (nestedKey && Array.isArray(payload?.data?.[nestedKey])) return payload.data[nestedKey];
+    if (Array.isArray(payload?.items)) return payload.items;
+    if (Array.isArray(payload?.data?.items)) return payload.data.items;
+    return [];
+  }
 }
 
 /**
@@ -166,7 +186,7 @@ export class ExporterAPI extends GoCBCApiClient {
   }
 
   async getContracts(): Promise<any> {
-    return this.get('/contracts');
+    return this.toArray(await this.get('/contracts'));
   }
 
   async getContract(contractId: string): Promise<any> {
@@ -178,7 +198,7 @@ export class ExporterAPI extends GoCBCApiClient {
   }
 
   async getForexStatus(): Promise<any> {
-    return this.get('/forex');
+    return this.toArray(await this.get('/forex'));
   }
 
   async requestLC(lcData: any): Promise<any> {
@@ -190,7 +210,7 @@ export class ExporterAPI extends GoCBCApiClient {
   }
 
   async getShipments(): Promise<any> {
-    return this.get('/shipments');
+    return this.toArray(await this.get('/shipments'));
   }
 
   async submitCustomsDeclaration(declarationData: any): Promise<any> {
@@ -204,7 +224,7 @@ export class ECTAAPI extends GoCBCApiClient {
   // NOTE: there is no /ecta/* mount in server.ts — the old /ecta/* paths
   // below never existed. Each method now calls the real domain route.
   async getApplications(): Promise<any> {
-    return this.get('/exporters/exporter-applications');
+    return this.toArray(await this.get('/exporters/exporter-applications'), 'applications');
   }
 
   async approveApplication(applicationId: string, approvalData: any): Promise<any> {
@@ -216,11 +236,11 @@ export class ECTAAPI extends GoCBCApiClient {
   }
 
   async getExporters(): Promise<any> {
-    return this.get('/exporters');
+    return this.toArray(await this.get('/exporters'));
   }
 
   async getContracts(): Promise<any> {
-    return this.get('/contracts');
+    return this.toArray(await this.get('/contracts'));
   }
 
   async approveContract(contractId: string): Promise<any> {
@@ -228,7 +248,7 @@ export class ECTAAPI extends GoCBCApiClient {
   }
 
   async getShipments(): Promise<any> {
-    return this.get('/shipments');
+    return this.toArray(await this.get('/shipments'));
   }
 
   async scheduleInspection(inspectionData: any): Promise<any> {
@@ -252,7 +272,7 @@ export class ECTAAPI extends GoCBCApiClient {
 
 export class BanksAPI extends GoCBCApiClient {
   async getLCRequests(): Promise<any> {
-    return this.get('/banking/lc');
+    return this.toArray(await this.get('/banking/lc'));
   }
 
   async approveLC(lcId: string): Promise<any> {
@@ -266,7 +286,7 @@ export class BanksAPI extends GoCBCApiClient {
   async getForexAllocations(): Promise<any> {
     // Was GET /banking/forex (does not exist). Real route:
     // GET /forex (forex.ts:122).
-    return this.get('/forex');
+    return this.toArray(await this.get('/forex'));
   }
 
   async allocateForex(forexData: any): Promise<any> {
@@ -315,7 +335,7 @@ export class BanksAPI extends GoCBCApiClient {
   async getSWIFTMessages(): Promise<any> {
     // Was GET /banking/swift (does not exist). Real route:
     // GET /swift/messages (swift.ts:972).
-    return this.get('/swift/messages');
+    return this.toArray(await this.get('/swift/messages'));
   }
 }
 
@@ -326,7 +346,7 @@ export class NBEAPI extends GoCBCApiClient {
   // lc-monitoring, retention accounts, waivers, compliance-tracking).
   // Each method now calls the real domain route.
   async getContracts(): Promise<any> {
-    return this.get('/contracts');
+    return this.toArray(await this.get('/contracts'));
   }
 
   // REMOVED (removed-unverifiable): registerContract() called
@@ -342,7 +362,7 @@ export class NBEAPI extends GoCBCApiClient {
 
   async getForexAllocations(): Promise<any> {
     // Was GET /nbe/forex (does not exist). Real route: GET /forex.
-    return this.get('/forex');
+    return this.toArray(await this.get('/forex'));
   }
 
   async allocateForex(forexId: string, allocationData: any): Promise<any> {
@@ -354,7 +374,7 @@ export class NBEAPI extends GoCBCApiClient {
   async getExchangeRates(): Promise<any> {
     // Was GET /nbe/exchange-rates (does not exist). Real route:
     // GET /forex/rates (forex.ts:209).
-    return this.get('/forex/rates');
+    return this.toArray(await this.get('/forex/rates'));
   }
 
   async setExchangeRate(rateData: any): Promise<any> {
@@ -367,7 +387,7 @@ export class NBEAPI extends GoCBCApiClient {
   async getSWIFTMessages(): Promise<any> {
     // Was GET /nbe/swift (does not exist). Real route:
     // GET /swift/messages (swift.ts:972).
-    return this.get('/swift/messages');
+    return this.toArray(await this.get('/swift/messages'));
   }
 
   async verifyRepatriation(recordId: string): Promise<any> {
@@ -380,7 +400,7 @@ export class NBEAPI extends GoCBCApiClient {
 
 export class CustomsAPI extends GoCBCApiClient {
   async getDeclarations(): Promise<any> {
-    return this.get('/customs/declarations');
+    return this.toArray(await this.get('/customs/declarations'));
   }
 
   async scheduleInspection(declarationId: string, inspectionData: any): Promise<any> {
@@ -415,7 +435,7 @@ export class CustomsAPI extends GoCBCApiClient {
 
 export class ShippingAPI extends GoCBCApiClient {
   async getShipments(): Promise<any> {
-    return this.get('/shipping/shipments');
+    return this.toArray(await this.get('/shipping/shipments'));
   }
 
   async updateShipmentStatus(shipmentId: string, statusData: any): Promise<any> {
@@ -450,7 +470,7 @@ export class ShippingAPI extends GoCBCApiClient {
 
 export class ECXAPI extends GoCBCApiClient {
   async getCoffeeLots(): Promise<any> {
-    return this.get('/ecx/lots');
+    return this.toArray(await this.get('/ecx/lots'));
   }
 
   async registerIntake(intakeData: any): Promise<any> {
@@ -474,6 +494,6 @@ export class ECXAPI extends GoCBCApiClient {
   async getMarketPrices(): Promise<any> {
     // Was GET /ecx/prices (does not exist). Real route:
     // GET /ecx/market (ecx.ts:81).
-    return this.get('/ecx/market');
+    return this.toArray(await this.get('/ecx/market'));
   }
 }

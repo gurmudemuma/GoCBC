@@ -183,15 +183,15 @@ const RepatriationCompliancePanel: React.FC<RepatriationCompliancePanelProps> = 
       fullWidth
       PaperProps={{
         sx: {
-          borderTop: `4px solid ${NBE_COLORS.error}`,
+          borderRadius: 2,
         },
       }}
     >
-      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2, py: 1.25 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Warning sx={{ color: NBE_COLORS.error }} />
           <Box>
-            <Typography variant="h6" fontWeight={600}>
+            <Typography variant="subtitle1" fontWeight={600}>
               Repatriation Compliance Panel
             </Typography>
             <Typography variant="caption" color="text.secondary">
@@ -206,7 +206,7 @@ const RepatriationCompliancePanel: React.FC<RepatriationCompliancePanelProps> = 
 
       <Divider />
 
-      <DialogContent>
+      <DialogContent sx={{ p: 2, pt: 1.25, '& .MuiInputBase-root': { minHeight: 36 }, '& .MuiFormHelperText-root': { mt: 0.4 }, '& .MuiAlert-root': { borderRadius: 1.5 } }}>
         {/* Summary Cards */}
         <Grid container spacing={2} sx={{ mb: 3 }}>
           <Grid item xs={12} sm={4}>
@@ -384,7 +384,7 @@ const RepatriationCompliancePanel: React.FC<RepatriationCompliancePanelProps> = 
 
       <Divider />
 
-      <DialogActions sx={{ p: 2, justifyContent: 'space-between' }}>
+      <DialogActions sx={{ px: 2, py: 1.25, justifyContent: 'space-between', bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
         <Box>
           <Tooltip title="Download compliance report">
             <Button

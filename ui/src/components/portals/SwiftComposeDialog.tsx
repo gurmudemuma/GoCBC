@@ -1,5 +1,6 @@
 import React from 'react';
-import { Dialog, DialogTitle, DialogContent, DialogActions, Button, Box, TextField, MenuItem } from '@mui/material';
+import { Button, Box, TextField, MenuItem } from '@mui/material';
+import { PortalDialog } from '@/components/shared/portal';
 
 interface SwiftForm {
   messageID: string;
@@ -97,10 +98,24 @@ const SwiftComposeDialog: React.FC<Props> = ({ open, form, onChange, onClose, on
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-      <DialogTitle>Compose SWIFT Message</DialogTitle>
-      <DialogContent>
-        <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2, mt: 1 }}>
+    <PortalDialog
+      brand="BANKS"
+      open={open}
+      onClose={onClose}
+      maxWidth="md"
+      title="Compose SWIFT Message"
+      contentSx={{
+        '& .MuiInputBase-root': { minHeight: 36 },
+        '& .MuiFormHelperText-root': { mt: 0.4 },
+      }}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="contained" onClick={handleCreate} sx={{ bgcolor: '#9b30b7', '&:hover': { bgcolor: '#7a2592' } }}>Create Message</Button>
+        </>
+      }
+    >
+        <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5, mt: 0.5 }}>
           <TextField label="Message ID" size="small" value={form.messageID} onChange={(e) => onChange({ ...form, messageID: e.target.value })} error={Boolean(errors.messageID)} helperText={errors.messageID || 'Blank = auto-generated'} />
           <TextField select label="Message Type" size="small" value={form.messageType} onChange={(e) => onChange({ ...form, messageType: e.target.value })}>
             <MenuItem value="MT103">MT103 (Payment)</MenuItem>
@@ -128,12 +143,7 @@ const SwiftComposeDialog: React.FC<Props> = ({ open, form, onChange, onClose, on
           <TextField label="Remittance Info" size="small" value={form.remittanceInfo} onChange={(e) => onChange({ ...form, remittanceInfo: e.target.value })} fullWidth multiline rows={2} sx={{ gridColumn: '1 / -1' }} />
           <TextField label="Attach Documents (comma-separated names or IDs)" size="small" value={(form.documents || []).join(', ')} onChange={(e) => onChange({ ...form, documents: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} fullWidth helperText="Optional — attached at creation. Documents can also be attached later to a DRAFT message." sx={{ gridColumn: '1 / -1' }} />
         </Box>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" onClick={handleCreate} sx={{ bgcolor: '#9b30b7', '&:hover': { bgcolor: '#7a2592' } }}>Create Message</Button>
-      </DialogActions>
-    </Dialog>
+    </PortalDialog>
   );
 };
 

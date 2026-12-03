@@ -199,15 +199,15 @@ const RepatriationDetailsDialog: React.FC<RepatriationDetailsDialogProps> = ({
       fullWidth
       PaperProps={{
         sx: {
-          borderTop: `4px solid ${NBE_COLORS.bronze}`,
+          borderRadius: 2,
         },
       }}
     >
-      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2, py: 1.25 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <AttachMoney sx={{ color: NBE_COLORS.bronze }} />
           <Box>
-            <Typography variant="h6" fontWeight={600}>
+            <Typography variant="subtitle1" fontWeight={600}>
               Repatriation Details
             </Typography>
             <Typography variant="caption" color="text.secondary">
@@ -225,7 +225,7 @@ const RepatriationDetailsDialog: React.FC<RepatriationDetailsDialogProps> = ({
 
       <Divider />
 
-      <DialogContent>
+      <DialogContent sx={{ p: 2, pt: 1.25, '& .MuiAlert-root': { borderRadius: 1.5 } }}>
         {loading ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
             <CircularProgress sx={{ color: NBE_COLORS.bronze }} />
@@ -458,7 +458,7 @@ const RepatriationDetailsDialog: React.FC<RepatriationDetailsDialogProps> = ({
 
       <Divider />
 
-      <DialogActions sx={{ p: 2 }}>
+      <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
         <Button onClick={onClose} variant="outlined">
           Close
         </Button>

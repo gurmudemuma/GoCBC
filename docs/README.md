@@ -9,6 +9,8 @@ This folder is the **canonical project documentation**. Historical status report
 | [architecture.md](./architecture.md) | Runtime stack, repos, Fabric channel, data stores |
 | [workflows.md](./workflows.md) | Export-to-payment lifecycle and rejection/resubmit paths |
 | [portals-and-roles.md](./portals-and-roles.md) | UI portals, JWT roles, applicants |
+| [rbac-role-activity-matrix.md](./rbac-role-activity-matrix.md) | Segregated maker/checker/approver role model and activity ownership |
+| [who-can-approve-what-checklist.md](./who-can-approve-what-checklist.md) | One-page operations checklist for approval authority |
 | [api-overview.md](./api-overview.md) | `/api/v1` route map and integration pattern |
 | [chaincode.md](./chaincode.md) | `coffee` chaincode domains on `coffeechannel` |
 | [testing.md](./testing.md) | How to run and what each test tree covers |

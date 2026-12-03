@@ -90,13 +90,28 @@ export const enforceOrganizationModification = async (
  * Role hierarchy - determines which roles can manage other roles
  */
 const ROLE_HIERARCHY: Record<string, string[]> = {
-  ADMIN: ['ADMIN', 'ECTA', 'ECX', 'NBE', 'BANKS', 'CUSTOMS', 'SHIPPING', 'EXPORTER'],
-  ECTA: ['EXPORTER'], // ECTA can manage exporters under their authority
-  ECX: ['EXPORTER'],
-  NBE: [],
-  BANKS: [],
-  CUSTOMS: [],
-  SHIPPING: [],
+  ADMIN: [
+    'ADMIN',
+    'ECTA', 'ECTA_ADMIN', 'ECTA_OFFICER', 'ECTA_APPROVER',
+    'ECX', 'ECX_ADMIN', 'ECX_OPERATOR', 'ECX_APPROVER',
+    'NBE', 'NBE_ADMIN', 'NBE_ANALYST', 'NBE_APPROVER', 'NBE OFFICER',
+    'BANK', 'BANKS', 'BANK_ADMIN', 'BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER', 'BANK OFFICER', 'FOREX OFFICER',
+    'CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_INSPECTOR', 'CUSTOMS_APPROVER',
+    'SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_OPERATOR', 'SHIPPING_APPROVER',
+    'EXPORTER', 'APPLICANT'
+  ],
+  ECTA: ['EXPORTER', 'ECTA_OFFICER', 'ECTA_APPROVER'],
+  ECTA_ADMIN: ['EXPORTER', 'ECTA_OFFICER', 'ECTA_APPROVER'],
+  ECX: ['EXPORTER', 'ECX_OPERATOR', 'ECX_APPROVER'],
+  ECX_ADMIN: ['EXPORTER', 'ECX_OPERATOR', 'ECX_APPROVER'],
+  NBE: ['NBE_ANALYST', 'NBE_APPROVER', 'NBE OFFICER'],
+  NBE_ADMIN: ['NBE_ANALYST', 'NBE_APPROVER', 'NBE OFFICER'],
+  BANKS: ['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER', 'BANK OFFICER', 'FOREX OFFICER'],
+  BANK_ADMIN: ['BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER', 'BANK OFFICER', 'FOREX OFFICER'],
+  CUSTOMS: ['CUSTOMS_INSPECTOR', 'CUSTOMS_APPROVER'],
+  CUSTOMS_ADMIN: ['CUSTOMS_INSPECTOR', 'CUSTOMS_APPROVER'],
+  SHIPPING: ['SHIPPING_OPERATOR', 'SHIPPING_APPROVER'],
+  SHIPPING_ADMIN: ['SHIPPING_OPERATOR', 'SHIPPING_APPROVER'],
   EXPORTER: [],
 };
 
@@ -104,8 +119,10 @@ const ROLE_HIERARCHY: Record<string, string[]> = {
  * Check if user can create/manage users of a specific role
  */
 export const canManageRole = (userRole: string, targetRole: string): boolean => {
-  const manageableRoles = ROLE_HIERARCHY[userRole] || [];
-  return manageableRoles.includes(targetRole) || userRole === 'ADMIN';
+  const normalizedUserRole = String(userRole || '').toUpperCase();
+  const normalizedTargetRole = String(targetRole || '').toUpperCase();
+  const manageableRoles = ROLE_HIERARCHY[normalizedUserRole] || [];
+  return manageableRoles.includes(normalizedTargetRole) || normalizedUserRole === 'ADMIN';
 };
 
 /**

@@ -4,6 +4,7 @@
  * Executes complete test suite for all 7 portals
  */
 
+import { bootstrapWorkflowIdentities } from './helpers/workflow-bootstrap';
 import { testExporterWorkflow } from './workflows/01-exporter-workflow.test';
 import { testECTAWorkflow } from './workflows/02-ecta-workflow.test';
 import { testBanksWorkflow } from './workflows/03-banks-workflow.test';
@@ -33,7 +34,12 @@ async function runAllWorkflowTests(baseURL: string = 'http://localhost:3001/api/
   console.log('\n');
 
   const summaries: TestSummary[] = [];
+  let hasFailures = false;
   const startTime = Date.now();
+
+  console.log('🔧 Bootstrapping portal identities...');
+  await bootstrapWorkflowIdentities(baseURL);
+  console.log('');
 
   // Test each portal
   const tests = [
@@ -56,6 +62,7 @@ async function runAllWorkflowTests(baseURL: string = 'http://localhost:3001/api/
       
     } catch (error: any) {
       console.error(`\n❌ Fatal error in ${test.name}:`, error.message);
+      hasFailures = true;
     }
   }
 
@@ -131,6 +138,10 @@ async function runAllWorkflowTests(baseURL: string = 'http://localhost:3001/api/
   console.log('  3. Verify blockchain transactions');
   console.log('  4. Run UI smoke tests');
   console.log('  5. Generate test report\n');
+
+  if (hasFailures) {
+    throw new Error('One or more portal workflow tests failed');
+  }
 }
 
 // Execute
