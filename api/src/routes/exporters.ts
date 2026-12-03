@@ -75,6 +75,24 @@ export function capitalMinimumError(exporterType: string | undefined | null, cap
   return null;
 }
 
+/** Applicant JWT carries the numeric application PK; routes use APP-… ids. */
+async function applicantMatchesRouteApplicationId(
+  user: { role?: string; applicationId?: string | number } | undefined,
+  routeApplicationId: string
+): Promise<boolean> {
+  if (!user || user.role !== 'APPLICANT') return false;
+  const param = String(routeApplicationId);
+  const numeric = String(user.applicationId);
+  if (param === numeric) return true;
+  const row = await postgresDb.get(
+    `SELECT id FROM exporter_applications
+     WHERE application_id = $1 OR CAST(id AS TEXT) = $1
+     LIMIT 1`,
+    [param]
+  );
+  return Boolean(row && String(row.id) === numeric);
+}
+
 // ============================================================================
 // APPLICATIONS ROUTES (must come BEFORE /:exporterID to avoid route conflicts)
 // ============================================================================
@@ -156,7 +174,7 @@ router.get('/applications/:applicationId',
       // own application; staff roles are unchanged.
       const caller = (req as any).user;
       if (String(caller?.role || '').toUpperCase() === 'APPLICANT' &&
-          String(caller?.applicationId || '') !== String(application.application_id)) {
+          String(application.id) !== String(caller?.applicationId || '')) {
         return res.status(403).json({
           success: false,
           error: { code: 'FORBIDDEN', message: 'Applicants can only view their own application' },
@@ -1127,23 +1145,29 @@ router.get('/exporter-applications/check/:email', async (req, res) => {
 // check endpoint returns — so anyone could edit a rejected application.
 router.post('/exporter-applications/:applicationId/resubmit',
   authMiddleware,
-  (req: Request, res: Response, next: any) => {
-    const user = (req as any).user;
-    const isApplicantForThisApplication =
-      user?.role === 'APPLICANT' &&
-      String(user.applicationId) === String(req.params.applicationId);
-    const isStaff = ['ECTA', 'ECTA_ADMIN', 'ADMIN'].includes(user?.role);
-    if (!isApplicantForThisApplication && !isStaff) {
-      return res.status(403).json({
-        success: false,
-        error: {
-          code: 'FORBIDDEN',
-          message: 'Only the applicant (logged in with their temporary credentials) or ECTA may resubmit this application',
-        },
-        timestamp: new Date().toISOString(),
-      });
+  async (req: Request, res: Response, next: any) => {
+    try {
+      const user = (req as any).user;
+      const isStaff = ['ECTA', 'ECTA_ADMIN', 'ADMIN'].includes(user?.role);
+      if (isStaff) return next();
+      const isApplicantForThisApplication = await applicantMatchesRouteApplicationId(
+        user,
+        req.params.applicationId
+      );
+      if (!isApplicantForThisApplication) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Only the applicant (logged in with their temporary credentials) or ECTA may resubmit this application',
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      next();
+    } catch (err) {
+      next(err);
     }
-    next();
   },
   [
     param('applicationId').notEmpty(),

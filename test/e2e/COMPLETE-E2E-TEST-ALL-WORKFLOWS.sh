@@ -361,6 +361,10 @@ APP2_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications" \
     \"bankBranch\": \"Megenagna Branch\"
   }")
 APP2_ID=$(echo $APP2_RESPONSE | jq -r '.data.applicationId // .data.id // .applicationId // .id // empty')
+APP2_EMAIL="reject@test-${TIMESTAMP}.com"
+APP2_USERNAME=$(echo "$APP2_RESPONSE" | jq -r '.data.credentials.username // empty')
+APP2_TEMP_PASSWORD=$(echo "$APP2_RESPONSE" | jq -r '.data.credentials.tempPassword // empty')
+APP2_DB_ID=""
 if [ -n "$APP2_ID" ]; then
     print_success "Second application created: $APP2_ID"
 else
@@ -368,21 +372,113 @@ else
 fi
 
 if [ -n "$APP2_ID" ]; then
-    print_step "2. Rejecting exporter application..."
+    print_step "2. Rejecting exporter application (ECTA)..."
     REJECT_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications/$APP2_ID/reject" \
       -H "Authorization: Bearer $ECTA_TOKEN" \
       -H "Content-Type: application/json" \
       -d '{"reason":"Incomplete documentation for testing"}')
     if echo "$REJECT_RESPONSE" | jq -e '.success' > /dev/null 2>&1; then
         print_success "Application rejected successfully"
+    elif echo "$REJECT_RESPONSE" | jq -e '.data' > /dev/null 2>&1; then
+        print_success "Application rejected (response in .data field)"
     else
-        # Check if it actually succeeded but with different response format
-        if echo "$REJECT_RESPONSE" | jq -e '.data' > /dev/null 2>&1; then
-            print_success "Application rejected (response in .data field)"
-        else
-            print_warning "Rejection workflow: unexpected response format"
-            echo "$REJECT_RESPONSE" | jq '.' 2>/dev/null || echo "$REJECT_RESPONSE"
-        fi
+        print_error "Application rejection failed"
+        echo "$REJECT_RESPONSE" | jq '.' 2>/dev/null || echo "$REJECT_RESPONSE"
+        exit 1
+    fi
+
+    APP2_ENC_EMAIL=$(python3 -c "import urllib.parse; print(urllib.parse.quote('$APP2_EMAIL'))")
+    APP2_CHECK=$(curl -s "$API_BASE/exporters/exporter-applications/check/$APP2_ENC_EMAIL")
+    APP2_DB_ID=$(echo "$APP2_CHECK" | jq -r '.data.id // empty')
+    if [ "$(echo "$APP2_CHECK" | jq -r '.data.status // empty')" != "rejected" ]; then
+        print_error "Expected rejected status on public check after rejection"
+        echo "$APP2_CHECK" | jq '.'
+        exit 1
+    fi
+    print_success "Public check shows rejected status"
+
+    print_step "3. Applicant login + status after rejection..."
+    APP2_LOGIN=$(curl -s -X POST "$API_BASE/auth/applicant/login" \
+      -H "Content-Type: application/json" \
+      -d "{\"username\":\"$APP2_USERNAME\",\"password\":\"$APP2_TEMP_PASSWORD\"}")
+    APP2_TOKEN=$(echo "$APP2_LOGIN" | jq -r '.data.token // empty')
+    if [ -z "$APP2_TOKEN" ]; then
+        print_error "Applicant login failed after rejection"
+        echo "$APP2_LOGIN" | jq '.'
+        exit 1
+    fi
+    APP2_STATUS=$(curl -s -X GET "$API_BASE/auth/applicant/status" \
+      -H "Authorization: Bearer $APP2_TOKEN")
+    if [ "$(echo "$APP2_STATUS" | jq -r '.data.status // .data.application.status // empty')" != "rejected" ]; then
+        print_warning "Applicant status endpoint did not return rejected (continuing)"
+    else
+        print_success "Applicant status: rejected"
+    fi
+
+    print_step "4. Resubmitting application (applicant updates + pending)..."
+    RESUBMIT_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications/$APP2_ID/resubmit" \
+      -H "Authorization: Bearer $APP2_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d "{
+        \"email\": \"$APP2_EMAIL\",
+        \"comments\": \"Resubmitted with complete business license scan per ECTA feedback\",
+        \"capitalRequirement\": 12500000
+      }")
+    if ! echo "$RESUBMIT_RESPONSE" | jq -e '.success' > /dev/null 2>&1; then
+        print_error "Application resubmit failed"
+        echo "$RESUBMIT_RESPONSE" | jq '.'
+        exit 1
+    fi
+    if [ "$(echo "$RESUBMIT_RESPONSE" | jq -r '.data.status // empty')" != "pending" ]; then
+        print_error "Resubmit did not return pending status"
+        echo "$RESUBMIT_RESPONSE" | jq '.'
+        exit 1
+    fi
+    print_success "Application resubmitted (status pending)"
+
+    APP2_CHECK2=$(curl -s "$API_BASE/exporters/exporter-applications/check/$APP2_ENC_EMAIL")
+    if [ "$(echo "$APP2_CHECK2" | jq -r '.data.status // empty')" != "pending" ]; then
+        print_error "Public check did not show pending after resubmit"
+        exit 1
+    fi
+    print_success "Public check confirms pending after resubmit"
+
+    print_step "5. Uploading corrected document (applicant)..."
+    echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/business_license_resubmit.png
+    APP2_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
+      -H "Authorization: Bearer $APP2_TOKEN" \
+      -F "file=@/tmp/business_license_resubmit.png" \
+      -F "documentType=BUSINESS_LICENSE" \
+      -F "entityType=EXPORTER_APPLICATION" \
+      -F "entityId=${APP2_DB_ID}")
+    if [ -z "$(echo "$APP2_DOC" | jq -r '.data.documentId // .data.documentID // empty')" ]; then
+        print_error "Resubmit document upload failed"
+        echo "$APP2_DOC" | jq '.'
+        exit 1
+    fi
+    print_success "Resubmission document uploaded"
+
+    print_step "6. ECTA approving resubmitted application..."
+    EXPORTER_ID_2="EXP-E2E-2-${TIMESTAMP}"
+    LICENSE_NUM_2="ECTA_LIC_2_${TIMESTAMP}"
+    FUTURE_DATE=$(date -d "+2 years" +%Y-%m-%d 2>/dev/null || date -v +2y +%Y-%m-%d 2>/dev/null || echo "2028-12-31")
+    APP2_APPROVE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications/$APP2_ID/approve" \
+      -H "Authorization: Bearer $ECTA_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d "{
+        \"exporterId\": \"$EXPORTER_ID_2\",
+        \"ectaLicenseNumber\": \"$LICENSE_NUM_2\",
+        \"licenseExpiryDate\": \"$FUTURE_DATE\",
+        \"bankName\": \"Commercial Bank of Ethiopia\",
+        \"bankAccountNumber\": \"$(printf '1000%09d' $(((TIMESTAMP + 7) % 1000000000)))\",
+        \"bankBranch\": \"Megenagna Branch\"
+      }")
+    if [ -n "$(echo "$APP2_APPROVE" | jq -r '.data.exporterId // empty')" ]; then
+        print_success "Resubmitted application approved: $EXPORTER_ID_2"
+    else
+        print_error "ECTA approve after resubmit failed"
+        echo "$APP2_APPROVE" | jq '.'
+        exit 1
     fi
 fi
 
@@ -476,16 +572,63 @@ CONTRACT2_RESPONSE=$(curl -s -X POST "$API_BASE/contracts" \
 if echo "$CONTRACT2_RESPONSE" | jq -e '.success' > /dev/null 2>&1; then
     CREATED_CONTRACT_ID_2=$(echo $CONTRACT2_RESPONSE | jq -r '.data.contractID // .data.contractId // .data.id // empty')
     print_success "Second contract created: ${CREATED_CONTRACT_ID_2:-$CONTRACT_ID_2}"
-    
-    print_step "4. Approving second contract..."
-    CONTRACT2_APPROVAL=$(curl -s -X POST "$API_BASE/contracts/$CONTRACT_ID_2/approve" \
+
+    print_step "3a. Rejecting second contract (actionable feedback)..."
+    CONTRACT2_REJECT=$(curl -s -X POST "$API_BASE/contracts/$CONTRACT_ID_2/reject" \
       -H "Authorization: Bearer $ECTA_TOKEN" \
       -H "Content-Type: application/json" \
-      -d '{"comments":"Approved"}')
+      -d "$(jq -n --arg r "Field to correct: buyerName
+Required change: Provide the buyer's full registered legal name matching the commercial register entry for LC issuance." '{reason: $r}')")
+    if ! echo "$CONTRACT2_REJECT" | jq -e '.success // .data.success' > /dev/null 2>&1; then
+        print_error "Contract rejection workflow failed"
+        echo "$CONTRACT2_REJECT" | jq '.'
+        exit 1
+    fi
+    print_success "Second contract rejected"
+
+    CONTRACT_ID_2_RESUB="${CONTRACT_ID_2}-CORRECTED"
+    print_step "3b. Registering corrected contract (supersedes rejected)..."
+    CONTRACT2_RESUB=$(curl -s -X POST "$API_BASE/contracts" \
+      -H "Authorization: Bearer $EXPORTER_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d "{
+        \"contractID\": \"$CONTRACT_ID_2_RESUB\",
+        \"supersedesContractID\": \"$CONTRACT_ID_2\",
+        \"exporterID\": \"$EXPORTER_ID\",
+        \"buyerID\": \"$BUYER_ID_2\",
+        \"buyerName\": \"European Coffee Traders GmbH (registered)\",
+        \"buyerCountry\": \"Germany\",
+        \"buyerBank\": \"Commerzbank AG\",
+        \"exporterBank\": \"Commercial Bank of Ethiopia\",
+        \"coffeeType\": \"Arabica\",
+        \"quantity\": 30000,
+        \"pricePerKg\": 9.00,
+        \"totalValue\": 270000,
+        \"currency\": \"EUR\",
+        \"deliveryDate\": \"2027-02-01\",
+        \"icoNumber\": \"ICO2-${TIMESTAMP}\",
+        \"eudrRequired\": true,
+        \"paymentMethod\": \"LC\"
+      }")
+    if ! echo "$CONTRACT2_RESUB" | jq -e '.success' > /dev/null 2>&1; then
+        print_error "Corrected contract registration after rejection failed"
+        echo "$CONTRACT2_RESUB" | jq '.'
+        exit 1
+    fi
+    print_success "Corrected contract registered: $CONTRACT_ID_2_RESUB"
+
+    print_step "4. Approving corrected second contract..."
+    CONTRACT2_APPROVAL=$(curl -s -X POST "$API_BASE/contracts/$CONTRACT_ID_2_RESUB/approve" \
+      -H "Authorization: Bearer $ECTA_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{"comments":"Approved after correction"}')
     if echo "$CONTRACT2_APPROVAL" | jq -e '.success // .data.success' > /dev/null 2>&1; then
-        print_success "Second contract approved"
+        print_success "Corrected second contract approved"
+        CONTRACT_ID_2="$CONTRACT_ID_2_RESUB"
     else
-        print_warning "Second contract approval may have failed"
+        print_error "Corrected contract approval failed"
+        echo "$CONTRACT2_APPROVAL" | jq '.'
+        exit 1
     fi
 else
     print_warning "Second contract creation failed (continuing with first contract)"
@@ -880,28 +1023,60 @@ else
 fi
 
 if [ -n "$INV_DOC_ID" ]; then
-    print_step "5. Verifying document (approve)..."
-    DOC_VERIFY=$(curl -s -X POST "$API_BASE/documents/$INV_DOC_ID/sign" \
-      -H "Authorization: Bearer $BANK_TOKEN" \
+    print_step "5. Verifying shipment document (ECTA /verify)..."
+    DOC_VERIFY=$(curl -s -X POST "$API_BASE/documents/$INV_DOC_ID/verify" \
+      -H "Authorization: Bearer $ECTA_TOKEN" \
       -H "Content-Type: application/json" \
-      -d '{"signatureType":"VERIFY","remarks":"Document verified"}')
+      -d '{"verified": true, "remarks": "Commercial invoice verified for export"}')
     if echo "$DOC_VERIFY" | jq -e '.success' > /dev/null 2>&1; then
-        print_success "Document verified"
+        print_success "Commercial invoice verified on ledger"
     else
-        print_warning "Document verification: may need specific document workflow"
+        print_step "5b. Fallback verify via sign (VERIFY)..."
+        DOC_VERIFY=$(curl -s -X POST "$API_BASE/documents/$INV_DOC_ID/sign" \
+          -H "Authorization: Bearer $ECTA_TOKEN" \
+          -H "Content-Type: application/json" \
+          -d '{"signatureType":"VERIFY","remarks":"Commercial invoice verified"}')
+        if echo "$DOC_VERIFY" | jq -e '.success' > /dev/null 2>&1; then
+            print_success "Commercial invoice verified (sign fallback)"
+        else
+            print_warning "Document verification: ledger or file path may block /verify"
+        fi
     fi
 fi
 
 if [ -n "$COO_DOC_ID" ]; then
-    print_step "6. Rejecting document (for resubmission)..."
-    DOC_REJECT=$(curl -s -X POST "$API_BASE/documents/$COO_DOC_ID/sign" \
-      -H "Authorization: Bearer $BANK_TOKEN" \
+    print_step "6. Rejecting shipment document (ECTA /verify verified=false)..."
+    DOC_REJECT=$(curl -s -X POST "$API_BASE/documents/$COO_DOC_ID/verify" \
+      -H "Authorization: Bearer $ECTA_TOKEN" \
       -H "Content-Type: application/json" \
-      -d '{"signatureType":"REJECT","remarks":"Signature missing - please re-upload"}')
+      -d '{"verified": false, "remarks": "Certificate of origin missing exporter seal — re-upload required"}')
     if echo "$DOC_REJECT" | jq -e '.success' > /dev/null 2>&1; then
-        print_success "Document rejected"
+        print_success "Certificate of origin rejected on ledger"
     else
-        print_warning "Document rejection: may need specific document workflow"
+        DOC_REJECT=$(curl -s -X POST "$API_BASE/documents/$COO_DOC_ID/sign" \
+          -H "Authorization: Bearer $ECTA_TOKEN" \
+          -H "Content-Type: application/json" \
+          -d '{"signatureType":"REJECT","remarks":"COO rejected for resubmission test"}')
+        if echo "$DOC_REJECT" | jq -e '.success' > /dev/null 2>&1; then
+            print_success "Certificate of origin rejected (sign fallback)"
+        else
+            print_warning "Document rejection workflow inconclusive (non-blocking for payment path)"
+        fi
+    fi
+
+    print_step "6b. Re-uploading corrected COO (exporter)..."
+    echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/coo_corrected.png
+    COO_RESUB=$(curl -s -X POST "$API_BASE/documents/upload" \
+      -H "Authorization: Bearer $EXPORTER_TOKEN" \
+      -F "file=@/tmp/coo_corrected.png" \
+      -F "documentType=CERTIFICATE_OF_ORIGIN" \
+      -F "entityType=SHIPMENT" \
+      -F "entityId=$SHIPMENT_ID")
+    if [ -n "$(echo "$COO_RESUB" | jq -r '.data.documentId // .data.documentID // empty')" ]; then
+        COO_DOC_ID=$(echo "$COO_RESUB" | jq -r '.data.documentId // .data.documentID // empty')
+        print_success "Corrected COO re-uploaded: $COO_DOC_ID"
+    else
+        print_warning "COO re-upload failed (non-blocking)"
     fi
 fi
 
@@ -1426,9 +1601,9 @@ echo ""
 echo -e "${BOLD}${CYAN}Test Coverage Summary:${NC}"
 echo -e "${MAGENTA}═══════════════════════════════════════════════════════════${NC}"
 echo ""
-echo -e "${GREEN}✓${NC} Stage 1:  Exporter Registration with Documents"
-echo -e "${GREEN}✓${NC} Stage 2:  Rejection & Resubmission Workflow"
-echo -e "${GREEN}✓${NC} Stage 3:  Multiple Contracts (2 buyers)"
+echo -e "${GREEN}✓${NC} Stage 1:  Individual public apply, docs, ECTA approve"
+echo -e "${GREEN}✓${NC} Stage 2:  Reject → applicant resubmit → update → re-upload → approve"
+echo -e "${GREEN}✓${NC} Stage 3:  Contracts (approve #1; reject/correct/supersede #2)"
 echo -e "${GREEN}✓${NC} Stage 4:  LC Lifecycle with Amendments & Discrepancies"
 echo -e "${GREEN}✓${NC} Stage 5:  Forex Allocation"
 echo -e "${GREEN}✓${NC} Stage 6:  SWIFT Messages (MT700, MT103)"
@@ -1442,10 +1617,12 @@ echo ""
 echo -e "${BOLD}${CYAN}Workflows Tested:${NC}"
 echo -e "${MAGENTA}═══════════════════════════════════════════════════════════${NC}"
 echo -e "  → SWIFT message generation (MT700, MT103)"
-echo -e "  → Document upload/verify/reject workflows"
-echo -e "  → Document signing & verification"
-echo -e "  → LC amendments & discrepancy handling"
-echo -e "  → Rejection workflows (Exporter, Quality, Customs, LC)"
+echo -e "  → Exporter: apply, check-by-email, applicant login, upload, approve"
+echo -e "  → Exporter: ECTA reject, resubmit (update), doc re-upload, re-approve"
+echo -e "  → Contract: ECTA reject + exporter superseding correction"
+echo -e "  → Document upload, /verify (approve & reject), re-upload, /sign APPROVE"
+echo -e "  → LC amendments & discrepancy handling (best-effort)"
+echo -e "  → Rejection workflows (application, contract, customs; LC skipped for payment)"
 echo -e "  → Multiple buyers/contracts per exporter"
 echo -e "  → Complete shipping lifecycle"
 echo -e "  → Payment settlement with SWIFT"
