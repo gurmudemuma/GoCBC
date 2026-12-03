@@ -6,6 +6,19 @@
 # This script prepares the API backend for blockchain integration
 # ============================================================
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
@@ -23,7 +36,7 @@ if docker ps | grep -q "peer0.ecta.cecbs.et"; then
 else
     echo "❌ Blockchain network is not running"
     echo "   Please start the blockchain first:"
-    echo "   cd /home/guda/GoCBC && ./COMPLETE-BLOCKCHAIN-FIX.sh"
+    echo "   cd ${GO_CBC_ROOT} && ./COMPLETE-BLOCKCHAIN-FIX.sh"
     exit 1
 fi
 echo ""

@@ -17,6 +17,7 @@ This folder is the **canonical project documentation**. Historical status report
 | [frontend.md](./frontend.md) | Next.js portals and public applicant pages |
 | [repository-map.md](./repository-map.md) | Top-level directory index |
 | [extended-modules.md](./extended-modules.md) | ECX, SWIFT, post-delivery, NBE extras |
+| [linux.md](./linux.md) | Linux/Git Bash setup, portable paths, Windows parity |
 
 **Quick start**
 

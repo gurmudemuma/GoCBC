@@ -10,7 +10,7 @@ async function main() {
     
     // Paths
     const mspId = 'ECTAMSP';
-    const orgPath = '/home/guda/GoCBC/blockchain/organizations/peerOrganizations/ecta.cecbs.et';
+    const orgPath = path.join(__dirname, 'blockchain/organizations/peerOrganizations/ecta.cecbs.et');
     const certPath = path.join(orgPath, 'users', 'admin-ECTAMSP', 'msp', 'signcerts', 'cert.pem');
     const keyPath = path.join(orgPath, 'users', 'admin-ECTAMSP', 'msp', 'keystore', 'priv_sk');
     const tlsCertPath = path.join(orgPath, 'peers', 'peer0.ecta.cecbs.et', 'tls', 'ca.crt');

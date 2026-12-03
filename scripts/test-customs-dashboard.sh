@@ -1,5 +1,18 @@
 #!/bin/bash
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 echo "=== Testing Customs Dashboard Status Counts ==="
 echo ""
 
@@ -26,7 +39,7 @@ RESPONSE=$(curl -s -H "Authorization: Bearer $TOKEN" http://localhost:5000/api/v
 
 if [ $? -ne 0 ]; then
     echo "❌ ERROR: Could not connect to API on port 5000"
-    echo "   Make sure API is running: cd /home/guda/GoCBC/api && npm run dev"
+    echo "   Make sure API is running: cd ${GO_CBC_ROOT}/api && npm run dev"
     exit 1
 fi
 

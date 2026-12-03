@@ -1,3 +1,4 @@
+const path = require('path');
 require('dotenv').config();
 const fs = require('fs');
 const { Pool } = require('pg');
@@ -8,7 +9,7 @@ const pool = new Pool({
 
 async function fixTables() {
   console.log('🔨 Reading SQL file...');
-  const sql = fs.readFileSync('/home/guda/GoCBC/fix-customs-tables.sql', 'utf8');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'fix-customs-tables.sql'), 'utf8');
   
   console.log('🔨 Connecting to database...');
   const client = await pool.connect();

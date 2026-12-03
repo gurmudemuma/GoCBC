@@ -1,12 +1,25 @@
 #!/bin/bash
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 echo "=========================================="
 echo "Generating TLS Certificates for Chaincode"
 echo "=========================================="
 
-CERT_DIR="/home/guda/GoCBC/chaincodes/coffee/tls"
-CA_DIR="/home/guda/GoCBC/blockchain/organizations/peerOrganizations/ecta.cecbs.et/tlsca"
+CERT_DIR="${GO_CBC_ROOT}/chaincodes/coffee/tls"
+CA_DIR="${GO_CBC_ROOT}/blockchain/organizations/peerOrganizations/ecta.cecbs.et/tlsca"
 
 # Create directory for chaincode certs
 mkdir -p "$CERT_DIR"

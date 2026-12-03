@@ -2,6 +2,19 @@
 
 # Diagnostic script to identify LC and Forex API response issues
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 API_URL="http://localhost:3001/api/v1"
 
 echo "================================================================"
@@ -203,6 +216,6 @@ if [ -z "$FOREX_ID" ] || [ "$FOREX_ID" = "null" ]; then
 fi
 
 echo "Check the API route handlers:"
-echo "  - /home/guda/GoCBC/api/src/routes/banking.ts (LC routes)"
-echo "  - /home/guda/GoCBC/api/src/routes/forex.ts (Forex routes)"
+echo "  - ${GO_CBC_ROOT}/api/src/routes/banking.ts (LC routes)"
+echo "  - ${GO_CBC_ROOT}/api/src/routes/forex.ts (Forex routes)"
 echo ""

@@ -7,15 +7,16 @@
 const fs = require('fs');
 const path = require('path');
 
+const REPO_ROOT = path.join(__dirname, '..', '..');
 // Service files to check
 const services = {
-  contractService: '/home/guda/GoCBC/api/src/services/contractService.ts',
-  lcService: '/home/guda/GoCBC/api/src/services/lcService.ts',
-  forexService: '/home/guda/GoCBC/api/src/services/forexService.ts',
-  shipmentService: '/home/guda/GoCBC/api/src/services/shipmentService.ts',
-  qualityService: '/home/guda/GoCBC/api/src/services/qualityService.ts',
-  customsService: '/home/guda/GoCBC/api/src/services/customsService.ts',
-  paymentService: '/home/guda/GoCBC/api/src/services/paymentService.ts'
+  contractService: path.join(REPO_ROOT, 'api/src/services/contractService.ts'),
+  lcService: path.join(REPO_ROOT, 'api/src/services/lcService.ts'),
+  forexService: path.join(REPO_ROOT, 'api/src/services/forexService.ts'),
+  shipmentService: path.join(REPO_ROOT, 'api/src/services/shipmentService.ts'),
+  qualityService: path.join(REPO_ROOT, 'api/src/services/qualityService.ts'),
+  customsService: path.join(REPO_ROOT, 'api/src/services/customsService.ts'),
+  paymentService: path.join(REPO_ROOT, 'api/src/services/paymentService.ts'),
 };
 
 console.log('\n🔍 ACCURATE STATUS TRANSITION VERIFICATION\n');

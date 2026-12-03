@@ -1,6 +1,19 @@
 #!/bin/bash
 # Final Production Readiness Check
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 echo ""
 echo "🔍 GoCBC FINAL PRODUCTION READINESS CHECK"
 echo "=========================================="
@@ -8,7 +21,7 @@ echo ""
 
 # Check 1: TypeScript Compilation
 echo "📦 Check 1: TypeScript Compilation"
-cd /home/guda/GoCBC/api
+cd ${GO_CBC_ROOT}/api
 if npm run build > /dev/null 2>&1; then
     echo "   ✅ TypeScript compiles successfully"
 else

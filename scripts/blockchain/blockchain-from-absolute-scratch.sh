@@ -1,5 +1,18 @@
 #!/bin/bash
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 echo "╔════════════════════════════════════════════════════════════╗"
@@ -7,7 +20,7 @@ echo "║   BLOCKCHAIN DEPLOYMENT FROM ABSOLUTE SCRATCH              ║"
 echo "╚════════════════════════════════════════════════════════════╝"
 echo ""
 
-cd /home/guda/GoCBC
+cd ${GO_CBC_ROOT}
 
 # Step 1: Complete teardown
 echo "Step 1: Complete teardown..."
@@ -24,7 +37,7 @@ echo "✓ Cleaned"
 echo ""
 echo "Step 3: Generating fresh crypto material..."
 docker run --rm \
-    -v /home/guda/GoCBC/blockchain:/work \
+    -v ${GO_CBC_ROOT}/blockchain:/work \
     -w /work \
     hyperledger/fabric-tools:2.5 \
     cryptogen generate --config=./crypto-config.yaml --output="organizations" 2>&1 | grep -E "cecbs.et"
@@ -34,7 +47,7 @@ echo ""
 echo "Step 4: Creating MSP config.yaml files..."
 for org in ecta ecx banks nbe customs shipping; do
     docker run --rm \
-        -v /home/guda/GoCBC/blockchain:/work \
+        -v ${GO_CBC_ROOT}/blockchain:/work \
         -w /work \
         hyperledger/fabric-tools:2.5 \
         bash -c "
@@ -68,7 +81,7 @@ done
 
 # Orderer MSP config
 docker run --rm \
-    -v /home/guda/GoCBC/blockchain:/work \
+    -v ${GO_CBC_ROOT}/blockchain:/work \
     -w /work \
     hyperledger/fabric-tools:2.5 \
     bash -c "

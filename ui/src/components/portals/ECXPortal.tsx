@@ -333,13 +333,13 @@ const ECXPortal: React.FC = () => {
         setIntakeForm({ exporterId: '', exporterName: '', warehouseId: 'WH-ADDIS-01', origin: '', subRegion: '', quantity: '', bags: '', processingMethod: '', harvestSeason: '2025/2026' });
         loadData();
       } else if (res.data?.error?.code === 'CHAINCODE_UPGRADING') {
-        showError('Chaincode Upgrading', 'ECX functions are being deployed to the blockchain.', 'Please run scripts/run-upgrade-seq2.bat from Git Bash, wait for completion, then retry.');
+        showError('Chaincode Upgrading', 'ECX functions are being deployed to the blockchain.', 'Run: bash scripts/upgrade-seq2.sh (Linux/macOS/Git Bash) or scripts/run-upgrade-seq2.bat on Windows, then retry.');
       } else {
         showError('Intake Failed', res.data?.error?.message || 'Could not create warehouse receipt');
       }
     } catch (err: any) {
       if (getApiErrorCode(err) === 'CHAINCODE_UPGRADING') {
-        showError('Chaincode Upgrading', 'ECX functions are being deployed to the blockchain.', 'Please run scripts/run-upgrade-seq2.bat from Git Bash, wait for completion, then retry.');
+        showError('Chaincode Upgrading', 'ECX functions are being deployed to the blockchain.', 'Run: bash scripts/upgrade-seq2.sh (Linux/macOS/Git Bash) or scripts/run-upgrade-seq2.bat on Windows, then retry.');
       } else {
         showError('Intake Failed', getApiErrorMessage(err));
       }

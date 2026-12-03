@@ -1,6 +1,19 @@
 #!/bin/bash
 # Quick test: Does LC verification run?
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 API_BASE="http://localhost:3001/api/v1"
 
 # Login
@@ -33,4 +46,4 @@ curl -s -X POST "$API_BASE/forex/allocate" \
 
 echo ""
 echo "→ Check API logs for verification messages:"
-grep "Waiting for LC status\|LC.*verified\|Error verifying LC" /home/guda/GoCBC/logs/api.log | tail -5
+grep "Waiting for LC status\|LC.*verified\|Error verifying LC" ${GO_CBC_ROOT}/logs/api.log | tail -5

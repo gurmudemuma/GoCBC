@@ -3,8 +3,11 @@
  * Check if ectaAdmin user exists and verify credentials
  */
 
+const path = require('path');
 const { Pool } = require('pg');
 const bcrypt = require('bcrypt');
+
+const SCRIPTS_DIR = path.join(__dirname);
 
 async function checkUser() {
   console.log('🔍 Checking ectaAdmin user in database...\n');
@@ -28,7 +31,7 @@ async function checkUser() {
       console.table(allUsers.rows);
       
       console.log('\n🔧 Fix: Create the ectaAdmin user:');
-      console.log('   Run: node /home/guda/GoCBC/create-ecta-admin.js');
+      console.log(`   Run: node ${path.join(SCRIPTS_DIR, 'create-ecta-admin.js')}`);
     } else {
       console.log('✅ User found!\n');
       const user = userResult.rows[0];
@@ -49,7 +52,7 @@ async function checkUser() {
       if (!user.password_hash) {
         console.log('❌ No password hash found! User cannot login.');
         console.log('\n🔧 Fix: Reset the password:');
-        console.log('   Run: node /home/guda/GoCBC/reset-ecta-password.js');
+        console.log(`   Run: node ${path.join(SCRIPTS_DIR, 'reset-ecta-password.js')}`);
       } else {
         // Test common passwords
         const testPasswords = ['admin123', 'password', 'admin', 'ectaAdmin123', '123456'];
@@ -68,7 +71,7 @@ async function checkUser() {
         
         console.log('⚠️  None of the common passwords match.');
         console.log('\n🔧 Fix: Reset the password:');
-        console.log('   Run: node /home/guda/GoCBC/reset-ecta-password.js');
+        console.log(`   Run: node ${path.join(SCRIPTS_DIR, 'reset-ecta-password.js')}`);
       }
     }
 

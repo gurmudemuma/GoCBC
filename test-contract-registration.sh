@@ -3,6 +3,19 @@
 # Test contract registration with payment method
 # This directly invokes the chaincode to test if the function works
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 echo "Testing RegisterSalesContractWithPaymentMethod..."
@@ -10,10 +23,10 @@ echo "Testing RegisterSalesContractWithPaymentMethod..."
 # Set environment for ECTA admin
 export CORE_PEER_TLS_ENABLED=true
 export CORE_PEER_LOCALMSPID="EctaMSP"
-export CORE_PEER_TLS_ROOTCERT_FILE=/home/guda/GoCBC/network/organizations/peerOrganizations/ecta.cecbs.et/peers/peer0.ecta.cecbs.et/tls/ca.crt
-export CORE_PEER_MSPCONFIGPATH=/home/guda/GoCBC/network/organizations/peerOrganizations/ecta.cecbs.et/users/Admin@ecta.cecbs.et/msp
+export CORE_PEER_TLS_ROOTCERT_FILE=${GO_CBC_ROOT}/network/organizations/peerOrganizations/ecta.cecbs.et/peers/peer0.ecta.cecbs.et/tls/ca.crt
+export CORE_PEER_MSPCONFIGPATH=${GO_CBC_ROOT}/network/organizations/peerOrganizations/ecta.cecbs.et/users/Admin@ecta.cecbs.et/msp
 export CORE_PEER_ADDRESS=localhost:7051
-export ORDERER_CA=/home/guda/GoCBC/network/organizations/ordererOrganizations/cecbs.et/orderers/orderer.cecbs.et/msp/tlscacerts/tlsca.cecbs.et-cert.pem
+export ORDERER_CA=${GO_CBC_ROOT}/network/organizations/ordererOrganizations/cecbs.et/orderers/orderer.cecbs.et/msp/tlscacerts/tlsca.cecbs.et-cert.pem
 
 CONTRACT_ID="TEST-$(date +%s)"
 EXPORTER_ID="EXP-049"  # Use the exporter we created

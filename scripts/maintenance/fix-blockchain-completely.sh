@@ -1,5 +1,18 @@
 #!/bin/bash
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 echo "╔════════════════════════════════════════════════════════════╗"
@@ -7,7 +20,7 @@ echo "║   FIXING BLOCKCHAIN DEPLOYMENT - FABRIC 2.5 METHOD         ║"
 echo "╚════════════════════════════════════════════════════════════╝"
 echo ""
 
-cd /home/guda/GoCBC/blockchain
+cd ${GO_CBC_ROOT}/blockchain
 
 PACKAGE_ID="coffee_1.73:1a98e2ff3a0091d86552052d62684f2f861f9bef69a6ce218e79540245c5438b"
 

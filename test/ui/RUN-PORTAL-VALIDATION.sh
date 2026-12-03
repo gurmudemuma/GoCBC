@@ -4,6 +4,19 @@
 # GoCBC Portal Validation - Start System & Run Tests
 # ═══════════════════════════════════════════════════════════════
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 echo "╔════════════════════════════════════════════════════════════════╗"
 echo "║ GOCBC PORTAL TAB VALIDATION RUNNER                            ║"
 echo "╚════════════════════════════════════════════════════════════════╝"
@@ -18,7 +31,7 @@ else
     echo ""
     
     # Start the system
-    cd /home/guda/GoCBC
+    cd ${GO_CBC_ROOT}
     ./start-all.sh
     
     echo ""
@@ -40,7 +53,7 @@ fi
 echo "Starting portal tab validation..."
 echo ""
 
-cd /home/guda/GoCBC/test/ui
+cd ${GO_CBC_ROOT}/test/ui
 bash PORTAL-TAB-DATA-VALIDATION.sh
 
 exit $?

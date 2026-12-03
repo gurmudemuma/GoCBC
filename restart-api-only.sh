@@ -2,6 +2,19 @@
 
 # Quick script to restart ONLY the API with proper network configuration
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 echo "🔄 Restarting CECBS API..."
@@ -13,7 +26,7 @@ docker rm cecbs-api 2>/dev/null || true
 
 # Start API using docker-compose
 echo "Starting API with docker-compose..."
-cd /home/guda/GoCBC
+cd ${GO_CBC_ROOT}
 docker-compose -f docker-compose-fabric.yml up -d cecbs-api
 
 # Wait for API to start

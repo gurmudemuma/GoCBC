@@ -1,11 +1,24 @@
 #!/bin/bash
 # Quick fix script for missing application_id column
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 echo "🔧 Fixing missing application_id column in exporter_applications table"
 echo ""
 
 # Run the migration
-cd /home/guda/GoCBC/api
+cd ${GO_CBC_ROOT}/api
 
 echo "Step 1: Running migration..."
 node scripts/run-migration-016.js
@@ -31,7 +44,7 @@ echo ""
 echo "✅ Fix complete! Now test the API endpoint:"
 echo ""
 echo "   1. Make sure API server is running:"
-echo "      cd /home/guda/GoCBC/api && npm start"
+echo "      cd ${GO_CBC_ROOT}/api && npm start"
 echo ""
 echo "   2. Test the endpoint (replace TOKEN with your JWT):"
 echo "      curl -H 'Authorization: Bearer TOKEN' http://localhost:3001/api/v1/exporters/exporter-applications"

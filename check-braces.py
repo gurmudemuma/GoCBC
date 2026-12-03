@@ -94,4 +94,6 @@ def check_braces(filename, end_line=2804):
     return brace_count, paren_count, bracket_count
 
 if __name__ == '__main__':
-    check_braces('/home/guda/GoCBC/ui/src/components/portals/BanksPortal.tsx')
+    from pathlib import Path
+    repo = Path(__file__).resolve().parent
+    check_braces(str(repo / 'ui/src/components/portals/BanksPortal.tsx'))

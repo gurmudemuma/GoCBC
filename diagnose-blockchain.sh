@@ -1,5 +1,18 @@
 #!/bin/bash
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 echo "========================================"
 echo "BLOCKCHAIN DIAGNOSTIC"
 echo "========================================"
@@ -10,7 +23,7 @@ docker exec peer0.ecta.cecbs.et peer lifecycle chaincode querycommitted --channe
 echo ""
 
 echo "2. Docker Compose CCID:"
-grep "CORE_CHAINCODE_ID_NAME" /home/guda/GoCBC/docker-compose-fabric.yml
+grep "CORE_CHAINCODE_ID_NAME" ${GO_CBC_ROOT}/docker-compose-fabric.yml
 echo ""
 
 echo "3. Chaincode Container Status:"

@@ -1,10 +1,23 @@
 #!/bin/bash
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 echo "=== Complete Blockchain Setup from Scratch ==="
 
-cd /home/guda/GoCBC
+cd ${GO_CBC_ROOT}
 
 # Stop and clean everything
 echo "Stopping all containers and cleaning volumes..."
@@ -14,7 +27,7 @@ docker-compose -f docker-compose-fabric.yml down -v
 echo ""
 echo "=== Generating Crypto Material ==="
 docker run --rm \
-    -v /home/guda/GoCBC/blockchain:/work \
+    -v ${GO_CBC_ROOT}/blockchain:/work \
     -w /work \
     hyperledger/fabric-tools:2.5 \
     cryptogen generate --config=./crypto-config.yaml --output="organizations"
@@ -26,7 +39,7 @@ echo "=== Creating MSP config.yaml files ==="
 create_peer_msp_config() {
     local org=$1
     docker run --rm \
-        -v /home/guda/GoCBC/blockchain:/work \
+        -v ${GO_CBC_ROOT}/blockchain:/work \
         -w /work \
         hyperledger/fabric-tools:2.5 \
         bash -c "
@@ -63,7 +76,7 @@ done
 # Create orderer MSP config
 echo "Creating orderer MSP config..."
 docker run --rm \
-    -v /home/guda/GoCBC/blockchain:/work \
+    -v ${GO_CBC_ROOT}/blockchain:/work \
     -w /work \
     hyperledger/fabric-tools:2.5 \
     bash -c "
@@ -102,7 +115,7 @@ sleep 15
 echo ""
 echo "=== Creating Channel Genesis Block ==="
 docker run --rm \
-    -v /home/guda/GoCBC/blockchain:/work \
+    -v ${GO_CBC_ROOT}/blockchain:/work \
     -w /work \
     -e FABRIC_CFG_PATH=/work \
     hyperledger/fabric-tools:2.5 \

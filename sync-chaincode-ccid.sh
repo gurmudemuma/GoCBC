@@ -7,6 +7,19 @@
 ################################################################################
 
 # Colors
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 RED='\033[0;31m'
@@ -20,7 +33,7 @@ echo -e "${BLUE}═════════════════════�
 echo ""
 
 PEER_CONTAINER="peer0.ecta.cecbs.et"
-COMPOSE_FILE="/home/guda/GoCBC/docker-compose-fabric.yml"
+COMPOSE_FILE="${GO_CBC_ROOT}/docker-compose-fabric.yml"
 
 # Check if peer container is running
 if ! docker ps --format '{{.Names}}' | grep -q "^${PEER_CONTAINER}$"; then

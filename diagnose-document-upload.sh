@@ -1,5 +1,18 @@
 #!/bin/bash
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 echo "=========================================="
 echo "Document Upload Diagnostic Tool"
 echo "=========================================="
@@ -64,8 +77,8 @@ echo ""
 
 # 5. Check API logs for document upload errors
 echo "5. Checking API logs..."
-if [ -f "/home/guda/GoCBC/api/api.log" ]; then
-    UPLOAD_ERRORS=$(tail -200 /home/guda/GoCBC/api/api.log | grep -i "blockchain.*failed\|document rejected" | tail -3)
+if [ -f "${GO_CBC_ROOT}/api/api.log" ]; then
+    UPLOAD_ERRORS=$(tail -200 ${GO_CBC_ROOT}/api/api.log | grep -i "blockchain.*failed\|document rejected" | tail -3)
     if [ -z "$UPLOAD_ERRORS" ]; then
         echo -e "${GREEN}✓ No recent document upload errors in API log${NC}"
     else
@@ -79,7 +92,7 @@ echo ""
 
 # 6. Test blockchain connection
 echo "6. Testing blockchain connection..."
-cd /home/guda/GoCBC/api
+cd ${GO_CBC_ROOT}/api
 if [ -f "test-blockchain-connection.js" ]; then
     echo "  Running connection test..."
     node test-blockchain-connection.js 2>&1 | head -10
@@ -90,7 +103,7 @@ echo ""
 
 # 7. Check upload directory
 echo "7. Checking upload directory..."
-UPLOAD_DIR="/home/guda/GoCBC/api/uploads/documents"
+UPLOAD_DIR="${GO_CBC_ROOT}/api/uploads/documents"
 if [ -d "$UPLOAD_DIR" ]; then
     DOC_COUNT=$(ls -1 "$UPLOAD_DIR" 2>/dev/null | wc -l)
     echo -e "${GREEN}✓ Upload directory exists${NC}"
@@ -109,7 +122,7 @@ echo ""
 
 if ! ps aux | grep -E "node.*api|tsx.*server" | grep -v grep > /dev/null; then
     echo -e "${YELLOW}1. Start the API server:${NC}"
-    echo "   cd /home/guda/GoCBC/api && npm run dev"
+    echo "   cd ${GO_CBC_ROOT}/api && npm run dev"
     echo ""
 fi
 

@@ -19,6 +19,7 @@ Multi-organization platform for **exporter onboarding**, **sales contracts**, **
 | Frontend | [docs/frontend.md](./docs/frontend.md) |
 | Repo map | [docs/repository-map.md](./docs/repository-map.md) |
 | Extended APIs | [docs/extended-modules.md](./docs/extended-modules.md) |
+| Linux / Git Bash | [docs/linux.md](./docs/linux.md) |
 
 ## Quick start
 

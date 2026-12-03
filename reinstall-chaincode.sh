@@ -1,4 +1,17 @@
 #!/bin/bash
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 echo "══════════════════════════════════════════════════════"
@@ -6,7 +19,7 @@ echo "  Reinstalling Coffee Chaincode v2.18 with Updated Connection"
 echo "══════════════════════════════════════════════════════"
 echo ""
 
-cd /home/guda/GoCBC/chaincodes/coffee
+cd ${GO_CBC_ROOT}/chaincodes/coffee
 
 # Create package
 echo "Creating chaincode package..."

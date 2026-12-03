@@ -1,5 +1,18 @@
 #!/bin/bash
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 echo "Fixing Port Conflicts..."
 echo "========================"
 
@@ -32,10 +45,10 @@ sleep 1
 
 # Start API server
 echo "4. Starting API server on port 3001..."
-cd /home/guda/GoCBC/api
+cd ${GO_CBC_ROOT}/api
 node dist/server.js > /tmp/api-server.log 2>&1 &
 API_PID=$!
-echo $API_PID > /home/guda/GoCBC/.api.pid
+echo $API_PID > ${GO_CBC_ROOT}/.api.pid
 echo "   Started with PID: $API_PID"
 
 # Wait for startup

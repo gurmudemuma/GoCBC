@@ -4,6 +4,19 @@
 # Handles: Chaincode Deployment + User Setup + Workflow Testing
 ################################################################################
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 RED='\033[0;31m'
@@ -48,7 +61,7 @@ print_info "Peer containers running: $PEER_COUNT"
 
 if [ "$PEER_COUNT" -ne 6 ]; then
     print_fail "Expected 6 peers, found $PEER_COUNT. Starting containers..."
-    cd /home/guda/GoCBC
+    cd ${GO_CBC_ROOT}
     docker-compose -f docker-compose-fabric.yml up -d
     sleep 10
     PEER_COUNT=$(docker ps --format "{{.Names}}" | grep peer | wc -l)
@@ -86,7 +99,7 @@ else
     
     # Build package
     print_info "Building chaincode package..."
-    PKG_DIR="/home/guda/GoCBC/blockchain/channel-artifacts"
+    PKG_DIR="${GO_CBC_ROOT}/blockchain/channel-artifacts"
     mkdir -p "$PKG_DIR"
     
     cat > "$PKG_DIR/metadata.json" <<EOF
@@ -253,7 +266,7 @@ API_RUNNING=$(curl -s --max-time 2 http://localhost:3001/health 2>/dev/null || e
 
 if [ -z "$API_RUNNING" ]; then
     print_info "Starting API server..."
-    cd /home/guda/GoCBC/api
+    cd ${GO_CBC_ROOT}/api
     pkill -f "node.*server" 2>/dev/null || true
     nohup npm start > /tmp/api-automated.log 2>&1 &
     sleep 8
@@ -274,7 +287,7 @@ fi
 
 print_header "STEP 5: Running Complete Workflow Test"
 
-cd /home/guda/GoCBC
+cd ${GO_CBC_ROOT}
 bash quick-workflow-test.sh
 
 ################################################################################

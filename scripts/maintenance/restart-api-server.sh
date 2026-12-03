@@ -1,5 +1,18 @@
 #!/bin/bash
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 echo "Restarting API Server..."
 echo "========================"
 
@@ -18,16 +31,16 @@ pkill -f "node dist/server" 2>/dev/null
 sleep 1
 
 # Clean up old PID file
-if [ -f /home/guda/GoCBC/.api.pid ]; then
-    rm /home/guda/GoCBC/.api.pid
+if [ -f ${GO_CBC_ROOT}/.api.pid ]; then
+    rm ${GO_CBC_ROOT}/.api.pid
 fi
 
 # Start the API server
 echo "3. Starting API server..."
-cd /home/guda/GoCBC/api
+cd ${GO_CBC_ROOT}/api
 node dist/server.js > /tmp/api-server.log 2>&1 &
 API_PID=$!
-echo $API_PID > /home/guda/GoCBC/.api.pid
+echo $API_PID > ${GO_CBC_ROOT}/.api.pid
 
 echo "   API Server started with PID: $API_PID"
 sleep 3

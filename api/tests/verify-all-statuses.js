@@ -4,6 +4,9 @@
  */
 
 const fs = require('fs');
+const path = require('path');
+
+const REPO_ROOT = path.join(__dirname, '..', '..');
 
 console.log('\n🔍 COMPREHENSIVE STATUS VERIFICATION\n');
 console.log('='.repeat(80) + '\n');
@@ -33,33 +36,33 @@ function checkFile(filepath, checks) {
 }
 
 // Contract Service
-checkFile('/home/guda/GoCBC/api/src/services/contractService.ts', [
+checkFile(path.join(REPO_ROOT, 'api/src/services/contractService.ts'), [
   { status: 'REGISTERED', description: 'Initial contract registration' },
   { status: 'APPROVED', description: 'NBE/ECX approval' },
   { status: 'REJECTED', description: 'Contract rejection' },
 ]);
 
 // LC Service
-checkFile('/home/guda/GoCBC/api/src/services/lcService.ts', [
+checkFile(path.join(REPO_ROOT, 'api/src/services/lcService.ts'), [
   { status: 'ISSUED', description: 'LC issued by bank' },
 ]);
 
 // Forex Service
-checkFile('/home/guda/GoCBC/api/src/services/forexService.ts', [
+checkFile(path.join(REPO_ROOT, 'api/src/services/forexService.ts'), [
   { status: 'REQUESTED', description: 'Forex allocation request' },
   { status: 'ALLOCATED', description: 'Forex allocated with 40% retention' },
   { status: 'UTILIZED', description: 'Forex used in payment' },
 ]);
 
 // Shipment Service
-checkFile('/home/guda/GoCBC/api/src/services/shipmentService.ts', [
+checkFile(path.join(REPO_ROOT, 'api/src/services/shipmentService.ts'), [
   { status: 'REGISTERED', description: 'Shipment registered' },
   { status: 'QUALITY_PENDING', description: 'Quality inspection pending' },
   { status: 'PENDING', description: 'Quality inspection record created' },
 ]);
 
 // Quality Service
-checkFile('/home/guda/GoCBC/api/src/services/qualityService.ts', [
+checkFile(path.join(REPO_ROOT, 'api/src/services/qualityService.ts'), [
   { status: 'SCHEDULED', description: 'Inspection scheduled' },
   { status: 'COMPLETED', description: 'Inspection completed' },
   { status: 'APPROVED', description: 'Quality approved' },
@@ -67,7 +70,7 @@ checkFile('/home/guda/GoCBC/api/src/services/qualityService.ts', [
 ]);
 
 // Customs Service
-checkFile('/home/guda/GoCBC/api/src/services/customsService.ts', [
+checkFile(path.join(REPO_ROOT, 'api/src/services/customsService.ts'), [
   { status: 'SUBMITTED', description: 'Declaration submitted' },
   { status: 'CLEARED', description: 'Customs cleared' },
   { status: 'REJECTED', description: 'Customs rejected' },
@@ -75,7 +78,7 @@ checkFile('/home/guda/GoCBC/api/src/services/customsService.ts', [
 ]);
 
 // Payment Service
-checkFile('/home/guda/GoCBC/api/src/services/paymentService.ts', [
+checkFile(path.join(REPO_ROOT, 'api/src/services/paymentService.ts'), [
   { status: 'RECEIVED', description: 'Payment received from buyer' },
   { status: 'SPLIT', description: 'Payment split (40% NBE, 60% Exporter)' },
   { status: 'COMPLETED', description: 'Payment completed' },
@@ -87,22 +90,22 @@ console.log('\n🔥 WORKFLOW TRIGGERS\n');
 // Check workflow triggers
 const triggerChecks = [
   {
-    file: '/home/guda/GoCBC/api/src/services/contractService.ts',
+    file: path.join(REPO_ROOT, 'api/src/services/contractService.ts'),
     pattern: 'triggerLCAutoCreation',
     name: 'Contract Approval → LC Auto-create'
   },
   {
-    file: '/home/guda/GoCBC/api/src/services/lcService.ts',
+    file: path.join(REPO_ROOT, 'api/src/services/lcService.ts'),
     pattern: 'triggerForexAutoRequest',
     name: 'LC Issue → Forex Auto-request'
   },
   {
-    file: '/home/guda/GoCBC/api/src/services/customsService.ts',
+    file: path.join(REPO_ROOT, 'api/src/services/customsService.ts'),
     pattern: 'CUSTOMS_CLEARED',
     name: 'Customs Clear → Shipment Update'
   },
   {
-    file: '/home/guda/GoCBC/api/src/services/shipmentService.ts',
+    file: path.join(REPO_ROOT, 'api/src/services/shipmentService.ts'),
     pattern: 'QUALITY_PENDING',
     name: 'Shipment Create → Quality Pending'
   }

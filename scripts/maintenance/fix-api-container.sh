@@ -5,6 +5,19 @@
 # Diagnoses and fixes common API container startup issues
 ################################################################################
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 # Colors
@@ -99,7 +112,7 @@ if docker ps -a --format '{{.Names}}' | grep -q '^cecbs-api$'; then
         docker rm cecbs-api 2>/dev/null || true
         
         write_step "Recreating container with docker-compose..."
-        cd /home/guda/GoCBC
+        cd ${GO_CBC_ROOT}
         docker-compose -f docker-compose-fabric.yml up -d cecbs-api
         
         write_success "Container recreated"
@@ -119,7 +132,7 @@ else
     write_warning "Container does not exist"
     write_step "Creating container with docker-compose..."
     
-    cd /home/guda/GoCBC
+    cd ${GO_CBC_ROOT}
     docker-compose -f docker-compose-fabric.yml up -d cecbs-api
     
     write_success "Container created"

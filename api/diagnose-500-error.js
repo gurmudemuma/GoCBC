@@ -45,7 +45,7 @@ async function diagnose() {
     } else {
       console.error('   ❌ Table exporter_applications DOES NOT EXIST');
       console.error('\n🔧 Fix: Run database migrations:');
-      console.error('   cd /home/guda/GoCBC/api');
+      console.error('   cd api   # from repository root');
       console.error('   npm run migrate\n');
       process.exit(1);
     }
@@ -129,7 +129,7 @@ async function diagnose() {
   } catch (error) {
     console.error(`   ❌ API server NOT responding on port 3001`);
     console.error(`\n🔧 Fix: Start the API server:`);
-    console.error(`   cd /home/guda/GoCBC/api`);
+    console.error('   cd api   # from repository root');
     console.error(`   npm start\n`);
   }
 

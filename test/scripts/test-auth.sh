@@ -1,5 +1,18 @@
 #!/bin/bash
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 echo "=== Testing Authentication ===" > /tmp/auth-test.txt
 echo "" >> /tmp/auth-test.txt
 
@@ -28,6 +41,6 @@ echo "" >> /tmp/auth-test.txt
 
 # Test 4: Check the workflow test script's authentication
 echo "4. How does the workflow script authenticate?" >> /tmp/auth-test.txt
-grep -A 10 "Step 1: Authenticating" /home/guda/GoCBC/continue-workflow-from-existing.sh | head -20 >> /tmp/auth-test.txt
+grep -A 10 "Step 1: Authenticating" ${GO_CBC_ROOT}/continue-workflow-from-existing.sh | head -20 >> /tmp/auth-test.txt
 
 cat /tmp/auth-test.txt

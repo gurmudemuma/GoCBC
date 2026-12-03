@@ -1,4 +1,17 @@
 #!/bin/bash
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 echo "=========================================="
@@ -22,8 +35,8 @@ fi
 
 echo ""
 echo "Step 1: Backing up current configuration..."
-mkdir -p /home/guda/GoCBC/backup-channel-config
-cd /home/guda/GoCBC/blockchain
+mkdir -p ${GO_CBC_ROOT}/backup-channel-config
+cd ${GO_CBC_ROOT}/blockchain
 
 # Check if we have peer CLI tools
 if ! command -v peer &> /dev/null; then
@@ -59,7 +72,7 @@ if [ $? -ne 0 ]; then
     if [[ $REPLY =~ ^[Yy][Ee][Ss]$ ]]; then
         echo ""
         echo "Recreating network..."
-        cd /home/guda/GoCBC
+        cd ${GO_CBC_ROOT}
         ./teardown.sh
         sleep 5
         ./start-all.sh

@@ -3,6 +3,19 @@
 # Manual Step-by-Step Blockchain Fix
 # Each step is clear and can be verified
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 RED='\033[0;31m'
@@ -15,7 +28,7 @@ echo "MANUAL BLOCKCHAIN DEPLOYMENT - STEP BY STEP"
 echo "================================================================"
 echo ""
 
-cd /home/guda/GoCBC
+cd ${GO_CBC_ROOT}
 
 # Step 1: Use the genesis block to bootstrap orderer manually
 echo -e "${BLUE}Step 1: Copy genesis block to orderer${NC}"

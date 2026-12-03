@@ -1,5 +1,18 @@
 #!/bin/bash
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 echo "================================================================================"
 echo "DETAILED CODEBASE VALIDATION REPORT"
 echo "================================================================================"
@@ -13,7 +26,7 @@ check_file_exists() {
     local file="$1"
     local description="$2"
     
-    if [ -f "/home/guda/GoCBC/api/$file" ]; then
+    if [ -f "${GO_CBC_ROOT}/api/$file" ]; then
         echo "✅ PASS: $description exists"
         ((PASSED++))
         return 0
@@ -29,7 +42,7 @@ check_file_contains() {
     local pattern="$2"
     local description="$3"
     
-    if grep -q "$pattern" "/home/guda/GoCBC/api/$file" 2>/dev/null; then
+    if grep -q "$pattern" "${GO_CBC_ROOT}/api/$file" 2>/dev/null; then
         echo "  ✅ Contains: $description"
         ((PASSED++))
         return 0
@@ -44,7 +57,7 @@ check_file_deleted() {
     local file="$1"
     local description="$2"
     
-    if [ ! -f "/home/guda/GoCBC/api/$file" ]; then
+    if [ ! -f "${GO_CBC_ROOT}/api/$file" ]; then
         echo "✅ PASS: $description successfully deleted"
         ((PASSED++))
         return 0
@@ -97,7 +110,7 @@ check_file_contains "src/routes/portals.ts" "/shipping/dashboard" "Shipping dash
 check_file_contains "src/routes/portals.ts" "/exporters/dashboard" "Exporters dashboard"
 check_file_contains "src/routes/portals.ts" "/ecx/dashboard" "ECX dashboard"
 
-PROMISE_COUNT=$(grep -o "Promise.all" "/home/guda/GoCBC/api/src/routes/portals.ts" 2>/dev/null | wc -l)
+PROMISE_COUNT=$(grep -o "Promise.all" "${GO_CBC_ROOT}/api/src/routes/portals.ts" 2>/dev/null | wc -l)
 if [ "$PROMISE_COUNT" -ge 5 ]; then
     echo "  ✅ Found $PROMISE_COUNT Promise.all() calls (parallel queries)"
     ((PASSED++))
@@ -133,8 +146,8 @@ echo ""
 echo "6. FILE ORGANIZATION"
 echo "--------------------------------------------------------------------------------"
 
-if [ -d "/home/guda/GoCBC/api/tests" ]; then
-    TEST_COUNT=$(find "/home/guda/GoCBC/api/tests" -type f | wc -l)
+if [ -d "${GO_CBC_ROOT}/api/tests" ]; then
+    TEST_COUNT=$(find "${GO_CBC_ROOT}/api/tests" -type f | wc -l)
     echo "✅ PASS: tests/ directory exists with $TEST_COUNT files"
     ((PASSED++))
 else
@@ -142,8 +155,8 @@ else
     ((FAILED++))
 fi
 
-if [ -d "/home/guda/GoCBC/api/scripts/database" ]; then
-    DB_COUNT=$(find "/home/guda/GoCBC/api/scripts/database" -type f | wc -l)
+if [ -d "${GO_CBC_ROOT}/api/scripts/database" ]; then
+    DB_COUNT=$(find "${GO_CBC_ROOT}/api/scripts/database" -type f | wc -l)
     echo "✅ PASS: scripts/database/ exists with $DB_COUNT files"
     ((PASSED++))
 else
@@ -151,8 +164,8 @@ else
     ((FAILED++))
 fi
 
-if [ -d "/home/guda/GoCBC/api/scripts/migrations" ]; then
-    MIG_COUNT=$(find "/home/guda/GoCBC/api/scripts/migrations" -type f | wc -l)
+if [ -d "${GO_CBC_ROOT}/api/scripts/migrations" ]; then
+    MIG_COUNT=$(find "${GO_CBC_ROOT}/api/scripts/migrations" -type f | wc -l)
     echo "✅ PASS: scripts/migrations/ exists with $MIG_COUNT files"
     ((PASSED++))
 else
@@ -164,10 +177,10 @@ echo ""
 echo "7. 40% NBE RETENTION POLICY"
 echo "--------------------------------------------------------------------------------"
 
-if grep -q "const retentionAmount = totalAmount \* 0.4" "/home/guda/GoCBC/api/src/services/paymentService.ts" 2>/dev/null; then
+if grep -q "const retentionAmount = totalAmount \* 0.4" "${GO_CBC_ROOT}/api/src/services/paymentService.ts" 2>/dev/null; then
     echo "✅ PASS: 40% retention calculation found"
     ((PASSED++))
-elif grep -q "0.4" "/home/guda/GoCBC/api/src/services/paymentService.ts" 2>/dev/null; then
+elif grep -q "0.4" "${GO_CBC_ROOT}/api/src/services/paymentService.ts" 2>/dev/null; then
     echo "✅ PASS: 40% retention logic present"
     ((PASSED++))
 else
@@ -175,10 +188,10 @@ else
     ((FAILED++))
 fi
 
-if grep -q "const releaseAmount = totalAmount \* 0.6" "/home/guda/GoCBC/api/src/services/paymentService.ts" 2>/dev/null; then
+if grep -q "const releaseAmount = totalAmount \* 0.6" "${GO_CBC_ROOT}/api/src/services/paymentService.ts" 2>/dev/null; then
     echo "✅ PASS: 60% release calculation found"
     ((PASSED++))
-elif grep -q "0.6" "/home/guda/GoCBC/api/src/services/paymentService.ts" 2>/dev/null; then
+elif grep -q "0.6" "${GO_CBC_ROOT}/api/src/services/paymentService.ts" 2>/dev/null; then
     echo "✅ PASS: 60% release logic present"
     ((PASSED++))
 else

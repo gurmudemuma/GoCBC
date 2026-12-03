@@ -3,6 +3,19 @@
 # ARCHIVED LEGACY WORKFLOW TEST: this script uses the retired bank-created
 # payment receipt path. It can mutate a live ledger with obsolete sequence
 # assumptions. See docs/workflows.md for the current flow.
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 if [[ "${RUN_ARCHIVED_LEGACY_WORKFLOW_TEST:-0}" != "1" ]]; then
   echo "Refusing to run archived legacy workflow test. Set RUN_ARCHIVED_LEGACY_WORKFLOW_TEST=1 only to reproduce the old flow against an isolated environment."
   exit 2
@@ -809,7 +822,7 @@ print_success "Payment released to exporter"
 print_header "WORKFLOW VALIDATION"
 
 print_step "Running database validation..."
-bash /home/guda/GoCBC/validate-workflow.sh > /tmp/final_validation.txt 2>&1 || true
+bash ${GO_CBC_ROOT}/validate-workflow.sh > /tmp/final_validation.txt 2>&1 || true
 
 if [ -f /tmp/final_validation.txt ]; then
     cat /tmp/final_validation.txt

@@ -6,6 +6,8 @@
 - Node.js 20+ (`api/`, `ui/`)
 - Go (chaincode builds; bootstrap scripts install toolchain when needed)
 
+**Linux and Windows:** primary automation is bash (`start-all.sh`). See [linux.md](./linux.md) for distro notes, `GO_CBC_ROOT`, and Windows `.bat` wrappers.
+
 ## Start / stop
 
 ```bash

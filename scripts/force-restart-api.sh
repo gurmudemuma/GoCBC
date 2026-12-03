@@ -1,5 +1,18 @@
 #!/bin/bash
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 echo "=== Force Restarting API ===" > /tmp/api-force-restart.txt
 
 # Kill ALL node processes running the API
@@ -14,7 +27,7 @@ ps aux | grep -E "ts-node-dev|api.*server" | grep -v grep >> /tmp/api-force-rest
 
 # Start fresh API
 echo "3. Starting API fresh..." >> /tmp/api-force-restart.txt
-cd /home/guda/GoCBC/api
+cd ${GO_CBC_ROOT}/api
 nohup npm run dev > /tmp/api-new.log 2>&1 &
 API_PID=$!
 echo "API started with PID: $API_PID" >> /tmp/api-force-restart.txt

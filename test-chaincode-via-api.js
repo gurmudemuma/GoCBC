@@ -14,7 +14,7 @@ async function main() {
 
     try {
         // Paths
-        const orgPath = '/home/guda/GoCBC/blockchain/organizations/peerOrganizations/ecta.cecbs.et';
+        const orgPath = path.join(__dirname, 'blockchain/organizations/peerOrganizations/ecta.cecbs.et');
         const certPath = path.join(orgPath, 'users', 'Admin@ecta.cecbs.et', 'msp', 'signcerts', 'Admin@ecta.cecbs.et-cert.pem');
         const keyDir = path.join(orgPath, 'users', 'Admin@ecta.cecbs.et', 'msp', 'keystore');
         const keyFiles = fs.readdirSync(keyDir);

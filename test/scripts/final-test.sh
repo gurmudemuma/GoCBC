@@ -1,5 +1,18 @@
 #!/bin/bash
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 echo "================================================================"
 echo "GOCBC COMPLETE SYSTEM TEST"
 echo "================================================================"
@@ -41,7 +54,7 @@ echo ""
 # 5. Try to start API
 echo "5. API Status:"
 echo "--------------"
-cd /home/guda/GoCBC/api
+cd ${GO_CBC_ROOT}/api
 if [ -f "package.json" ]; then
     echo "API directory found"
     if [ -d "node_modules" ]; then
@@ -60,11 +73,11 @@ echo "SUMMARY"
 echo "================================================================"
 echo ""
 echo "To complete the blockchain setup, run:"
-echo "  cd /home/guda/GoCBC && bash blockchain-full-setup.sh"
+echo "  cd ${GO_CBC_ROOT} && bash blockchain-full-setup.sh"
 echo ""
 echo "To start the API:"
-echo "  cd /home/guda/GoCBC/api && npm run dev"
+echo "  cd ${GO_CBC_ROOT}/api && npm run dev"
 echo ""
 echo "To test workflows:"
-echo "  bash /home/guda/GoCBC/quick-workflow-test.sh"
+echo "  bash ${GO_CBC_ROOT}/quick-workflow-test.sh"
 echo ""

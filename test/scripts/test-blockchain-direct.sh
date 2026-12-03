@@ -1,5 +1,18 @@
 #!/bin/bash
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 echo "================================================================"
 echo "  Direct Blockchain Test (Without Orderer TLS Issues)"
 echo "================================================================"
@@ -82,7 +95,7 @@ if echo "$INVOKE_RESULT" | grep -qE "Chaincode invoke successful|result: status:
     echo "================================================================"
     echo ""
     echo "The issue is with the API's blockchain connection settings."
-    echo "Check: /home/guda/GoCBC/api/src/services/fabricService.ts"
+    echo "Check: ${GO_CBC_ROOT}/api/src/services/fabricService.ts"
   else
     echo "⚠ Contract not found on query"
     echo "$VERIFY_RESULT"

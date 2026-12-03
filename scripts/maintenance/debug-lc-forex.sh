@@ -1,5 +1,18 @@
 #!/bin/bash
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 echo "=== Testing LC and Forex Response Format ===" > /tmp/lc-forex-debug.txt
 echo "" >> /tmp/lc-forex-debug.txt
 
@@ -81,8 +94,8 @@ echo "" >> /tmp/lc-forex-debug.txt
 
 # Check what the workflow script expects
 echo "3. What the workflow script expects..." >> /tmp/lc-forex-debug.txt
-grep -A 5 "LC_ID=\$(echo" /home/guda/GoCBC/continue-workflow-from-existing.sh | head -6 >> /tmp/lc-forex-debug.txt
+grep -A 5 "LC_ID=\$(echo" ${GO_CBC_ROOT}/continue-workflow-from-existing.sh | head -6 >> /tmp/lc-forex-debug.txt
 echo "" >> /tmp/lc-forex-debug.txt
-grep -A 5 "FOREX_ID=\$(echo" /home/guda/GoCBC/continue-workflow-from-existing.sh | head -6 >> /tmp/lc-forex-debug.txt
+grep -A 5 "FOREX_ID=\$(echo" ${GO_CBC_ROOT}/continue-workflow-from-existing.sh | head -6 >> /tmp/lc-forex-debug.txt
 
 cat /tmp/lc-forex-debug.txt

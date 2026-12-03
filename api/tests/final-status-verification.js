@@ -4,8 +4,9 @@
  */
 
 const fs = require('fs');
+const path = require('path');
 
-const SERVICES_DIR = '/home/guda/GoCBC/api/src/services';
+const SERVICES_DIR = path.join(__dirname, '..', '..', 'api/src/services');
 
 console.log('\n🔍 FINAL STATUS VERIFICATION\n');
 console.log('='.repeat(80) + '\n');

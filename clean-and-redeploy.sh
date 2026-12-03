@@ -1,4 +1,17 @@
 #!/bin/bash
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 echo "═══════════════════════════════════════════════════════════════"
@@ -8,7 +21,7 @@ echo ""
 
 # Stop all containers
 echo "1. Stopping all blockchain containers..."
-cd /home/guda/GoCBC
+cd ${GO_CBC_ROOT}
 docker compose -f docker-compose-fabric.yml down
 
 # Remove all persistent data
@@ -83,7 +96,7 @@ echo ""
 echo "10. Now deploying chaincode v1.0 as sequence 1..."
 
 # Deploy using the standard script which will see no existing version and start fresh
-bash /home/guda/GoCBC/deploy-chaincode.sh
+bash ${GO_CBC_ROOT}/deploy-chaincode.sh
 
 echo ""
 echo "═══════════════════════════════════════════════════════════════"

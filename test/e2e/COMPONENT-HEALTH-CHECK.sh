@@ -6,6 +6,19 @@
 # This script verifies all system components are running and healthy
 # ============================================================================
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 # Colors for output
@@ -281,11 +294,11 @@ print_header "COMPONENT 6: FILE SYSTEM"
 print_step "Checking critical directories..."
 
 DIRS=(
-    "/home/guda/GoCBC/api"
-    "/home/guda/GoCBC/blockchain"
-    "/home/guda/GoCBC/chaincodes"
-    "/home/guda/GoCBC/blockchain/organizations"
-    "/home/guda/GoCBC/blockchain/channel-artifacts"
+    "${GO_CBC_ROOT}/api"
+    "${GO_CBC_ROOT}/blockchain"
+    "${GO_CBC_ROOT}/chaincodes"
+    "${GO_CBC_ROOT}/blockchain/organizations"
+    "${GO_CBC_ROOT}/blockchain/channel-artifacts"
 )
 
 for dir in "${DIRS[@]}"; do
@@ -299,10 +312,10 @@ done
 print_step "Checking critical files..."
 
 FILES=(
-    "/home/guda/GoCBC/start-all.sh"
-    "/home/guda/GoCBC/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh"
-    "/home/guda/GoCBC/api/package.json"
-    "/home/guda/GoCBC/chaincodes/coffee/main.go"
+    "${GO_CBC_ROOT}/start-all.sh"
+    "${GO_CBC_ROOT}/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh"
+    "${GO_CBC_ROOT}/api/package.json"
+    "${GO_CBC_ROOT}/chaincodes/coffee/main.go"
 )
 
 for file in "${FILES[@]}"; do

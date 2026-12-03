@@ -5,6 +5,19 @@
 # Verifies that all database migrations are in place for 100% test pass rate
 ################################################################################
 
+# Portable repository root (Linux / macOS / Git Bash)
+if [ -z "${GO_CBC_ROOT:-}" ]; then
+  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  while [ "$_gocbc_here" != "/" ]; do
+    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
+      # shellcheck disable=SC1091
+      . "$_gocbc_here/scripts/lib/repo-root.sh"
+      break
+    fi
+    _gocbc_here="$(dirname "$_gocbc_here")"
+  done
+  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
+fi
 set -e
 
 # Colors
@@ -93,7 +106,7 @@ if [ "$ALL_COLUMNS_OK" = false ]; then
     echo -e "${RED}✗${NC} Some columns are missing!"
     echo ""
     echo "To fix, run migrations manually:"
-    echo "  cd /home/guda/GoCBC"
+    echo "  cd ${GO_CBC_ROOT}"
     echo "  PGPASSWORD=$DB_PASS psql -h $DB_HOST -U $DB_USER -d $DB_NAME -f api/src/migrations/005_add_missing_columns.sql"
     echo ""
     exit 1
@@ -147,7 +160,7 @@ echo "  1. You run: ./start-all.sh"
 echo "  2. You start the API: cd api && node dist/server.js"
 echo ""
 echo "To verify test pass rate after startup:"
-echo "  cd /home/guda/GoCBC && bash test/complete-crud-workflow-test.sh"
+echo "  cd ${GO_CBC_ROOT} && bash test/complete-crud-workflow-test.sh"
 echo ""
 echo "Expected result: 40/40 tests passing (100%)"
 echo ""
