@@ -38,12 +38,15 @@ EXPORTER_ID="EXP-E2E-${TIMESTAMP}"
 CONTRACT_ID="CONTRACT-E2E-${TIMESTAMP}"
 CONTRACT_ID_2="CONTRACT-E2E-${TIMESTAMP}-002"
 SHIPMENT_ID="SHIP-E2E-${TIMESTAMP}"
+SHIPMENT_REJECT_ID="SHIP-E2E-REJECT-${TIMESTAMP}"
 SHIPMENT_ID_PARTIAL=""
+CUSTOMS_REJECT_ID="CUSTOMS-E2E-REJECT-${TIMESTAMP}"
 INSPECTION_ID="INSP-E2E-${TIMESTAMP}"
 CUSTOMS_ID="CUSTOMS-E2E-${TIMESTAMP}"
 # Canonical LC id: created on-ledger when ECTA approves the contract (LC handoff).
 LC_NUMBER="LC-${CONTRACT_ID}"
 LC_NUMBER_2="LC-${CONTRACT_ID_2}"
+LC_AMEND_TARGET=""
 PAYMENT_ID="PAY-${SHIPMENT_ID}"
 EXPORT_PERMIT_NO="PERMIT-${TIMESTAMP}"
 PAYMENT_AMOUNT="425000"
@@ -94,16 +97,61 @@ print_error() {
     exit 1
 }
 
-print_warning() {
-    echo -e "${YELLOW}⚠ WARNING: $1${NC}"
-}
-
-print_info() {
-    echo -e "${YELLOW}ℹ $1${NC}"
-}
-
 print_data() {
     echo -e "${MAGENTA}  → $1${NC}"
+}
+
+json_api_ok() {
+    echo "$1" | jq -e '.success == true' > /dev/null 2>&1
+}
+
+require_api_success() {
+    local label="$1"
+    local body="$2"
+    if json_api_ok "$body"; then
+        print_success "$label"
+        return 0
+    fi
+    echo "$body" | jq '.' 2>/dev/null || echo "$body"
+    print_error "$label"
+}
+
+swift_mt103_advance() {
+    local step="$1"
+    local message_id="$2"
+    local resp
+    resp=$(curl -s -X POST "$API_BASE/swift/messages/$message_id/$step" \
+      -H "Authorization: Bearer $BANK_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{}')
+    if json_api_ok "$resp"; then
+        print_success "MT103 $step completed"
+        return 0
+    fi
+    local err_code
+    err_code=$(echo "$resp" | jq -r '.error.code // empty')
+    local st
+    st=$(curl -s -H "Authorization: Bearer $BANK_TOKEN" "$API_BASE/swift/messages/$message_id" \
+      | jq -r '.data.status // .data.Status // empty' | tr '[:lower:]' '[:upper:]')
+    case "$step" in
+        approve)
+            [[ "$st" != "CREATED" && -n "$st" ]] && { print_success "MT103 already approved ($st)"; return 0; }
+            ;;
+        send)
+            [[ "$st" == "SENT" || "$st" == "RECEIVED" || "$st" == "PROCESSED" || "$st" == "SETTLED" ]] && \
+              { print_success "MT103 already sent ($st)"; return 0; }
+            ;;
+        receive)
+            [[ "$st" == "RECEIVED" || "$st" == "PROCESSED" || "$st" == "SETTLED" ]] && \
+              { print_success "MT103 already received ($st)"; return 0; }
+            ;;
+        process)
+            [[ "$st" == "PROCESSED" || "$st" == "SETTLED" ]] && \
+              { print_success "MT103 already processed ($st)"; return 0; }
+            ;;
+    esac
+    echo "$resp" | jq '.' 2>/dev/null || echo "$resp"
+    print_error "MT103 $step failed (${err_code:-unknown})"
 }
 
 # ============================================================================
@@ -276,22 +324,21 @@ DOC_RESPONSE=$(curl -s -X POST "$API_BASE/documents/upload" \
   -F "documentType=BUSINESS_LICENSE" \
   -F "entityType=EXPORTER_APPLICATION" \
   -F "entityId=$APPLICANT_DB_ID")
-DOC_ID_1=$(echo $DOC_RESPONSE | jq -r '.data.documentId // .documentId // empty')
-if [ -n "$DOC_ID_1" ]; then
-    print_success "Business license uploaded: $DOC_ID_1"
-    
-    # Test document retrieval
-    print_step "2a. Verifying document was uploaded..."
-    DOC_CHECK=$(curl -s -X GET "$API_BASE/documents/$DOC_ID_1" \
-      -H "Authorization: Bearer $ECTA_TOKEN")
-    if echo "$DOC_CHECK" | jq -e '.success' > /dev/null 2>&1; then
-        print_success "Document retrieved successfully"
-    else
-        print_warning "Document GET endpoint may not return 'success' field - continuing"
-    fi
-else
-    print_warning "Document upload failed - continuing without document"
+DOC_ID_1=$(echo "$DOC_RESPONSE" | jq -r '.data.documentId // .data.documentID // empty')
+if [ -z "$DOC_ID_1" ]; then
     echo "$DOC_RESPONSE" | jq '.' 2>/dev/null || echo "$DOC_RESPONSE"
+    print_error "Business license upload failed"
+fi
+print_success "Business license uploaded: $DOC_ID_1"
+
+print_step "2a. Retrieving uploaded document..."
+DOC_CHECK=$(curl -s -X GET "$API_BASE/documents/$DOC_ID_1" \
+  -H "Authorization: Bearer $ECTA_TOKEN")
+if echo "$DOC_CHECK" | jq -e '.data.documentId // .data.documentID // .data' > /dev/null 2>&1; then
+    print_success "Document retrieved by ID"
+else
+    echo "$DOC_CHECK" | jq '.' 2>/dev/null || echo "$DOC_CHECK"
+    print_error "Document retrieval failed"
 fi
 
 print_step "3. Approving exporter application..."
@@ -365,11 +412,11 @@ APP2_EMAIL="reject@test-${TIMESTAMP}.com"
 APP2_USERNAME=$(echo "$APP2_RESPONSE" | jq -r '.data.credentials.username // empty')
 APP2_TEMP_PASSWORD=$(echo "$APP2_RESPONSE" | jq -r '.data.credentials.tempPassword // empty')
 APP2_DB_ID=""
-if [ -n "$APP2_ID" ]; then
-    print_success "Second application created: $APP2_ID"
-else
-    print_warning "Second application creation failed (continuing)"
+if [ -z "$APP2_ID" ]; then
+    echo "$APP2_RESPONSE" | jq '.' 2>/dev/null || echo "$APP2_RESPONSE"
+    print_error "Second exporter application creation failed"
 fi
+print_success "Second application created: $APP2_ID"
 
 if [ -n "$APP2_ID" ]; then
     print_step "2. Rejecting exporter application (ECTA)..."
@@ -410,10 +457,10 @@ if [ -n "$APP2_ID" ]; then
     APP2_STATUS=$(curl -s -X GET "$API_BASE/auth/applicant/status" \
       -H "Authorization: Bearer $APP2_TOKEN")
     if [ "$(echo "$APP2_STATUS" | jq -r '.data.status // .data.application.status // empty')" != "rejected" ]; then
-        print_warning "Applicant status endpoint did not return rejected (continuing)"
-    else
-        print_success "Applicant status: rejected"
+        echo "$APP2_STATUS" | jq '.' 2>/dev/null || echo "$APP2_STATUS"
+        print_error "Applicant status should be rejected"
     fi
+    print_success "Applicant status: rejected"
 
     print_step "4. Resubmitting application (applicant updates + pending)..."
     RESUBMIT_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications/$APP2_ID/resubmit" \
@@ -562,7 +609,7 @@ CONTRACT2_RESPONSE=$(curl -s -X POST "$API_BASE/contracts" \
     \"quantity\": 30000,
     \"pricePerKg\": 9.00,
     \"totalValue\": 270000,
-    \"currency\": \"EUR\",
+    \"currency\": \"USD\",
     \"deliveryDate\": \"2027-02-01\",
     \"icoNumber\": \"ICO2-${TIMESTAMP}\",
     \"eudrRequired\": true,
@@ -604,7 +651,7 @@ Required change: Provide the buyer's full registered legal name matching the com
         \"quantity\": 30000,
         \"pricePerKg\": 9.00,
         \"totalValue\": 270000,
-        \"currency\": \"EUR\",
+        \"currency\": \"USD\",
         \"deliveryDate\": \"2027-02-01\",
         \"icoNumber\": \"ICO2-${TIMESTAMP}\",
         \"eudrRequired\": true,
@@ -625,19 +672,25 @@ Required change: Provide the buyer's full registered legal name matching the com
     if echo "$CONTRACT2_APPROVAL" | jq -e '.success // .data.success' > /dev/null 2>&1; then
         print_success "Corrected second contract approved"
         CONTRACT_ID_2="$CONTRACT_ID_2_RESUB"
+        LC_AMEND_TARGET=$(echo "$CONTRACT2_APPROVAL" | jq -r '.data.lcHandoff.lcId // empty')
+        if [ -z "$LC_AMEND_TARGET" ] || [ "$LC_AMEND_TARGET" = "null" ]; then
+            LC_AMEND_TARGET="LC-${CONTRACT_ID_2_RESUB}"
+        fi
+        LC_NUMBER_2="$LC_AMEND_TARGET"
     else
         print_error "Corrected contract approval failed"
         echo "$CONTRACT2_APPROVAL" | jq '.'
         exit 1
     fi
 else
-    print_warning "Second contract creation failed (continuing with first contract)"
+    echo "$CONTRACT2_RESPONSE" | jq '.' 2>/dev/null || echo "$CONTRACT2_RESPONSE"
+    print_error "Second contract creation failed"
 fi
 
 # Upload UCP-style documents required before a bank can approve the LC.
 upload_lc_approval_documents() {
   local types="CONTRACT_SIGNED PROFORMA_INVOICE CERTIFICATE_OF_ORIGIN PURCHASE_ORDER QUALITY_CERTIFICATE"
-  print_step "3b. Uploading LC approval documents for contract $CONTRACT_ID..."
+  print_step "5. Uploading LC approval documents for contract $CONTRACT_ID..."
   if [ ! -f /tmp/business_license.png ]; then
     echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/business_license.png
   fi
@@ -662,7 +715,7 @@ upload_lc_approval_documents
 # ============================================================================
 # STAGE 4: LC LIFECYCLE WITH AMENDMENTS & DISCREPANCIES
 # ============================================================================
-print_header "STAGE 4: LC LIFECYCLE WITH AMENDMENTS & DISCREPANCIES"
+print_header "STAGE 4: LC LIFECYCLE (APPROVE AND ISSUE)"
 
 print_step "1. Verifying LC from contract approval (no manual /lc/request)..."
 LC_READ=$(curl -s -H "Authorization: Bearer $BANK_TOKEN" "$API_BASE/banking/lc/$LC_NUMBER")
@@ -703,59 +756,10 @@ else
     exit 1
 fi
 
-print_step "4. Testing LC amendment (extend expiry)..."
-LC_AMENDMENT=$(curl -s -X POST "$API_BASE/banking/lc/$LC_NUMBER/amend" \
-  -H "Authorization: Bearer $BANK_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"amendmentType\": \"EXTEND_EXPIRY\",
-    \"newExpiryDate\": \"2029-12-31\",
-    \"reason\": \"Requested by beneficiary due to shipping delay\"
-  }")
-if echo "$LC_AMENDMENT" | jq -e '.success' > /dev/null 2>&1; then
-    print_success "LC amendment processed"
-else
-    print_warning "LC amendment: endpoint exists but may need specific amendment workflow"
-fi
-
-print_step "5. Examining LC documents (simulating discrepancy)..."
-LC_DOC_EXAM=$(curl -s -X POST "$API_BASE/banking/lc/$LC_NUMBER/examine-documents" \
-  -H "Authorization: Bearer $BANK_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"documentList\": [
-      {\"documentType\": \"BILL_OF_LADING\", \"documentId\": \"BL-${TIMESTAMP}\", \"compliant\": true},
-      {\"documentType\": \"COMMERCIAL_INVOICE\", \"documentId\": \"INV-${TIMESTAMP}\", \"compliant\": false, \"discrepancy\": \"Amount mismatch\"},
-      {\"documentType\": \"CERTIFICATE_OF_ORIGIN\", \"documentId\": \"COO-${TIMESTAMP}\", \"compliant\": true}
-    ],
-    \"examinedBy\": \"Document Officer\",
-    \"examinationDate\": \"2026-11-04\"
-  }")
-if echo "$LC_DOC_EXAM" | jq -e '.success' > /dev/null 2>&1; then
-    print_success "LC documents examined (discrepancy found)"
-else
-    print_warning "LC document examination: endpoint exists but may need documents to be uploaded first"
-fi
-
-print_step "6. Handling LC discrepancy..."
-print_info "Note: Discrepancy handling is integrated into document examination workflow"
-
-print_step "7. Testing LC document rejection workflow..."
-print_info "Note: Skipping actual rejection to keep LC valid for payment stage"
-# Commenting out LC document rejection as it sets LC status to EXPIRED
-# LC_DOC_REJECT=$(curl -s -X POST "$API_BASE/banking/lc/$LC_NUMBER/documents/reject" \
-#   -H "Authorization: Bearer $BANK_TOKEN" \
-#   -H "Content-Type: application/json" \
-#   -d "{
-#     \"rejectionReason\": \"Invoice amount discrepancy - please correct and resubmit\",
-#     \"rejectedDocuments\": [\"COMMERCIAL_INVOICE\"]
-#   }")
-# Note: Rejecting LC documents sets status to EXPIRED, which blocks payment in Stage 12
-
 # ============================================================================
-# STAGE 5: FOREX ALLOCATION & REPATRIATION
+# STAGE 5: FOREX ALLOCATION (THEN LC AMENDMENT)
 # ============================================================================
-print_header "STAGE 5: FOREX ALLOCATION & REPATRIATION"
+print_header "STAGE 5: FOREX ALLOCATION AND SECONDARY LC AMENDMENT"
 
 print_step "1. Confirming forex request from LC issuance..."
 FOREX_ID="FOREX_${LC_NUMBER}_REQUEST"
@@ -768,17 +772,15 @@ else
     exit 1
 fi
 
-print_info "Waiting 3s for forex request to propagate..."
 sleep 3
 
 NBE_RATE_JSON=$(curl -s -H "Authorization: Bearer $NBE_TOKEN" "$API_BASE/forex/rates/USD/current")
 NBE_EXCHANGE_RATE=$(echo "$NBE_RATE_JSON" | jq -r '.data.midRate // .data.MidRate // .data.rate // empty')
 if [ -z "$NBE_EXCHANGE_RATE" ] || [ "$NBE_EXCHANGE_RATE" = "null" ]; then
-    print_error "Could not read active NBE USD exchange rate from the ledger (run scripts/set-nbe-initial-data.sh)"
+    print_error "Could not read active NBE USD exchange rate (run scripts/set-nbe-initial-data.sh)"
 fi
-print_info "Using ledger NBE USD mid rate: ${NBE_EXCHANGE_RATE} ETB"
 
-print_step "2. Allocating forex (NBE)..."
+print_step "2. Allocating forex at NBE mid rate ${NBE_EXCHANGE_RATE} ETB..."
 FOREX_ALLOC=$(curl -s -X POST "$API_BASE/forex/allocate" \
   -H "Authorization: Bearer $NBE_TOKEN" \
   -H "Content-Type: application/json" \
@@ -791,36 +793,64 @@ FOREX_ALLOC=$(curl -s -X POST "$API_BASE/forex/allocate" \
     \"officer\": \"nbe_admin\",
     \"approvalRef\": \"NBE-ALLOC-${TIMESTAMP}\"
   }")
-if echo "$FOREX_ALLOC" | jq -e '.success // .data.success' > /dev/null 2>&1; then
-    print_success "Forex allocated"
-else
-    print_error "Forex allocation failed"
-    exit 1
+require_api_success "Forex allocated" "$FOREX_ALLOC"
+
+print_step "3. Bank approves and issues secondary LC (amendment test LC)..."
+if [ -z "$LC_AMEND_TARGET" ]; then
+    print_error "Secondary LC id missing — corrected contract approval must expose LC handoff"
 fi
+for doc_type in CONTRACT_SIGNED PROFORMA_INVOICE CERTIFICATE_OF_ORIGIN PURCHASE_ORDER QUALITY_CERTIFICATE; do
+    UP2=$(curl -s -X POST "$API_BASE/documents/upload" \
+      -H "Authorization: Bearer $ECTA_TOKEN" \
+      -F "file=@/tmp/business_license.png" \
+      -F "documentType=$doc_type" \
+      -F "entityType=CONTRACT" \
+      -F "entityId=$CONTRACT_ID_2")
+    require_api_success "Uploaded $doc_type for secondary contract LC" "$UP2"
+done
+LC2_DOCS=$(curl -s -H "Authorization: Bearer $BANK_TOKEN" "$API_BASE/banking/lc/$LC_AMEND_TARGET")
+LC2_STATUS=$(echo "$LC2_DOCS" | jq -r '(.data.status // .data.Status // "REQUESTED")' | tr '[:lower:]' '[:upper:]')
+if [ "$LC2_STATUS" = "REQUESTED" ]; then
+    LC2_APPROVE=$(curl -s -X POST "$API_BASE/banking/lc/$LC_AMEND_TARGET/approve" \
+      -H "Authorization: Bearer $BANK_TOKEN" -H "Content-Type: application/json" -d '{"comments":"Secondary LC for amendment test"}')
+    require_api_success "Secondary LC approved" "$LC2_APPROVE"
+    LC2_ISSUE=$(curl -s -X POST "$API_BASE/banking/lc/$LC_AMEND_TARGET/issue" \
+      -H "Authorization: Bearer $BANK_TOKEN" -H "Content-Type: application/json" \
+      -d '{"issuanceDate":"2026-11-04","terms":"E2E secondary LC — no forex allocation on this LC"}')
+    if json_api_ok "$LC2_ISSUE" || [ "$(echo "$LC2_ISSUE" | jq -r '.data.status // empty' | tr '[:lower:]' '[:upper:]')" = "ISSUED" ]; then
+        print_success "Secondary LC issued"
+    else
+        echo "$LC2_ISSUE" | jq '.'
+        print_error "Secondary LC issue failed"
+    fi
+fi
+
+print_step "4. Amending secondary LC expiry (payment LC stays ISSUED/FOREX_ALLOCATED)..."
+LC_AMENDMENT=$(curl -s -X POST "$API_BASE/banking/lc/$LC_AMEND_TARGET/amend" \
+  -H "Authorization: Bearer $BANK_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"amendmentReason\": \"Beneficiary requested extension on secondary LC (E2E)\",
+    \"newExpiryDate\": \"2029-12-31\"
+  }")
+require_api_success "Secondary LC amendment recorded" "$LC_AMENDMENT"
 
 sleep 5
 
-# NOTE: removed-unverifiable: POST /repatriation does not exist (no POST /
-# in api/src/routes/repatriation.ts). The real create is
-# POST /repatriation/initiate (repatriation.ts:199), but it requires a
-# paymentId and no payment exists in this script's flow before this stage
-# (payment initiate is Stage 12), so no real id can be supplied. The
-# dependent verify step (POST /repatriation/:id/verify) was deleted with it.
-
-print_step "5. Testing forex rejection workflow..."
-print_info "Note: Forex rejection is only possible before allocation (expected behavior)"
-
 # ============================================================================
-# STAGE 6: SWIFT MESSAGE WORKFLOWS
+# STAGE 6: SWIFT (MT700 LIFECYCLE + REJECT ON DISPOSABLE MESSAGE)
 # ============================================================================
-print_header "STAGE 6: SWIFT MESSAGE WORKFLOWS"
+print_header "STAGE 6: SWIFT MT700 (CREATE, APPROVE, SEND, REJECT TEST)"
 
-print_step "1. Generating MT700 (LC Issuance) message..."
+SWIFT_MT700_ID="MT700-${TIMESTAMP}"
+SWIFT_MT700_REJECT_ID="MT700-REJ-${TIMESTAMP}"
+
+print_step "1. Create MT700 for payment LC..."
 SWIFT_MT700=$(curl -s -X POST "$API_BASE/swift/messages/mt700" \
   -H "Authorization: Bearer $BANK_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
-    \"messageID\": \"MT700-${TIMESTAMP}\",
+    \"messageID\": \"$SWIFT_MT700_ID\",
     \"lcID\": \"$LC_NUMBER\",
     \"swiftReference\": \"$SWIFT_REF\",
     \"senderBIC\": \"CBETETAA\",
@@ -829,72 +859,51 @@ SWIFT_MT700=$(curl -s -X POST "$API_BASE/swift/messages/mt700" \
     \"beneficiary\": \"$COMPANY_NAME\",
     \"amount\": 425000,
     \"currency\": \"USD\",
-    \"expiryDate\": \"2028-12-31\"
+    \"expiryDate\": \"2029-12-31\"
   }")
-SWIFT_MESSAGE_ID=$(echo $SWIFT_MT700 | jq -r '.data.messageID // .messageID // empty')
-if [ -n "$SWIFT_MESSAGE_ID" ]; then
-    print_success "MT700 message generated: $SWIFT_MESSAGE_ID"
-else
-    print_warning "SWIFT MT700: endpoint exists but may need blockchain connectivity"
-fi
+require_api_success "MT700 created ($SWIFT_MT700_ID)" "$SWIFT_MT700"
 
-print_step "2. Sending SWIFT message..."
-if [ -n "$SWIFT_MESSAGE_ID" ]; then
-    SWIFT_SEND=$(curl -s -X POST "$API_BASE/swift/messages/$SWIFT_MESSAGE_ID/send" \
-      -H "Authorization: Bearer $BANK_TOKEN" \
-      -H "Content-Type: application/json" \
-      -d '{"sendDate":"2026-11-04"}')
-    if echo "$SWIFT_SEND" | jq -e '.success // .data.success' > /dev/null 2>&1; then
-        print_success "SWIFT message sent"
-    else
-        print_warning "SWIFT send endpoint may not exist"
-    fi
-fi
+print_step "2. Approve and send MT700 (manual transport)..."
+SWIFT_MT700_APPROVE=$(curl -s -X POST "$API_BASE/swift/messages/$SWIFT_MT700_ID/approve" \
+  -H "Authorization: Bearer $BANK_TOKEN" -H "Content-Type: application/json" -d '{}')
+require_api_success "MT700 approved" "$SWIFT_MT700_APPROVE"
+SWIFT_MT700_SEND=$(curl -s -X POST "$API_BASE/swift/messages/$SWIFT_MT700_ID/send" \
+  -H "Authorization: Bearer $BANK_TOKEN" -H "Content-Type: application/json" -d '{}')
+require_api_success "MT700 sent on ledger" "$SWIFT_MT700_SEND"
 
-print_step "3. Generating MT103 (Payment) message..."
-SWIFT_MT103=$(curl -s -X POST "$API_BASE/swift/messages/mt103" \
+print_step "3. Disposable MT700 for reject workflow (does not touch payment LC)..."
+SWIFT_MT700_B=$(curl -s -X POST "$API_BASE/swift/messages/mt700" \
   -H "Authorization: Bearer $BANK_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
-    \"messageID\": \"MT103-${TIMESTAMP}\",
-    \"swiftReference\": \"${SWIFT_REF}-PAY\",
-    \"senderBIC\": \"DEUTDEFF\",
-    \"receiverBIC\": \"CBETETAA\",
-    \"paymentID\": \"$PAYMENT_ID\",
-    \"beneficiary\": \"$COMPANY_NAME\",
-    \"beneficiaryAccount\": \"$BANK_ACCOUNT_NUMBER\",
-    \"amount\": 425000,
-    \"currency\": \"USD\"
+    \"messageID\": \"$SWIFT_MT700_REJECT_ID\",
+    \"lcID\": \"$LC_NUMBER\",
+    \"swiftReference\": \"${SWIFT_REF}-REJ\",
+    \"senderBIC\": \"CBETETAA\",
+    \"receiverBIC\": \"DEUTDEFF\",
+    \"applicant\": \"Reject workflow test\",
+    \"beneficiary\": \"Test Beneficiary\",
+    \"amount\": 1,
+    \"currency\": \"USD\",
+    \"expiryDate\": \"2029-12-31\"
   }")
-SWIFT_MT103_ID=$(echo $SWIFT_MT103 | jq -r '.data.messageID // .messageID // empty')
-if [ -n "$SWIFT_MT103_ID" ]; then
-    print_success "MT103 message generated: $SWIFT_MT103_ID"
-else
-    print_warning "SWIFT MT103: endpoint exists but may need blockchain connectivity"
-fi
+require_api_success "Disposable MT700 created" "$SWIFT_MT700_B"
+SWIFT_REJECT=$(curl -s -X POST "$API_BASE/swift/messages/$SWIFT_MT700_REJECT_ID/reject" \
+  -H "Authorization: Bearer $BANK_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"reason":"E2E reject workflow — malformed beneficiary field in test FIN","errorCode":"G99"}')
+require_api_success "SWIFT message rejected ($SWIFT_MT700_REJECT_ID)" "$SWIFT_REJECT"
 
-print_step "4. Testing SWIFT message rejection..."
-if [ -n "$SWIFT_MESSAGE_ID" ]; then
-    SWIFT_REJECT=$(curl -s -X POST "$API_BASE/swift/messages/$SWIFT_MESSAGE_ID/reject" \
-      -H "Authorization: Bearer $BANK_TOKEN" \
-      -H "Content-Type: application/json" \
-      -d '{"rejectionReason":"Testing rejection workflow"}')
-    if echo "$SWIFT_REJECT" | jq -e '.success // .data' > /dev/null 2>&1; then
-        print_success "SWIFT rejection endpoint tested"
-    else
-        print_warning "SWIFT rejection endpoint may not exist"
-    fi
-fi
-
-print_step "5. Retrieving SWIFT messages (NBE monitoring)..."
-SWIFT_LIST=$(curl -s -X GET "$API_BASE/swift/messages?status=ALL" \
+print_step "4. List SWIFT messages linked to payment LC..."
+SWIFT_LIST=$(curl -s -G "$API_BASE/swift/messages" \
+  --data-urlencode "lcId=$LC_NUMBER" \
   -H "Authorization: Bearer $NBE_TOKEN")
-if echo "$SWIFT_LIST" | jq -e '.data // .messages' > /dev/null 2>&1; then
-    MSG_COUNT=$(echo "$SWIFT_LIST" | jq '.data | length // .messages | length // 0')
-    print_success "SWIFT messages retrieved: $MSG_COUNT messages"
-else
-    print_warning "SWIFT list endpoint may not be available"
+if ! echo "$SWIFT_LIST" | jq -e '.success == true and (.data | type) == "array" and (.data | length) >= 1' > /dev/null 2>&1; then
+    echo "$SWIFT_LIST" | jq '.' 2>/dev/null || echo "$SWIFT_LIST"
+    print_error "NBE SWIFT list for LC returned no messages"
 fi
+MSG_COUNT=$(echo "$SWIFT_LIST" | jq '.data | length')
+print_success "SWIFT messages for $LC_NUMBER: $MSG_COUNT"
 
 # ============================================================================
 # STAGE 7: SHIPMENT WITH DOCUMENT MANAGEMENT
@@ -929,6 +938,28 @@ else
     exit 1
 fi
 
+print_step "1b. Auxiliary shipment for customs rejection test..."
+SHIP_REJECT_RESP=$(curl -s -X POST "$API_BASE/shipments" \
+  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"shipmentID\": \"$SHIPMENT_REJECT_ID\",
+    \"contractID\": \"$CONTRACT_ID\",
+    \"exporterID\": \"$EXPORTER_ID\",
+    \"buyerID\": \"$BUYER_ID\",
+    \"quantity\": 1000,
+    \"origin\": \"Sidama\",
+    \"destination\": \"Test Port\",
+    \"coffeeType\": \"Arabica\",
+    \"grade\": \"Grade 2\",
+    \"channel\": \"coffeechannel\",
+    \"forexRate\": ${NBE_EXCHANGE_RATE},
+    \"valueUSD\": 10000,
+    \"eudrCompliant\": false,
+    \"icoNumber\": \"ICO-REJ-${TIMESTAMP}\"
+  }")
+require_api_success "Auxiliary shipment created ($SHIPMENT_REJECT_ID)" "$SHIP_REJECT_RESP"
+
 print_step "2. Uploading Bill of Lading..."
 # Create PNG file for Bill of Lading
 echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/bill_of_lading.png
@@ -938,12 +969,9 @@ BL_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
   -F "documentType=BILL_OF_LADING" \
   -F "entityType=SHIPMENT" \
   -F "entityId=$SHIPMENT_ID")
-BL_DOC_ID=$(echo $BL_DOC | jq -r '.data.documentId // .documentId // empty')
-if [ -n "$BL_DOC_ID" ]; then
-    print_success "Bill of Lading uploaded: $BL_DOC_ID"
-else
-    print_warning "Bill of Lading upload may have failed"
-fi
+BL_DOC_ID=$(echo "$BL_DOC" | jq -r '.data.documentId // .data.documentID // empty')
+if [ -z "$BL_DOC_ID" ]; then echo "$BL_DOC" | jq '.'; print_error "Bill of Lading upload failed"; fi
+print_success "Bill of Lading uploaded: $BL_DOC_ID"
 
 print_step "3. Uploading Commercial Invoice..."
 # Create PNG file for Commercial Invoice
@@ -954,12 +982,9 @@ INV_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
   -F "documentType=COMMERCIAL_INVOICE" \
   -F "entityType=SHIPMENT" \
   -F "entityId=$SHIPMENT_ID")
-INV_DOC_ID=$(echo $INV_DOC | jq -r '.data.documentId // .documentId // empty')
-if [ -n "$INV_DOC_ID" ]; then
-    print_success "Commercial Invoice uploaded: $INV_DOC_ID"
-else
-    print_warning "Commercial Invoice upload may have failed"
-fi
+INV_DOC_ID=$(echo "$INV_DOC" | jq -r '.data.documentId // .data.documentID // empty')
+if [ -z "$INV_DOC_ID" ]; then echo "$INV_DOC" | jq '.'; print_error "Commercial Invoice upload failed"; fi
+print_success "Commercial Invoice uploaded: $INV_DOC_ID"
 
 print_step "4. Uploading Certificate of Origin..."
 # Create PNG file for Certificate of Origin
@@ -970,12 +995,9 @@ COO_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
   -F "documentType=CERTIFICATE_OF_ORIGIN" \
   -F "entityType=SHIPMENT" \
   -F "entityId=$SHIPMENT_ID")
-COO_DOC_ID=$(echo $COO_DOC | jq -r '.data.documentId // .documentId // empty')
-if [ -n "$COO_DOC_ID" ]; then
-    print_success "Certificate of Origin uploaded: $COO_DOC_ID"
-else
-    print_warning "Certificate of Origin upload may have failed"
-fi
+COO_DOC_ID=$(echo "$COO_DOC" | jq -r '.data.documentId // .data.documentID // empty')
+if [ -z "$COO_DOC_ID" ]; then echo "$COO_DOC" | jq '.'; print_error "Certificate of Origin upload failed"; fi
+print_success "Certificate of Origin uploaded: $COO_DOC_ID"
 
 print_step "4a. Uploading Insurance Certificate..."
 echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/insurance.png
@@ -985,12 +1007,9 @@ INS_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
   -F "documentType=INSURANCE_CERTIFICATE" \
   -F "entityType=SHIPMENT" \
   -F "entityId=$SHIPMENT_ID")
-INS_DOC_ID=$(echo $INS_DOC | jq -r '.data.documentId // .documentId // empty')
-if [ -n "$INS_DOC_ID" ]; then
-    print_success "Insurance Certificate uploaded: $INS_DOC_ID"
-else
-    print_warning "Insurance Certificate upload may have failed"
-fi
+INS_DOC_ID=$(echo "$INS_DOC" | jq -r '.data.documentId // .data.documentID // empty')
+if [ -z "$INS_DOC_ID" ]; then echo "$INS_DOC" | jq '.'; print_error "Insurance Certificate upload failed"; fi
+print_success "Insurance Certificate uploaded: $INS_DOC_ID"
 
 print_step "4b. Uploading Phytosanitary Certificate..."
 echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/phyto.png
@@ -1000,12 +1019,9 @@ PHYTO_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
   -F "documentType=PHYTOSANITARY_CERTIFICATE" \
   -F "entityType=SHIPMENT" \
   -F "entityId=$SHIPMENT_ID")
-PHYTO_DOC_ID=$(echo $PHYTO_DOC | jq -r '.data.documentId // .documentId // empty')
-if [ -n "$PHYTO_DOC_ID" ]; then
-    print_success "Phytosanitary Certificate uploaded: $PHYTO_DOC_ID"
-else
-    print_warning "Phytosanitary Certificate upload may have failed"
-fi
+PHYTO_DOC_ID=$(echo "$PHYTO_DOC" | jq -r '.data.documentId // .data.documentID // empty')
+if [ -z "$PHYTO_DOC_ID" ]; then echo "$PHYTO_DOC" | jq '.'; print_error "Phytosanitary Certificate upload failed"; fi
+print_success "Phytosanitary Certificate uploaded: $PHYTO_DOC_ID"
 
 print_step "4c. Uploading Packing List..."
 echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/packing_list.png
@@ -1015,115 +1031,71 @@ PACK_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
   -F "documentType=PACKING_LIST" \
   -F "entityType=SHIPMENT" \
   -F "entityId=$SHIPMENT_ID")
-PACK_DOC_ID=$(echo $PACK_DOC | jq -r '.data.documentId // .documentId // empty')
-if [ -n "$PACK_DOC_ID" ]; then
-    print_success "Packing List uploaded: $PACK_DOC_ID"
-else
-    print_warning "Packing List upload may have failed"
-fi
+PACK_DOC_ID=$(echo "$PACK_DOC" | jq -r '.data.documentId // .data.documentID // empty')
+if [ -z "$PACK_DOC_ID" ]; then echo "$PACK_DOC" | jq '.'; print_error "Packing List upload failed"; fi
+print_success "Packing List uploaded: $PACK_DOC_ID"
 
-if [ -n "$INV_DOC_ID" ]; then
-    print_step "5. Verifying shipment document (ECTA /verify)..."
-    DOC_VERIFY=$(curl -s -X POST "$API_BASE/documents/$INV_DOC_ID/verify" \
-      -H "Authorization: Bearer $ECTA_TOKEN" \
-      -H "Content-Type: application/json" \
-      -d '{"verified": true, "remarks": "Commercial invoice verified for export"}')
-    if echo "$DOC_VERIFY" | jq -e '.success' > /dev/null 2>&1; then
-        print_success "Commercial invoice verified on ledger"
-    else
-        print_step "5b. Fallback verify via sign (VERIFY)..."
-        DOC_VERIFY=$(curl -s -X POST "$API_BASE/documents/$INV_DOC_ID/sign" \
-          -H "Authorization: Bearer $ECTA_TOKEN" \
-          -H "Content-Type: application/json" \
-          -d '{"signatureType":"VERIFY","remarks":"Commercial invoice verified"}')
-        if echo "$DOC_VERIFY" | jq -e '.success' > /dev/null 2>&1; then
-            print_success "Commercial invoice verified (sign fallback)"
-        else
-            print_warning "Document verification: ledger or file path may block /verify"
-        fi
-    fi
-fi
+print_step "5. Verifying commercial invoice (ECTA /verify)..."
+DOC_VERIFY=$(curl -s -X POST "$API_BASE/documents/$INV_DOC_ID/verify" \
+  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"verified": true, "remarks": "Commercial invoice verified for export"}')
+require_api_success "Commercial invoice verified on ledger" "$DOC_VERIFY"
 
-if [ -n "$COO_DOC_ID" ]; then
-    print_step "6. Rejecting shipment document (ECTA /verify verified=false)..."
-    DOC_REJECT=$(curl -s -X POST "$API_BASE/documents/$COO_DOC_ID/verify" \
-      -H "Authorization: Bearer $ECTA_TOKEN" \
-      -H "Content-Type: application/json" \
-      -d '{"verified": false, "remarks": "Certificate of origin missing exporter seal — re-upload required"}')
-    if echo "$DOC_REJECT" | jq -e '.success' > /dev/null 2>&1; then
-        print_success "Certificate of origin rejected on ledger"
-    else
-        DOC_REJECT=$(curl -s -X POST "$API_BASE/documents/$COO_DOC_ID/sign" \
-          -H "Authorization: Bearer $ECTA_TOKEN" \
-          -H "Content-Type: application/json" \
-          -d '{"signatureType":"REJECT","remarks":"COO rejected for resubmission test"}')
-        if echo "$DOC_REJECT" | jq -e '.success' > /dev/null 2>&1; then
-            print_success "Certificate of origin rejected (sign fallback)"
-        else
-            print_warning "Document rejection workflow inconclusive (non-blocking for payment path)"
-        fi
-    fi
+print_step "6. Rejecting certificate of origin (ECTA /verify verified=false)..."
+DOC_REJECT=$(curl -s -X POST "$API_BASE/documents/$COO_DOC_ID/verify" \
+  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"verified": false, "remarks": "Certificate of origin missing exporter seal — re-upload required"}')
+require_api_success "Certificate of origin rejected on ledger" "$DOC_REJECT"
 
-    print_step "6b. Re-uploading corrected COO (exporter)..."
-    echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/coo_corrected.png
-    COO_RESUB=$(curl -s -X POST "$API_BASE/documents/upload" \
-      -H "Authorization: Bearer $EXPORTER_TOKEN" \
-      -F "file=@/tmp/coo_corrected.png" \
-      -F "documentType=CERTIFICATE_OF_ORIGIN" \
-      -F "entityType=SHIPMENT" \
-      -F "entityId=$SHIPMENT_ID")
-    if [ -n "$(echo "$COO_RESUB" | jq -r '.data.documentId // .data.documentID // empty')" ]; then
-        COO_DOC_ID=$(echo "$COO_RESUB" | jq -r '.data.documentId // .data.documentID // empty')
-        print_success "Corrected COO re-uploaded: $COO_DOC_ID"
-    else
-        print_warning "COO re-upload failed (non-blocking)"
-    fi
-fi
+print_step "7. Re-uploading corrected certificate of origin (exporter)..."
+echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/coo_corrected.png
+COO_RESUB=$(curl -s -X POST "$API_BASE/documents/upload" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
+  -F "file=@/tmp/coo_corrected.png" \
+  -F "documentType=CERTIFICATE_OF_ORIGIN" \
+  -F "entityType=SHIPMENT" \
+  -F "entityId=$SHIPMENT_ID")
+COO_DOC_ID=$(echo "$COO_RESUB" | jq -r '.data.documentId // .data.documentID // empty')
+if [ -z "$COO_DOC_ID" ]; then echo "$COO_RESUB" | jq '.'; print_error "Corrected COO upload failed"; fi
+print_success "Corrected COO re-uploaded: $COO_DOC_ID"
 
 # ============================================================================
 # STAGE 8: DOCUMENT SIGNING WORKFLOW
 # ============================================================================
 print_header "STAGE 8: DOCUMENT SIGNING WORKFLOW"
 
-if [ -n "$BL_DOC_ID" ]; then
-    print_step "1. Signing Bill of Lading (ECTA)..."
-    BL_SIGN=$(curl -s -X POST "$API_BASE/documents/$BL_DOC_ID/sign" \
-      -H "Authorization: Bearer $ECTA_TOKEN" \
-      -H "Content-Type: application/json" \
-      -d "{
-        \"signatureType\": \"APPROVE\",
-        \"remarks\": \"Approved for export - ECTA Administrator\"
-      }")
-    if echo "$BL_SIGN" | jq -e '.success' > /dev/null 2>&1; then
-        print_success "Bill of Lading signed"
-    else
-        print_warning "Document signing: may need blockchain connectivity"
-    fi
+print_step "1. Signing Bill of Lading (ECTA APPROVE)..."
+BL_SIGN=$(curl -s -X POST "$API_BASE/documents/$BL_DOC_ID/sign" \
+  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"signatureType":"APPROVE","remarks":"Approved for export — ECTA Administrator"}')
+require_api_success "Bill of Lading signed" "$BL_SIGN"
 
-    print_step "2. Verifying document signatures..."
-    BL_SIG_VERIFY=$(curl -s -X GET "$API_BASE/documents/$BL_DOC_ID/verify-signatures" \
-      -H "Authorization: Bearer $BANK_TOKEN")
-    if echo "$BL_SIG_VERIFY" | jq -e '.data // .signatures' > /dev/null 2>&1; then
-        SIG_COUNT=$(echo "$BL_SIG_VERIFY" | jq '.data.signatures | length // .signatures | length // 0')
-        print_success "Signature verification: $SIG_COUNT signature(s)"
-    else
-        print_warning "Signature verification endpoint may not exist"
-    fi
-
-    print_step "3. Retrieving signature history..."
-    SIG_HISTORY=$(curl -s -X GET "$API_BASE/documents/$BL_DOC_ID/signature-history" \
-      -H "Authorization: Bearer $BANK_TOKEN")
-    if echo "$SIG_HISTORY" | jq -e '.data // .history' > /dev/null 2>&1; then
-        print_success "Signature history retrieved"
-    else
-        print_warning "Signature history endpoint may not exist"
-    fi
+print_step "2. Verifying document signatures..."
+BL_SIG_VERIFY=$(curl -s -X GET "$API_BASE/documents/$BL_DOC_ID/verify-signatures" \
+  -H "Authorization: Bearer $BANK_TOKEN")
+if ! echo "$BL_SIG_VERIFY" | jq -e '.data.signatures // .signatures' > /dev/null 2>&1; then
+    echo "$BL_SIG_VERIFY" | jq '.'
+    print_error "Signature verification failed"
 fi
+SIG_COUNT=$(echo "$BL_SIG_VERIFY" | jq '(.data.signatures // .signatures) | length')
+print_success "Signature verification: $SIG_COUNT signature(s)"
+
+print_step "3. Retrieving signature history..."
+SIG_HISTORY=$(curl -s -X GET "$API_BASE/documents/$BL_DOC_ID/signature-history" \
+  -H "Authorization: Bearer $BANK_TOKEN")
+if ! echo "$SIG_HISTORY" | jq -e '.data // .history' > /dev/null 2>&1; then
+    echo "$SIG_HISTORY" | jq '.'
+    print_error "Signature history failed"
+fi
+print_success "Signature history retrieved"
 
 # ============================================================================
 # STAGE 9: QUALITY INSPECTION WITH REJECTION
 # ============================================================================
-print_header "STAGE 9: QUALITY INSPECTION WITH REJECTION"
+print_header "STAGE 9: QUALITY INSPECTION AND EXPORT PERMIT"
 
 print_step "1. Requesting quality inspection..."
 INSPECTION_RESPONSE=$(curl -s -X POST "$API_BASE/quality/inspections" \
@@ -1203,16 +1175,10 @@ else
     print_error "Export permit issuance failed"
 fi
 
-# A second RequestInspection on the same shipment after export permit would
-# regress the ledger to INSPECTION_PENDING and block customs. Rejection is
-# covered in Stage 2 (exporter application rejection).
-print_step "4. Quality rejection workflow..."
-print_info "Skipped duplicate on-shipment inspection after permit (ledger lifecycle constraint)"
-
 # ============================================================================
-# STAGE 10: CUSTOMS WITH REJECTION
+# STAGE 10: CUSTOMS CLEARANCE AND REJECTION TEST
 # ============================================================================
-print_header "STAGE 10: CUSTOMS WITH REJECTION"
+print_header "STAGE 10: CUSTOMS CLEARANCE AND REJECTION TEST"
 
 print_step "1. Creating customs declaration..."
 CUSTOMS_RESPONSE=$(curl -s -X POST "$API_BASE/customs" \
@@ -1309,43 +1275,37 @@ else
     exit 1
 fi
 
-# Test customs rejection
-print_step "4. Creating second declaration (will be rejected)..."
+print_step "4. Customs declaration on auxiliary shipment (for rejection test)..."
 CUSTOMS2_RESPONSE=$(curl -s -X POST "$API_BASE/customs" \
   -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
-    \"shipmentId\": \"SHIP-TEST-${TIMESTAMP}\",
-    \"exporterId\": \"$EXPORTER_ID\",
-    \"declarationType\": \"EXPORT\",
+    \"customsID\": \"$CUSTOMS_REJECT_ID\",
+    \"shipmentID\": \"$SHIPMENT_REJECT_ID\",
+    \"exporterID\": \"$EXPORTER_ID\",
+    \"contractID\": \"$CONTRACT_ID\",
+    \"declarationType\": \"STANDARD\",
     \"hsCode\": \"0901.21\",
-    \"description\": \"Coffee for testing\",
+    \"description\": \"Coffee sample for rejection test\",
     \"quantity\": 1000,
     \"value\": 10000,
     \"currency\": \"USD\",
-    \"destinationCountry\": \"Test\",
+    \"destinationCountry\": \"Ethiopia\",
     \"declarant\": \"Test Agent\"
   }")
-CUSTOMS2_ID=$(echo $CUSTOMS2_RESPONSE | jq -r '.data.declarationId // .data.id // .declarationId // .id // empty')
-if [ -n "$CUSTOMS2_ID" ]; then
-    print_success "Second declaration created: $CUSTOMS2_ID"
+CUSTOMS2_ID=$(echo "$CUSTOMS2_RESPONSE" | jq -r '.data.customsID // .data.customsId // empty')
+CUSTOMS2_ID="${CUSTOMS2_ID:-$CUSTOMS_REJECT_ID}"
+require_api_success "Auxiliary customs declaration created ($CUSTOMS2_ID)" "$CUSTOMS2_RESPONSE"
 
-    print_step "5. Rejecting customs declaration..."
-    CUSTOMS_REJECT=$(curl -s -X POST "$API_BASE/customs/declaration/$CUSTOMS2_ID/reject" \
-      -H "Authorization: Bearer $CUSTOMS_TOKEN" \
-      -H "Content-Type: application/json" \
-      -d "{
-        \"rejectionReason\": \"Incomplete documentation - Certificate of Origin missing\",
-        \"rejectedBy\": \"customs_admin\"
-      }")
-    if echo "$CUSTOMS_REJECT" | jq -e '.success // .data' > /dev/null 2>&1; then
-        print_success "Customs declaration rejected"
-    else
-        print_warning "Customs rejection endpoint may not exist"
-    fi
-else
-    print_warning "Second customs declaration failed"
-fi
+print_step "5. Rejecting auxiliary customs declaration..."
+CUSTOMS_REJECT=$(curl -s -X POST "$API_BASE/customs/declaration/$CUSTOMS2_ID/reject" \
+  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "rejectionReason": "Incomplete documentation — certificate of origin missing",
+    "rejectedBy": "customs_admin"
+  }')
+require_api_success "Auxiliary customs declaration rejected" "$CUSTOMS_REJECT"
 
 # ============================================================================
 # STAGE 11: SHIPPING LIFECYCLE
@@ -1544,15 +1504,7 @@ else
 fi
 
 for swift_step in approve send receive process; do
-    SWIFT_STEP=$(curl -s -X POST "$API_BASE/swift/messages/$MT103_ID/$swift_step" \
-      -H "Authorization: Bearer $BANK_TOKEN" \
-      -H "Content-Type: application/json" \
-      -d '{}')
-    if echo "$SWIFT_STEP" | jq -e '.success // .data.success' > /dev/null 2>&1; then
-        print_success "MT103 $swift_step step completed"
-    else
-        print_warning "MT103 $swift_step step skipped or already done"
-    fi
+    swift_mt103_advance "$swift_step" "$MT103_ID"
 done
 
 SWIFT_SETTLE=$(curl -s -X POST "$API_BASE/swift/messages/$MT103_ID/settle" \
@@ -1604,14 +1556,14 @@ echo ""
 echo -e "${GREEN}✓${NC} Stage 1:  Individual public apply, docs, ECTA approve"
 echo -e "${GREEN}✓${NC} Stage 2:  Reject → applicant resubmit → update → re-upload → approve"
 echo -e "${GREEN}✓${NC} Stage 3:  Contracts (approve #1; reject/correct/supersede #2)"
-echo -e "${GREEN}✓${NC} Stage 4:  LC Lifecycle with Amendments & Discrepancies"
-echo -e "${GREEN}✓${NC} Stage 5:  Forex Allocation"
-echo -e "${GREEN}✓${NC} Stage 6:  SWIFT Messages (MT700, MT103)"
+echo -e "${GREEN}✓${NC} Stage 4:  Payment LC (approve, issue)"
+echo -e "${GREEN}✓${NC} Stage 5:  Forex allocate + secondary LC amend"
+echo -e "${GREEN}✓${NC} Stage 6:  SWIFT MT700 (create, approve, send, reject)"
 echo -e "${GREEN}✓${NC} Stage 7:  Shipment with Document Management"
 echo -e "${GREEN}✓${NC} Stage 8:  Document Signing Workflow"
-echo -e "${GREEN}✓${NC} Stage 9:  Quality Inspection with Rejection"
-echo -e "${GREEN}✓${NC} Stage 10: Customs with Rejection"
-echo -e "${GREEN}✓${NC} Stage 11: Shipping Lifecycle (8 stages)"
+echo -e "${GREEN}✓${NC} Stage 9:  Quality inspection and export permit"
+echo -e "${GREEN}✓${NC} Stage 10: Customs clearance and auxiliary rejection"
+echo -e "${GREEN}✓${NC} Stage 11: Shipping lifecycle (9 chain steps)"
 echo -e "${GREEN}✓${NC} Stage 12: Payment with Document Workflow"
 echo ""
 echo -e "${BOLD}${CYAN}Workflows Tested:${NC}"
@@ -1621,8 +1573,8 @@ echo -e "  → Exporter: apply, check-by-email, applicant login, upload, approve
 echo -e "  → Exporter: ECTA reject, resubmit (update), doc re-upload, re-approve"
 echo -e "  → Contract: ECTA reject + exporter superseding correction"
 echo -e "  → Document upload, /verify (approve & reject), re-upload, /sign APPROVE"
-echo -e "  → LC amendments & discrepancy handling (best-effort)"
-echo -e "  → Rejection workflows (application, contract, customs; LC skipped for payment)"
+echo -e "  → LC amendment; bank payment document review in Stage 12"
+echo -e "  → Rejection workflows (application, contract, document, customs, SWIFT)"
 echo -e "  → Multiple buyers/contracts per exporter"
 echo -e "  → Complete shipping lifecycle"
 echo -e "  → Payment settlement with SWIFT"
