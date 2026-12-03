@@ -174,52 +174,108 @@ else
 fi
 
 # ============================================================================
-# STAGE 1: EXPORTER REGISTRATION WITH DOCUMENTS
+# STAGE 1: INDIVIDUAL EXPORTER — PUBLIC APPLY, APPLICANT DOCS, ECTA APPROVE
 # ============================================================================
-print_header "STAGE 1: EXPORTER REGISTRATION WITH DOCUMENTS"
+print_header "STAGE 1: INDIVIDUAL EXPORTER (PUBLIC SELF-SERVICE)"
 
-print_step "1. Creating exporter application with documents..."
+APPLICANT_EMAIL="info@yirgacheffe-${TIMESTAMP}.com"
+
+print_step "0. Individual apply rejects capital below 10M ETB (server rule)..."
+CAPITAL_REJECT=$(curl -s -w "\n%{http_code}" -X POST "$API_BASE/exporters/exporter-applications" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"companyName\": \"Low Capital Individual Test\",
+    \"businessLicenseNumber\": \"BL-LOW-${TIMESTAMP}\",
+    \"tinNumber\": \"$(printf '%010d' $(((TIMESTAMP + 99) % 10000000000)))\",
+    \"email\": \"lowcap-${TIMESTAMP}@test.local\",
+    \"phone\": \"+251911234568\",
+    \"contactPerson\": \"Test Applicant\",
+    \"address\": \"Addis Ababa\",
+    \"city\": \"Addis Ababa\",
+    \"exporterType\": \"individual\",
+    \"capitalRequirement\": 5000000,
+    \"professionalTaster\": \"N/A\",
+    \"bankName\": \"Commercial Bank of Ethiopia\",
+    \"bankAccountNumber\": \"$BANK_ACCOUNT_NUMBER\",
+    \"bankBranchName\": \"Bole Branch\"
+  }")
+CAPITAL_HTTP=$(echo "$CAPITAL_REJECT" | tail -n1)
+CAPITAL_BODY=$(echo "$CAPITAL_REJECT" | sed '$d')
+if [ "$CAPITAL_HTTP" = "400" ] && echo "$CAPITAL_BODY" | jq -e '.error.code == "CAPITAL_BELOW_MINIMUM"' > /dev/null 2>&1; then
+    print_success "Individual minimum capital enforced (10M ETB)"
+else
+    print_error "Expected CAPITAL_BELOW_MINIMUM for individual under 10M"
+    echo "$CAPITAL_BODY" | jq '.' 2>/dev/null || echo "$CAPITAL_BODY"
+    exit 1
+fi
+
+print_step "1. Public POST exporter application (individual, no auth)..."
 APP_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications" \
-  -H "Authorization: Bearer $ECTA_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"companyName\": \"$COMPANY_NAME\",
     \"businessLicenseNumber\": \"BL-${TIMESTAMP}\",
     \"tinNumber\": \"$TIN_NUMBER\",
-    \"email\": \"info@yirgacheffe-${TIMESTAMP}.com\",
+    \"email\": \"$APPLICANT_EMAIL\",
     \"phone\": \"+251911234567\",
     \"contactPerson\": \"Abebe Kebede\",
     \"address\": \"Addis Ababa, Bole\",
     \"city\": \"Addis Ababa\",
-    \"country\": \"Ethiopia\",
-    \"capitalRequirement\": 25000000,
-    \"professionalTaster\": true,
-    \"icoMembership\": \"$ICO_NUMBER\",
+    \"exporterType\": \"individual\",
+    \"capitalRequirement\": 15000000,
+    \"professionalTaster\": \"Abebe Kebede\",
     \"bankName\": \"Commercial Bank of Ethiopia\",
     \"bankAccountNumber\": \"$BANK_ACCOUNT_NUMBER\",
     \"bankBranch\": \"Bole Branch\",
     \"bankBranchName\": \"Bole Branch\"
   }")
-APP_ID=$(echo $APP_RESPONSE | jq -r '.data.applicationId // .data.id // .applicationId // .id // empty')
-if [ -n "$APP_ID" ]; then
-    print_success "Application created: $APP_ID"
+APP_ID=$(echo "$APP_RESPONSE" | jq -r '.data.applicationId // .data.id // .applicationId // .id // empty')
+APPLICANT_USERNAME=$(echo "$APP_RESPONSE" | jq -r '.data.credentials.username // empty')
+APPLICANT_TEMP_PASSWORD=$(echo "$APP_RESPONSE" | jq -r '.data.credentials.tempPassword // empty')
+if [ -n "$APP_ID" ] && [ -n "$APPLICANT_USERNAME" ] && [ -n "$APPLICANT_TEMP_PASSWORD" ]; then
+    print_success "Individual application created: $APP_ID (applicant login issued)"
 else
-    print_error "Exporter application creation failed"
+    print_error "Public individual application failed (missing id or one-time credentials)"
     echo "$APP_RESPONSE" | jq '.'
     exit 1
 fi
 
-print_step "2. Uploading business license document..."
+print_step "1b. Public status check by email (no auth)..."
+CHECK_RESPONSE=$(curl -s "$API_BASE/exporters/exporter-applications/check/$(python3 -c "import urllib.parse; print(urllib.parse.quote('$APPLICANT_EMAIL'))")")
+CHECK_STATUS=$(echo "$CHECK_RESPONSE" | jq -r '.data.status // empty')
+APPLICANT_DB_ID=$(echo "$CHECK_RESPONSE" | jq -r '.data.id // empty')
+if [ "$CHECK_STATUS" = "pending" ] && [ -n "$APPLICANT_DB_ID" ]; then
+    print_success "Status check: pending (numeric application id $APPLICANT_DB_ID)"
+else
+    print_error "Public check-by-email failed"
+    echo "$CHECK_RESPONSE" | jq '.'
+    exit 1
+fi
+
+print_step "1c. Applicant login (temporary credentials)..."
+APPLICANT_LOGIN=$(curl -s -X POST "$API_BASE/auth/applicant/login" \
+  -H "Content-Type: application/json" \
+  -d "{\"username\":\"$APPLICANT_USERNAME\",\"password\":\"$APPLICANT_TEMP_PASSWORD\"}")
+APPLICANT_TOKEN=$(echo "$APPLICANT_LOGIN" | jq -r '.data.token // empty')
+if [ -n "$APPLICANT_TOKEN" ]; then
+    print_success "Applicant authenticated for document upload"
+else
+    print_error "Applicant login failed"
+    echo "$APPLICANT_LOGIN" | jq '.'
+    exit 1
+fi
+
+print_step "2. Uploading business license document (applicant, linked to application)..."
 # Create a proper PNG file (1x1 pixel image with text metadata)
 # Using base64 encoded PNG data
 echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/business_license.png
 
 DOC_RESPONSE=$(curl -s -X POST "$API_BASE/documents/upload" \
-  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Authorization: Bearer $APPLICANT_TOKEN" \
   -F "file=@/tmp/business_license.png" \
   -F "documentType=BUSINESS_LICENSE" \
-  -F "relatedEntityType=EXPORTER_APPLICATION" \
-  -F "relatedEntityId=$APP_ID")
+  -F "entityType=EXPORTER_APPLICATION" \
+  -F "entityId=$APPLICANT_DB_ID")
 DOC_ID_1=$(echo $DOC_RESPONSE | jq -r '.data.documentId // .documentId // empty')
 if [ -n "$DOC_ID_1" ]; then
     print_success "Business license uploaded: $DOC_ID_1"
@@ -285,12 +341,11 @@ print_success "Exporter portal login ready ($EXPORTER_ID)"
 # ============================================================================
 print_header "STAGE 2: REJECTION & RESUBMISSION WORKFLOW"
 
-print_step "1. Creating second exporter application (will be rejected)..."
+print_step "1. Creating second individual application via public apply (will be rejected)..."
 APP2_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications" \
-  -H "Authorization: Bearer $ECTA_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
-    \"companyName\": \"Test Rejection Export Co\",
+    \"companyName\": \"Test Rejection Individual Export\",
     \"businessLicenseNumber\": \"BL-REJ-${TIMESTAMP}\",
     \"tinNumber\": \"$(printf '%010d' $(((TIMESTAMP + 1) % 10000000000)))\",
     \"email\": \"reject@test-${TIMESTAMP}.com\",
@@ -298,10 +353,9 @@ APP2_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications" \
     \"contactPerson\": \"Test Reject Manager\",
     \"address\": \"Addis Ababa\",
     \"city\": \"Addis Ababa\",
-    \"country\": \"Ethiopia\",
-    \"capitalRequirement\": 25000000,
-    \"professionalTaster\": false,
-    \"icoMembership\": \"ICO-REJ-${TIMESTAMP}\",
+    \"exporterType\": \"individual\",
+    \"capitalRequirement\": 12000000,
+    \"professionalTaster\": \"Test Reject Manager\",
     \"bankName\": \"Commercial Bank of Ethiopia\",
     \"bankAccountNumber\": \"$(printf '1000%09d' $(((TIMESTAMP + 7) % 1000000000)))\",
     \"bankBranch\": \"Megenagna Branch\"
