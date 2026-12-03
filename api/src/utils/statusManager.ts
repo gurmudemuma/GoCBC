@@ -413,7 +413,7 @@ export class StatusManager {
       }
 
       return [];
-    } catch (error) {
+    } catch (error: any) {
       logger.error(`Failed to get status timeline for ${entityType}:`, error);
       return [];
     }

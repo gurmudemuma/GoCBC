@@ -9,6 +9,8 @@ import { requireRole } from '../middleware/rbac';
 import { body, param } from 'express-validator';
 import { validateRequest } from '../middleware/validation';
 import { validateBankAccount } from '../utils/fieldValidation';
+import { successResponse, createdResponse } from '../utils/responseBuilder';
+import { NotFoundError, AppError, ErrorCodes } from '../utils/errorHandler';
 
 /** Field validation 2026-11-16: FCY account must be a 13-digit Ethiopian account. */
 const bankAccountValidator = (value: unknown) => {
@@ -31,7 +33,7 @@ router.post('/policy',
     body('justification').notEmpty().isString(),
   ],
   validateRequest,
-  async (req, res) => {
+  async (req, res, next) => {
     try {
       const { commodityType, retentionRate, setBy, justification } = req.body;
       
@@ -53,19 +55,16 @@ router.post('/policy',
       ]);
       
       if (!result.success) {
-        return res.status(400).json({
-          success: false,
-          error: { 
-            code: 'POLICY_SET_FAILED', 
-            message: result.error || 'Failed to set retention policy on blockchain' 
-          },
-          timestamp: new Date().toISOString(),
-        });
+        throw new AppError(
+          result.error || 'Failed to set retention policy on blockchain',
+          400,
+          'POLICY_SET_FAILED'
+        );
       }
       
       logger.info(`✅ [NBE] Retention policy set: ${commodityType} = ${retentionRate}%`);
-      // Audit: this chain move never wrote an audit_trail row.
-      // Best-effort — a failed audit write must not fail the move.
+      
+      // Audit: best-effort
       await logAuditBestEffort(req, {
         entityType: 'RETENTION_POLICY',
         entityId: commodityType,
@@ -74,28 +73,23 @@ router.post('/policy',
         metadata: { retentionRate, blockchainTxId: result.txId || null },
       }, `retention policy ${commodityType}`);
 
-      
-      res.status(201).json({
-        success: true,
+      const responseData = {
+        policyId,
+        commodityType: commodityType.toUpperCase(),
+        retentionRate,
+        surrenderRate: 100 - retentionRate,
+        setBy,
+        effectiveDate: new Date().toISOString(),
+      };
+
+      return createdResponse(res, { 
         message: 'Retention policy set successfully',
-        data: {
-          policyId,
-          commodityType: commodityType.toUpperCase(),
-          retentionRate,
-          surrenderRate: 100 - retentionRate,
-          setBy,
-          effectiveDate: new Date().toISOString(),
-        },
-        txId: result.txId,
-        timestamp: new Date().toISOString(),
+        ...responseData,
+        txId: result.txId 
       });
     } catch (error: any) {
       logger.error('[NBE] Error setting retention policy:', error);
-      res.status(500).json({
-        success: false,
-        error: { code: 'INTERNAL_ERROR', message: error.message },
-        timestamp: new Date().toISOString(),
-      });
+      next(error);
     }
   }
 );
@@ -103,7 +97,7 @@ router.post('/policy',
 // GET /api/v1/retention/policy/:commodityType - Get active retention policy
 router.get('/policy/:commodityType',
   authMiddleware,
-  async (req, res) => {
+  async (req, res, next) => {
     try {
       const commodityType = req.params.commodityType.toUpperCase();
       
@@ -129,74 +123,52 @@ router.get('/policy/:commodityType',
         
         logger.info(`[NBE] ✅ Found retention policy: ${commodityType} = ${normalizedData.retentionPercentage}%`);
         
-        return res.json({
-          success: true,
-          data: normalizedData,
-          source: 'blockchain',
-          timestamp: new Date().toISOString(),
-        });
+        return successResponse(res, normalizedData, 200, { source: 'blockchain' });
       }
       
       // Fallback: Return default 40% for COFFEE (NBE standard policy)
       logger.warn(`[NBE] Blockchain query failed, using default policy for ${commodityType}`);
       
       if (commodityType === 'COFFEE') {
-        return res.json({
-          success: true,
-          data: {
-            policyId: 'DEFAULT-COFFEE-POLICY',
-            commodityType: 'COFFEE',
-            retentionPercentage: 40,
-            surrenderRate: 60,
-            setBy: 'NBE',
-            effectiveDate: new Date().toISOString(),
-            justification: 'NBE Coffee Export Retention Policy - 40% mandatory retention',
-            source: 'default'
-          },
+        const defaultPolicy = {
+          policyId: 'DEFAULT-COFFEE-POLICY',
+          commodityType: 'COFFEE',
+          retentionPercentage: 40,
+          surrenderRate: 60,
+          setBy: 'NBE',
+          effectiveDate: new Date().toISOString(),
+          justification: 'NBE Coffee Export Retention Policy - 40% mandatory retention',
+        };
+        return successResponse(res, defaultPolicy, 200, { 
           source: 'default',
-          message: 'Using default NBE policy (blockchain query unavailable)',
-          timestamp: new Date().toISOString(),
+          message: 'Using default NBE policy (blockchain query unavailable)'
         });
       }
       
       // No policy found
-      return res.status(404).json({
-        success: false,
-        error: { 
-          code: 'POLICY_NOT_FOUND', 
-          message: `No active retention policy found for ${commodityType}` 
-        },
-        timestamp: new Date().toISOString(),
-      });
+      throw new NotFoundError(`No active retention policy found for ${commodityType}`);
       
     } catch (error: any) {
       logger.error('[NBE] Error getting retention policy:', error);
       
       // Fallback on error for COFFEE
       if (req.params.commodityType.toUpperCase() === 'COFFEE') {
-        return res.json({
-          success: true,
-          data: {
-            policyId: 'DEFAULT-COFFEE-POLICY',
-            commodityType: 'COFFEE',
-            retentionPercentage: 40,
-            surrenderRate: 60,
-            setBy: 'NBE',
-            effectiveDate: new Date().toISOString(),
-            justification: 'NBE Coffee Export Retention Policy - 40% mandatory retention',
-            source: 'default'
-          },
+        const defaultPolicy = {
+          policyId: 'DEFAULT-COFFEE-POLICY',
+          commodityType: 'COFFEE',
+          retentionPercentage: 40,
+          surrenderRate: 60,
+          setBy: 'NBE',
+          effectiveDate: new Date().toISOString(),
+          justification: 'NBE Coffee Export Retention Policy - 40% mandatory retention',
+        };
+        return successResponse(res, defaultPolicy, 200, { 
           source: 'default',
-          message: 'Using default NBE policy (error in blockchain query)',
-          timestamp: new Date().toISOString(),
+          message: 'Using default NBE policy (error in blockchain query)'
         });
       }
       
-      res.status(500).json({
-        success: false,
-        error: { code: 'QUERY_FAILED', message: error.message },
-        timestamp: new Date().toISOString(),
-      });
+      next(error);
     }
   }
 );
@@ -212,7 +184,7 @@ router.post('/:forexId/retention',
     body('retentionPercentage').isFloat({ min: 0, max: 100 }),
   ],
   validateRequest,
-  async (req, res) => {
+  async (req, res, next) => {
     try {
       const { forexId } = req.params;
       const { fcyAccountNumber, retentionPercentage } = req.body;
@@ -220,38 +192,36 @@ router.post('/:forexId/retention',
       // Get forex allocation
       const forexResult = await fabricService.queryChaincode('ReadForex', [forexId]);
       if (!forexResult.success || !forexResult.data) {
-        return res.status(404).json({
-          success: false,
-          error: { code: 'FOREX_NOT_FOUND' },
-          timestamp: new Date().toISOString(),
-        });
+        throw new NotFoundError('Forex allocation');
       }
 
       const forex = forexResult.data;
       const role = String((req as any).user?.role || '').toUpperCase();
       await fabricService.connectAsOrg(role.startsWith('NBE') ? 'NBEMSP' : 'BanksMSP');
+      
       const result = await fabricService.invokeChaincode('RecordForexRetention', [
         forexId,
         String(retentionPercentage),
         String(fcyAccountNumber).trim(),
       ]);
+      
       if (!result.success) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'RETENTION_RECORD_FAILED', message: result.error || 'Failed to record retention on the ledger' },
-          timestamp: new Date().toISOString(),
-        });
+        throw new AppError(
+          result.error || 'Failed to record retention on the ledger',
+          400,
+          'RETENTION_RECORD_FAILED'
+        );
       }
 
       const ledgerResult = await fabricService.queryChaincode('ReadForex', [forexId]);
       if (!ledgerResult.success || !ledgerResult.data) {
-        return res.status(502).json({
-          success: false,
-          error: { code: 'LEDGER_READ_FAILED', message: 'Retention was committed but its ledger state could not be re-read' },
-          txId: result.txId,
-          timestamp: new Date().toISOString(),
-        });
+        throw new AppError(
+          'Retention was committed but its ledger state could not be re-read',
+          502,
+          ErrorCodes.LEDGER_READ_FAILED
+        );
       }
+      
       const updatedForex = ledgerResult.data;
       const retentionAmount = Number(updatedForex.RetentionAmountUsd ?? updatedForex.retentionAmountUsd ?? 0);
       const complianceStatus = String(updatedForex.RetentionStatus || updatedForex.retentionStatus || 'PENDING');
@@ -267,8 +237,8 @@ router.post('/:forexId/retention',
       );
 
       logger.info(`Retention enforced: ${forexId}, ${retentionPercentage}%, ${retentionAmount} USD`);
-      // Audit: this chain move never wrote an audit_trail row.
-      // Best-effort — a failed audit write must not fail the move.
+      
+      // Audit: best-effort
       await logAuditBestEffort(req, {
         entityType: 'FOREX',
         entityId: forexId,
@@ -277,26 +247,17 @@ router.post('/:forexId/retention',
         metadata: { retentionPercentage, retentionAmount, fcyAccountNumber, complianceStatus, blockchainTxId: result.txId || null },
       }, `forex ${forexId} retention`);
 
-
-      res.json({
-        success: true,
-        data: {
-          forexId,
-          retentionPercentage,
-          retentionAmount,
-          fcyAccountNumber,
-          status: complianceStatus,
-        },
+      return successResponse(res, {
+        forexId,
+        retentionPercentage,
+        retentionAmount,
+        fcyAccountNumber,
+        status: complianceStatus,
         txId: result.txId,
-        timestamp: new Date().toISOString(),
       });
-    } catch (error) {
+    } catch (error: any) {
       logger.error('Error enforcing retention:', error);
-      res.status(500).json({
-        success: false,
-        error: { code: 'RETENTION_FAILED', message: 'Failed to enforce retention' },
-        timestamp: new Date().toISOString(),
-      });
+      next(error);
     }
   }
 );
@@ -304,17 +265,13 @@ router.post('/:forexId/retention',
 // Get retention compliance status
 router.get('/:forexId/retention',
   authMiddleware,
-  async (req, res) => {
+  async (req, res, next) => {
     try {
       const { forexId } = req.params;
 
       const result = await fabricService.queryChaincode('ReadForex', [forexId]);
       if (!result.success || !result.data) {
-        return res.status(404).json({
-          success: false,
-          error: { code: 'FOREX_NOT_FOUND' },
-          timestamp: new Date().toISOString(),
-        });
+        throw new NotFoundError('Forex allocation');
       }
 
       const forex = result.data;
@@ -328,18 +285,10 @@ router.get('/:forexId/retention',
         compliantWithNBE: forex.retentionStatus === 'COMPLIED',
       };
 
-      res.json({
-        success: true,
-        data: retentionInfo,
-        timestamp: new Date().toISOString(),
-      });
-    } catch (error) {
+      return successResponse(res, retentionInfo);
+    } catch (error: any) {
       logger.error('Error getting retention status:', error);
-      res.status(500).json({
-        success: false,
-        error: { code: 'QUERY_FAILED' },
-        timestamp: new Date().toISOString(),
-      });
+      next(error);
     }
   }
 );

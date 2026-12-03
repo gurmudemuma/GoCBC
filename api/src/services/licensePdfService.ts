@@ -6,6 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { promisify } from 'util';
+import { logger } from '../utils/logger';
 
 const writeFile = promisify(fs.writeFile);
 const readFile = promisify(fs.readFile);
@@ -318,8 +319,8 @@ class LicensePdfService {
 
       // In production, verify against database
       return true;
-    } catch (error) {
-      console.error('License verification error:', error);
+    } catch (error: any) {
+      logger.error('License verification error:', error);
       return false;
     }
   }

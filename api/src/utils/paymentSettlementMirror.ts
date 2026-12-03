@@ -27,7 +27,7 @@ export async function mirrorLinkedPaymentWorkflowState(
     try {
       const paymentRead = await fabricService.queryChaincode('ReadPayment', [paymentID]);
       paymentData = paymentRead?.success ? paymentRead.data : null;
-    } catch (error) {
+    } catch (error: any) {
       logger.warn(`[PAYMENT] Could not read payment ${paymentID} to mirror its linked workflow state:`, error);
       return;
     }
@@ -38,7 +38,7 @@ export async function mirrorLinkedPaymentWorkflowState(
   let lcRead: any = null;
   try {
     lcRead = await fabricService.queryChaincode('ReadLC', [lcID]);
-  } catch (error) {
+  } catch (error: any) {
     logger.warn(`[PAYMENT] Could not read linked LC ${lcID} to mirror payment ${paymentID}:`, error);
   }
   const lc = lcRead?.success ? lcRead.data : null;
@@ -58,7 +58,7 @@ export async function mirrorLinkedPaymentWorkflowState(
             AND ($2 = '' OR shipment_id IS NULL OR BTRIM(shipment_id) = '' OR shipment_id = $2)`,
         [lcStatus, shipmentID, lcID],
       );
-    } catch (error) {
+    } catch (error: any) {
       logger.warn(`[PAYMENT] Could not mirror LC ${lcID} status ${lcStatus} and shipment link to PostgreSQL:`, error);
     }
   }
@@ -66,7 +66,7 @@ export async function mirrorLinkedPaymentWorkflowState(
   let forexRead: any = null;
   try {
     forexRead = await fabricService.queryChaincode('ReadForex', [`FOREX_${lcID}_REQUEST`]);
-  } catch (error) {
+  } catch (error: any) {
     logger.warn(`[PAYMENT] Could not read linked forex for LC ${lcID} to mirror payment ${paymentID}:`, error);
   }
   const forex = forexRead?.success ? forexRead.data : null;
@@ -83,7 +83,7 @@ export async function mirrorLinkedPaymentWorkflowState(
           WHERE forex_id = $1 OR allocation_id = $1`,
         [forexID, utilizationDate],
       );
-    } catch (error) {
+    } catch (error: any) {
       logger.warn(`[PAYMENT] Could not mirror utilized forex ${forexID} for payment ${paymentID}:`, error);
     }
   }

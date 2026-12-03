@@ -80,7 +80,7 @@ export async function runMigrations(): Promise<void> {
         appliedCount++;
         
         logger.info(`   ✅ Applied: ${migrationName}`);
-      } catch (error) {
+      } catch (error: any) {
         await client.query('ROLLBACK');
         logger.error(`   ❌ Failed to apply ${migrationName}:`, error);
         throw error;
@@ -95,7 +95,7 @@ export async function runMigrations(): Promise<void> {
       logger.info('✅ All migrations up to date');
     }
     
-  } catch (error) {
+  } catch (error: any) {
     logger.error('❌ Migration error:', error);
     throw error;
   }

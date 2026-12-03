@@ -455,13 +455,20 @@ function signatureForBody(bodyString: string, requestUrl: string, settings: Retu
 
 function summarizeResponse(bodyText: string, locationHeader?: string | null): { distributionId?: string; summary: string } {
   let body: any;
-  try { body = bodyText ? JSON.parse(bodyText) : {}; } catch { body = {}; }
+  // Attempt to parse response body as JSON; if malformed, treat as empty object
+  try { 
+    body = bodyText ? JSON.parse(bodyText) : {}; 
+  } catch { 
+    body = {}; // Intentionally silent: API may return non-JSON responses
+  }
   let locationID: string | undefined;
   if (locationHeader) {
     try {
       const lastSegment = new URL(locationHeader, 'https://swift.invalid').pathname.split('/').filter(Boolean).pop();
       if (lastSegment && /^\d{1,20}$/.test(lastSegment)) locationID = lastSegment;
-    } catch { /* location is optional response metadata */ }
+    } catch { 
+      // Location header parsing is optional metadata, failure is non-critical
+    }
   }
   const candidate = body?.distribution_id ?? body?.distributionId ?? body?.id ?? body?.distribution?.id ?? locationID;
   const distributionId = candidate !== undefined && candidate !== null ? String(candidate) : undefined;

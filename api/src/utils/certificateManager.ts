@@ -54,7 +54,7 @@ export class CertificateManager {
       logger.warn(`Certificate files not found, generating self-signed cert for ${userId}`);
       return await this.generateSelfSignedCertificate(userId, organization);
       
-    } catch (error) {
+    } catch (error: any) {
       logger.error(`Failed to get user certificate for ${userId}`, error);
       throw error;
     }
@@ -103,7 +103,7 @@ export class CertificateManager {
         serialNumber: cert.serialNumber,
         trustStatus: getFabricCertificateTrustStatus(pemCertificate, mspId) as X509Certificate['trustStatus'],
       };
-    } catch (error) {
+    } catch (error: any) {
       logger.error('Failed to load certificate from files', error);
       throw error;
     }
@@ -205,7 +205,7 @@ Public Key: ${publicKey.replace(/\n/g, '')}
           trustStatus: 'SELF_SIGNED_UNTRUSTED',
         };
       }
-    } catch (error) {
+    } catch (error: any) {
       logger.error('Failed to generate self-signed certificate', error);
       throw error;
     }
@@ -334,7 +334,7 @@ Public Key: ${publicKey.replace(/\n/g, '')}
         certificate.mspId || certificate.subject.organization,
       );
       return keyMatchesCertificate && trustStatus === 'TRUSTED_BY_CONFIGURED_MSP_ROOT';
-    } catch (error) {
+    } catch (error: any) {
       logger.error('Certificate verification failed', error);
       return false;
     }
@@ -378,7 +378,7 @@ Public Key: ${publicKey.replace(/\n/g, '')}
           validTo: validToMatch ? validToMatch[1] : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
         };
       }
-    } catch (error) {
+    } catch (error: any) {
       logger.error('Failed to extract certificate info', error);
       throw error;
     }
@@ -404,7 +404,7 @@ Public Key: ${publicKey.replace(/\n/g, '')}
           .toUpperCase()
           .match(/.{2}/g)?.join(':') || '';
       }
-    } catch (error) {
+    } catch (error: any) {
       logger.error('Failed to get certificate fingerprint', error);
       throw error;
     }

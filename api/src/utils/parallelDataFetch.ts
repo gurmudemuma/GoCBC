@@ -129,6 +129,8 @@ export async function fetchFromBothSources<T>(
     await databasePromise;
     
     // If blockchain hasn't finished, let it continue but don't wait
+    // Intentionally suppress errors here: blockchain query continues asynchronously
+    // but we don't want unhandled promise rejections if it fails after DB returns
     blockchainWithTimeout.catch(() => {}); // Prevent unhandled rejection
   }
 
@@ -226,7 +228,7 @@ export function resilientFetch<T>(
   return async () => {
     try {
       return await fn();
-    } catch (error) {
+    } catch (error: any) {
       logger.warn(`[ResilientFetch] Query failed, returning fallback:`, error);
       return fallback;
     }

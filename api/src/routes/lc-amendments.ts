@@ -6,6 +6,8 @@ import { logger } from '../utils/logger';
 import { authMiddleware, requireRole } from '../middleware/auth';
 import { body, param } from 'express-validator';
 import { validateRequest } from '../middleware/validation';
+import { successResponse, errorResponse } from '../utils/responseBuilder';
+import { AppError, ErrorCodes } from '../utils/errorHandler';
 
 const router = express.Router();
 const fabricService = FabricService.getInstance();
@@ -19,7 +21,7 @@ router.post('/:lcId/amendments',
     body('reason').notEmpty(),
   ],
   validateRequest,
-  async (req, res) => {
+  async (req, res, next) => {
     try {
       const { lcId } = req.params;
       const { reason, newAmount, newExpiryDate, newTerms } = req.body;
@@ -37,22 +39,18 @@ router.post('/:lcId/amendments',
         ]
       );
 
-      if (result.success) {
-        logger.info(`LC amended: ${lcId} by ${user.username}`);
+      if (!result.success) {
+        throw new AppError(
+          'Failed to amend LC on blockchain',
+          502,
+          ErrorCodes.LC_OPERATION_FAILED
+        );
       }
 
-      res.json({
-        success: result.success,
-        data: result.data,
-        timestamp: new Date().toISOString(),
-      });
-    } catch (error) {
-      logger.error('Error amending LC:', error);
-      res.status(500).json({
-        success: false,
-        error: { code: 'AMENDMENT_FAILED', message: 'Failed to amend LC' },
-        timestamp: new Date().toISOString(),
-      });
+      logger.info(`LC amended: ${lcId} by ${user.username}`);
+      return successResponse(res, result.data);
+    } catch (error: any) {
+      next(error);
     }
   }
 );
@@ -67,7 +65,7 @@ router.post('/:lcId/discrepancies',
     body('issue').notEmpty(),
   ],
   validateRequest,
-  async (req, res) => {
+  async (req, res, next) => {
     try {
       const { lcId } = req.params;
       const { document, issue } = req.body;
@@ -104,23 +102,17 @@ router.post('/:lcId/discrepancies',
         [lcId, document, issue]
       );
 
-      res.json({
-        success: true,
-        data: { lcId, document, issue, status: 'OPEN' },
-        timestamp: new Date().toISOString(),
+      return successResponse(res, { 
+        lcId, 
+        document, 
+        issue, 
+        status: 'OPEN' 
       });
-    } catch (error) {
-      logger.error('Error reporting LC discrepancy:', error);
-      res.status(500).json({
-        success: false,
-        error: { code: 'DISCREPANCY_FAILED' },
-        timestamp: new Date().toISOString(),
-      });
+    } catch (error: any) {
+      next(error);
     }
   }
 );
-
-export default router;
 
 /**
  * GET /api/v1/lc/discrepancies/pending
@@ -128,7 +120,7 @@ export default router;
  */
 router.get('/discrepancies/pending',
   authMiddleware,
-  async (req, res) => {
+  async (req, res, next) => {
     try {
       logger.info('[LC] 📋 Fetching pending LC discrepancies...');
       
@@ -151,33 +143,28 @@ router.get('/discrepancies/pending',
       
       logger.info(`[LC] ✅ Found ${discrepancies.length} pending discrepancies`);
       
-      res.json({
-        success: true,
-        data: discrepancies.map((d: any) => ({
-          discrepancyId: d.discrepancy_id,
-          lcId: d.lc_id,
-          lcNumber: d.lc_number,
-          contractId: d.contract_id,
-          exporterId: d.exporter_id,
-          document: d.document,
-          issue: d.issue,
-          status: d.status,
-          reportedDate: d.reported_date,
-          resolvedDate: d.resolved_date,
-          resolutionNotes: d.resolution_notes,
-          amount: d.amount,
-          currency: d.currency,
-        })),
-        count: discrepancies.length,
-        timestamp: new Date().toISOString(),
-      });
+      const data = discrepancies.map((d: any) => ({
+        discrepancyId: d.discrepancy_id,
+        lcId: d.lc_id,
+        lcNumber: d.lc_number,
+        contractId: d.contract_id,
+        exporterId: d.exporter_id,
+        document: d.document,
+        issue: d.issue,
+        status: d.status,
+        reportedDate: d.reported_date,
+        resolvedDate: d.resolved_date,
+        resolutionNotes: d.resolution_notes,
+        amount: d.amount,
+        currency: d.currency,
+      }));
+
+      return successResponse(res, data, 200, { count: discrepancies.length });
     } catch (error: any) {
       logger.error('[LC] ❌ Error fetching pending discrepancies:', error);
-      res.status(500).json({
-        success: false,
-        error: { code: 'QUERY_FAILED', message: error.message },
-        timestamp: new Date().toISOString(),
-      });
+      next(error);
     }
   }
 );
+
+export default router;
