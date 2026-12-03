@@ -1,4 +1,4 @@
-// ARCHIVED: does not represent the canonical workflow. The former shipment-level payment/forex/LC mutations return HTTP 410; see Docs/CANONICAL-LC-PAYMENT-WORKFLOW.md.
+// ARCHIVED: does not represent the canonical workflow. The former shipment-level payment/forex/LC mutations return HTTP 410; see docs/workflows.md.
 #!/usr/bin/env node
 /**
  * Complete Post-Delivery Workflow Test

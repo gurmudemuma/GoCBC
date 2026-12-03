@@ -149,15 +149,17 @@ function checkSyncScripts() {
 function checkDocumentation() {
   console.log('\n📚 Checking Documentation...');
   
-  const docPath = path.join(__dirname, '..', 'Docs', 'DUAL-DATABASE-ARCHITECTURE.md');
+  const docPath = path.join(__dirname, '..', '..', 'docs', 'architecture.md');
   
   if (fs.existsSync(docPath)) {
-    console.log('   ✅ Documentation: DUAL-DATABASE-ARCHITECTURE.md');
-    return true;
-  } else {
-    console.log('   ❌ Missing documentation: DUAL-DATABASE-ARCHITECTURE.md');
-    return false;
+    const body = fs.readFileSync(docPath, 'utf8');
+    if (body.includes('Data model split')) {
+      console.log('   ✅ Documentation: docs/architecture.md (ledger + PostgreSQL + IPFS)');
+      return true;
+    }
   }
+  console.log('   ❌ Missing or incomplete documentation: docs/architecture.md');
+  return false;
 }
 
 console.log('='  .repeat(60));

@@ -186,19 +186,17 @@ if (fs.existsSync(postDeliveryRoutePath)) {
 
 // Test 15: Check documentation
 console.log('\n📖 DOCUMENTATION CHECKS\n');
-const docPath = path.join(__dirname, '..', 'Docs', 'CANONICAL-LC-PAYMENT-WORKFLOW.md');
+const docPath = path.join(__dirname, '..', 'docs', 'workflows.md');
+const testingPath = path.join(__dirname, '..', 'docs', 'testing.md');
 if (fs.existsSync(docPath)) {
-  pass('Integration documentation exists');
+  pass('Workflow documentation exists (docs/workflows.md)');
 } else {
-  warn('Integration documentation not found', 'Create documentation for future reference');
+  fail('docs/workflows.md not found', 'Canonical workflow documentation missing');
 }
-
-// Test 16: Check test plan
-const testPlanPath = path.join(__dirname, '..', 'Docs', 'CANONICAL-LC-PAYMENT-WORKFLOW.md');
-if (fs.existsSync(testPlanPath)) {
-  pass('Test plan exists');
+if (fs.existsSync(testingPath)) {
+  pass('Testing documentation exists (docs/testing.md)');
 } else {
-  warn('Test plan not found');
+  warn('docs/testing.md not found');
 }
 
 // Summary

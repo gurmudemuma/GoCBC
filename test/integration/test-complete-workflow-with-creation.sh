@@ -1,7 +1,7 @@
 #!/bin/bash
 # ARCHIVED LEGACY WORKFLOW TEST: includes POST /payments/record and retired
 # post-delivery actions. Do not run against a live ledger. Current route:
-# Docs/CANONICAL-LC-PAYMENT-WORKFLOW.md.
+# docs/workflows.md.
 if [[ "${RUN_ARCHIVED_LEGACY_WORKFLOW_TEST:-0}" != "1" ]]; then
   echo "Refusing to run archived legacy workflow test. Set RUN_ARCHIVED_LEGACY_WORKFLOW_TEST=1 only to reproduce the old flow against an isolated environment."
   exit 2

@@ -36,14 +36,12 @@
 /scripts/join-peers-to-channel.sh
 
 # === Documentation ===
-/Docs/ARCHITECTURE.md
-/Docs/CHAINCODE-V1.4-DEPLOYED-SUCCESS.md
-/Docs/CHAINCODE-V1.4-IMPLEMENTATION-COMPLETE.md
-/Docs/V1.4-QUICK-START-GUIDE.md
-/Docs/API-DOCUMENTATION.md
-/Docs/ORGANIZATION-ROLES-RESPONSIBILITIES.md
-/Docs/USER-MANAGEMENT-SYSTEM.md
-/Docs/EXPORTER-REQUIREMENTS-2026.md
+/docs/
+/docs/README.md
+/docs/architecture.md
+/docs/workflows.md
+/docs/testing.md
+/docs/development.md
 
 # === Build Artifacts (Keep for rollback) ===
 /bin/

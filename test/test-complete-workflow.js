@@ -2,7 +2,7 @@
 
 // ARCHIVED LEGACY WORKFLOW TEST: it creates PAY_<contractID> records and
 // uses superseded SWIFT/payment transitions. It can mutate a live ledger.
-// Current workflow: Docs/CANONICAL-LC-PAYMENT-WORKFLOW.md.
+// Current workflow: docs/workflows.md.
 if (process.env.RUN_ARCHIVED_LEGACY_WORKFLOW_TEST !== '1') {
   console.error('Refusing to run archived legacy workflow test. Set RUN_ARCHIVED_LEGACY_WORKFLOW_TEST=1 only to reproduce it against an isolated environment.');
   process.exit(2);

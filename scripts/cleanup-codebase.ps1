@@ -211,6 +211,7 @@ foreach ($script in $obsoleteScripts) {
 Write-Host ""
 Write-Host "Step 3: Removing obsolete documentation..." -ForegroundColor Cyan
 foreach ($doc in $obsoleteDocs) {
+    Remove-Item-Safe $doc "File" | Out-Null
     Remove-Item-Safe "Docs/$doc" "File" | Out-Null
 }
 

@@ -13,6 +13,10 @@ This folder is the **canonical project documentation**. Historical status report
 | [chaincode.md](./chaincode.md) | `coffee` chaincode domains on `coffeechannel` |
 | [testing.md](./testing.md) | How to run and what each test tree covers |
 | [development.md](./development.md) | Local setup, env, operational scripts |
+| [deployment.md](./deployment.md) | Nginx, Fabric compose, production deploy |
+| [frontend.md](./frontend.md) | Next.js portals and public applicant pages |
+| [repository-map.md](./repository-map.md) | Top-level directory index |
+| [extended-modules.md](./extended-modules.md) | ECX, SWIFT, post-delivery, NBE extras |
 
 **Quick start**
 
@@ -22,8 +26,8 @@ bash .cursor/verify-system-ready.sh
 bash test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh
 ```
 
-**Related (not replaced here)**
+**Related**
 
 - Interactive API: `http://localhost:3001/api-docs` (Swagger)
-- Nginx deployment notes: `nginx-configs/README.md`
-- Shell automation: `scripts/` (binaries unchanged; see `scripts/README.md` for index only)
+- Nginx config files: `nginx-configs/` (see [deployment.md](./deployment.md))
+- Shell automation: `scripts/` (see `scripts/README.md` for index only)

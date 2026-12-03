@@ -1,0 +1,61 @@
+# Extended modules
+
+Beyond the core export–LC–shipment–payment path (`docs/workflows.md`), the API exposes additional domains. They share the same pattern: **JWT role** → route handler → **chaincode and/or PostgreSQL** → optional **IPFS** for documents.
+
+## ECX warehouse and market
+
+- Routes: `/ecx`, `/warehouse`, `/market`
+- UI: ECX portal sections for warehouse receipts and market analytics
+- Chaincode: warehouse/market-related txns in `chaincodes/coffee/` (see chaincode file groups in `docs/chaincode.md`)
+
+## Post-delivery workflow
+
+- Prefix: `/post-delivery`
+- UI: `PostDeliveryWorkflowPanel` and bank/NBE follow-up screens
+- **Note:** legacy shipment-level payment/forex mutations that bypass `PAY-<shipmentId>` return **HTTP 410**; use canonical payment and banking routes
+
+## EUDR compliance
+
+- Prefix: `/eudr`
+- Traceability linkage for EU deforestation regulation fields on shipments/contracts
+
+## Courier
+
+- Prefix: `/courier`
+- Physical document courier tracking between organizations
+
+## Repatriation and retention (NBE)
+
+- Prefixes: `/repatriation`, `/retention`, `/nbe`, `/compliance`
+- NBE 40% retention and export proceeds repatriation rules
+
+## Service charges
+
+- Prefix: `/service-charges`
+- Fee catalog, invoices, reconciliation (often bank/exporter facing)
+
+## SWIFT
+
+- Prefix: `/swift`
+- MT700 (LC advice), MT103 (payment), approval/send lifecycle
+- Env: mock vs live transport (see `api/.env.example`, e.g. `SWIFT_MOCK_SEND_ENABLED`)
+- WebSocket notifications for portal message state
+
+## Land transport and border
+
+- `/land-transport`, `/bordercrossing`, `/inspection` (pre-shipment SGS/Intertek style)
+
+## Insurance, phytosanitary, permits
+
+- `/insurance`, `/phytosanitary`, `/permits` — certificates and pre-export compliance
+
+## Admin and ops
+
+- `/monitoring`, `/cache`, `/blockchain-sync`, `/audit`, `/analytics`, `/stats`
+- Restricted to admin or org-specific roles per `docs/portals-and-roles.md`
+
+## Deprecated / removed routes
+
+- `POST /banking/lc/:id/examine-documents` → **410** (use current document upload/verify flows on `/documents` and banking LC routes)
+
+For exhaustive path lists, use Swagger (`/api-docs`) or `docs/api-overview.md`.

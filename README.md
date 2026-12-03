@@ -15,6 +15,10 @@ Multi-organization platform for **exporter onboarding**, **sales contracts**, **
 | Chaincode | [docs/chaincode.md](./docs/chaincode.md) |
 | Testing | [docs/testing.md](./docs/testing.md) |
 | Development | [docs/development.md](./docs/development.md) |
+| Deployment | [docs/deployment.md](./docs/deployment.md) |
+| Frontend | [docs/frontend.md](./docs/frontend.md) |
+| Repo map | [docs/repository-map.md](./docs/repository-map.md) |
+| Extended APIs | [docs/extended-modules.md](./docs/extended-modules.md) |
 
 ## Quick start
 
@@ -43,4 +47,4 @@ docs/          Project documentation (this is the only doc tree to maintain)
 
 ## System status
 
-Production readiness depends on your deployment environment. For **behavioral** truth, use the canonical E2E script above (export through payment **SETTLED**). Older report-style markdown under `Docs/` was removed; do not rely on archived session summaries.
+Production readiness depends on your deployment environment. For **behavioral** truth, use the canonical E2E script above (export through payment **SETTLED**). All maintained documentation lives under `docs/` only.

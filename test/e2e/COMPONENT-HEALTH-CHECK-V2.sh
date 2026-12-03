@@ -310,8 +310,10 @@ else
     check_component "E2E test script exists" "FAIL"
 fi
 
-print_step "Checking recent E2E test results..."
-if [ -f "/home/guda/GoCBC/FINAL-E2E-TEST-SUCCESS-COMPLETE.md" ]; then
+print_step "Checking E2E documentation..."
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+if [ -f "$REPO_ROOT/docs/testing.md" ] && [ -f "$REPO_ROOT/test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh" ]; then
     check_component "E2E test documentation" "PASS"
 else
     check_component "E2E test documentation" "FAIL"

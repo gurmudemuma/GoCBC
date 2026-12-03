@@ -2,7 +2,7 @@
 
 # ARCHIVED LEGACY WORKFLOW TEST: uses POST /payments/record and older
 # shipment-level lifecycle assumptions. Do not run against a live ledger.
-# Current route: Docs/CANONICAL-LC-PAYMENT-WORKFLOW.md.
+# Current route: docs/workflows.md.
 if [[ "${RUN_ARCHIVED_LEGACY_WORKFLOW_TEST:-0}" != "1" ]]; then
   echo "Refusing to run archived legacy workflow test. Set RUN_ARCHIVED_LEGACY_WORKFLOW_TEST=1 only to reproduce the old flow against an isolated environment."
   exit 2
