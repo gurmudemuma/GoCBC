@@ -363,12 +363,12 @@ export const createOrganizationTheme = (organization: keyof typeof organizationC
         styleOverrides: {
           root: {
             borderRadius: 12,
-            ...(organization === 'BANKS' || organization === 'EXPORTER' ? {
+            ...(organization == 'BANKS' || organization === 'EXPORTER' ? {
               boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
               border: '1px solid #000000',
               '&:hover': {
-                boxShadow: '0 4px 16px rgba(155, 48, 183, 0.3)',
-                borderColor: '#9b30b7',
+                boxShadow: '0 4px 16px rgba(255, 215, 0, 0.3)',
+                borderColor: '#FFD700',
               },
             } : organization === 'NBE' ? {
               boxShadow: '0 2px 8px rgba(92, 74, 51, 0.15)',
@@ -432,7 +432,7 @@ export const createOrganizationTheme = (organization: keyof typeof organizationC
             ...(organization === 'BANKS' || organization === 'EXPORTER' ? {
               color: '#000000',
               '&.Mui-selected': {
-                color: '#9b30b7',
+                color: '#FFD700',
               },
             } : organization === 'NBE' ? {
               color: '#5C4A33',
@@ -447,7 +447,7 @@ export const createOrganizationTheme = (organization: keyof typeof organizationC
         styleOverrides: {
           indicator: {
             ...(organization === 'BANKS' || organization === 'EXPORTER' ? {
-              backgroundColor: '#9b30b7',
+              backgroundColor: '#FFD700',
               height: 3,
             } : organization === 'NBE' ? {
               backgroundColor: '#8B6F47',
@@ -464,7 +464,7 @@ export const createOrganizationTheme = (organization: keyof typeof organizationC
                 backgroundColor: '#000000',
                 color: '#FFD700',
                 fontWeight: 700,
-                borderBottom: '2px solid #9b30b7',
+                borderBottom: '2px solid #FFD700',
               },
             } : organization === 'NBE' ? {
               '& .MuiTableCell-head': {
@@ -541,10 +541,10 @@ export const createOrganizationTheme = (organization: keyof typeof organizationC
             ...(organization === 'BANKS' || organization === 'EXPORTER' ? {
               '& .MuiTableRow-root': {
                 '&:hover': {
-                  backgroundColor: 'rgba(155, 48, 183, 0.05)',
+                  backgroundColor: 'rgba(255, 215, 0, 0.05)',
                 },
                 '&.Mui-selected': {
-                  backgroundColor: 'rgba(155, 48, 183, 0.1)',
+                  backgroundColor: 'rgba(255, 215, 0, 0.1)',
                 },
               },
               '& .MuiTableCell-body': {
@@ -574,8 +574,8 @@ export const createOrganizationTheme = (organization: keyof typeof organizationC
             ...(organization === 'BANKS' || organization === 'EXPORTER' ? {
               color: '#000000',
               '&:hover': {
-                backgroundColor: 'rgba(155, 48, 183, 0.1)',
-                color: '#9b30b7',
+                backgroundColor: 'rgba(255, 215, 0, 0.1)',
+                color: '#FFD700',
               },
             } : organization === 'NBE' ? {
               color: '#5C4A33',

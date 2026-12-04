@@ -39,7 +39,7 @@ const users = [
     email: 'admin@ecta.gov.et',
     fullName: 'ECTA Administrator',
     organization: 'ECTA',
-    role: 'ECTA',
+    role: 'ECTA_APPROVER',
   },
   {
     username: 'ecx_admin',
@@ -47,7 +47,7 @@ const users = [
     email: 'admin@ecx.com.et',
     fullName: 'ECX Administrator',
     organization: 'ECX',
-    role: 'ECX',
+    role: 'ECX_APPROVER',
   },
   {
     username: 'nbe_admin',
@@ -55,7 +55,7 @@ const users = [
     email: 'admin@nbe.gov.et',
     fullName: 'NBE Administrator',
     organization: 'NBE',
-    role: 'NBE',
+    role: 'NBE_APPROVER',
   },
   {
     username: 'bank_admin',
@@ -63,7 +63,7 @@ const users = [
     email: 'admin@cbe.com.et',
     fullName: 'CBE Administrator',
     organization: 'BANKS',
-    role: 'BANKS',
+    role: 'BANK_APPROVER',
   },
   {
     username: 'customs_admin',
@@ -71,7 +71,7 @@ const users = [
     email: 'admin@customs.gov.et',
     fullName: 'Customs Administrator',
     organization: 'CUSTOMS',
-    role: 'CUSTOMS',
+    role: 'CUSTOMS_APPROVER',
   },
   {
     username: 'shipping_admin',
@@ -79,7 +79,7 @@ const users = [
     email: 'admin@shipping.com.et',
     fullName: 'Shipping Administrator',
     organization: 'SHIPPING',
-    role: 'SHIPPING',
+    role: 'SHIPPING_APPROVER',
   },
   {
     // This is the exporter login used by the quick-start and portal guides.

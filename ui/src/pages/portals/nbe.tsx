@@ -10,13 +10,10 @@ export default function NBEPortalPage() {
   return (
     <ProtectedRoute allowedRoles={[
       'NBE', 
+      'NBE_APPROVER',
       'ADMIN',
-      'NBE Officer',
-      'Forex Officer',
-      'Screening Officer',
-      'Compliance Officer',
-      'Exchange Rate Officer',
-      'Settlement Officer'
+      'NBE OFFICER',
+      'NBE_ANALYST',
     ]}>
       <Head>
         <title>NBE Portal - CECBS</title>

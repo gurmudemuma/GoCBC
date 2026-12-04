@@ -10,13 +10,9 @@ export default function CustomsPortalPage() {
   return (
     <ProtectedRoute allowedRoles={[
       'CUSTOMS', 
+      'CUSTOMS_APPROVER',
       'ADMIN',
-      'Customs Officer',
-      'Inspection Officer',
-      'Clearance Officer',
-      'Risk Analyst',
-      'ASYCUDA Officer',
-      'Duty Assessment Officer'
+      'CUSTOMS_INSPECTOR',
     ]}>
       <Head>
         <title>Customs Portal - CECBS</title>

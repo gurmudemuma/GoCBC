@@ -1911,11 +1911,9 @@ MIGRATION_EOF
 ################################################################################
 
 start_api_server() {
-    write_header "Phase 7: Starting API Server"
+    write_header "Phase 7: API Server Check (Manual Start Required)"
 
-    # Prefer a healthy API already bound to the configured port, whether it
-    # is host-managed or in Docker. This also avoids starting a stopped legacy
-    # API container over a correctly configured host API.
+    # Check if API is already running and healthy
     if is_api_healthy; then
         write_success "API server is healthy on http://localhost:$API_PORT"
         API_STARTED=true
@@ -1923,122 +1921,35 @@ start_api_server() {
         return 0
     fi
     
-    # Check if API container exists and use it
+    # Stop any Docker API container if it exists
     if docker ps -a --format '{{.Names}}' | grep -q '^cecbs-api$'; then
-        write_step "Using API from Docker container..."
-        
-        # Check if container is running
-        if docker ps --format '{{.Names}}' | grep -q '^cecbs-api$'; then
-            write_info "API container is already running"
-            
-            # Check if it's healthy
-            if is_api_healthy; then
-                write_success "API server is already healthy on http://localhost:$API_PORT"
-                API_STARTED=true
-                return 0
-            else
-                write_info "API container is starting; waiting for its health check without restarting it..."
-            fi
-        else
-            write_step "Starting API container..."
-            docker start cecbs-api >/dev/null 2>&1
-            sleep 3
-        fi
-        
-        # Wait for API to be ready with extended timeout
-        write_step "Waiting for API to initialize (this may take a minute)..."
-        
-        # Give it more time for npm install and startup
-        local attempt=0
-        local max_attempts=40  # 80 seconds total
-        local interval=2
-        
-        while [ $attempt -lt $max_attempts ]; do
-            if is_api_healthy; then
-                write_success "API server is running on http://localhost:$API_PORT (Docker)"
-                API_STARTED=true
-                return 0
-            fi
-            sleep $interval
-            attempt=$((attempt + 1))
-            printf "."
-        done
-        
-        echo ""
-        write_error "API container failed to start properly after $((max_attempts * interval)) seconds"
-        write_info "Checking container logs..."
-        docker logs cecbs-api --tail 30 2>&1 | tail -10
-        echo ""
-        write_info "Full logs: docker logs cecbs-api"
-        write_info "Diagnostic tool: ./fix-api-container.sh"
-        write_warning "Falling back to host-based API startup..."
-        
-        # Stop the problematic container
+        write_step "Stopping Docker API container (host-based API preferred)..."
         docker stop cecbs-api 2>/dev/null || true
-        
-        # Fall through to host-based startup
+        docker rm cecbs-api 2>/dev/null || true
+        write_success "Docker API container removed"
     fi
     
-    # Host-based API startup (if container doesn't exist or failed)
-    write_step "Checking if API server is already running on host..."
-    if is_api_healthy; then
-        write_success "API server is already running on port $API_PORT"
-        API_STARTED=true
-        return 0
-    fi
-    
-    # Kill any existing process on the port
-    write_step "Ensuring port $API_PORT is available..."
-    lsof -ti:$API_PORT 2>/dev/null | xargs kill -9 2>/dev/null || true
-    
-    # Start API
-    write_step "Starting API server on host..."
-    cd "$API_DIR"
-
-    # Export the persistent IPFS host settings and encryption key. dotenv in
-    # the API does not override these values, and this environment keeps
-    # document encryption stable across host API restarts.
-    if [ -f "$API_DIR/.env.ipfs" ]; then
-        set -a
-        # The generated env file contains simple KEY=value lines only.
-        . "$API_DIR/.env.ipfs"
-        set +a
-        API_IPFS_CONFIGURED=true
-    fi
-    
-    # Create logs directory
-    mkdir -p "$PROJECT_ROOT/logs"
-    
-    # Start in background
-    if [ -f "dist/server.js" ]; then
-        # Production mode
-        nohup node dist/server.js > "$PROJECT_ROOT/logs/api.log" 2>&1 &
-        API_PID=$!
-        echo $API_PID > "$PROJECT_ROOT/.api.pid"
-        write_info "API started in production mode (PID: $API_PID)"
+    # Kill any existing API process on the port (cleanup only)
+    write_step "Cleaning up any existing API process on port $API_PORT..."
+    if lsof -ti:$API_PORT 2>/dev/null >/dev/null; then
+        lsof -ti:$API_PORT 2>/dev/null | xargs kill -9 2>/dev/null || true
+        sleep 1
+        write_success "Port $API_PORT cleaned up"
     else
-        # Development mode
-        nohup npm run dev > "$PROJECT_ROOT/logs/api.log" 2>&1 &
-        API_PID=$!
-        echo $API_PID > "$PROJECT_ROOT/.api.pid"
-        write_info "API started in development mode (PID: $API_PID)"
+        write_info "Port $API_PORT is already free"
     fi
     
-    cd "$PROJECT_ROOT"
+    # Do NOT start the API - leave it for manual startup
+    echo ""
+    write_warning "API server is NOT started automatically"
+    write_info "To start the API manually, run:"
+    write_info "  cd $API_DIR && npm run dev"
+    write_info "Or for production mode:"
+    write_info "  cd $API_DIR && node dist/server.js"
+    echo ""
     
-    # Wait for API to be ready
-    local attempt
-    for attempt in $(seq 1 30); do
-        if is_api_healthy; then
-        write_success "API server is running on http://localhost:$API_PORT"
-            API_STARTED=true
-            return 0
-        fi
-        sleep 2
-    done
-    write_error "API server failed to become healthy after 60 seconds"
-    write_info "Check logs: tail -f logs/api.log"
-    return 1
+    API_STARTED=false
+    return 0
 }
 
 ################################################################################
@@ -2046,53 +1957,34 @@ start_api_server() {
 ################################################################################
 
 start_ui_server() {
-    write_header "Phase 8: Starting UI Server"
+    write_header "Phase 8: UI Server Check (Manual Start Required)"
     
-    # Check if already running
-    write_step "Checking if UI server is already running..."
+    # Check if UI is already running and healthy
     if curl -s --max-time 2 -I "http://localhost:$UI_PORT" 2>/dev/null | grep -qi "Next.js\|x-powered-by"; then
         write_success "UI server is already running on port $UI_PORT"
         UI_STARTED=true
         return 0
     fi
     
-    # Kill any existing process on the port
-    write_step "Ensuring port $UI_PORT is available..."
-    lsof -ti:$UI_PORT 2>/dev/null | xargs kill -9 2>/dev/null || true
-    
-    # Start UI
-    write_step "Starting UI server..."
-    cd "$UI_DIR"
-    
-    # Create logs directory
-    mkdir -p "$PROJECT_ROOT/logs"
-    
-    # Start in background
-    if [ -d ".next" ] && [ -f "package.json" ]; then
-        nohup npm run dev > "$PROJECT_ROOT/logs/ui.log" 2>&1 &
-        UI_PID=$!
-        echo $UI_PID > "$PROJECT_ROOT/.ui.pid"
-        write_info "UI started in development mode (PID: $UI_PID)"
+    # Kill any existing process on the port (cleanup only)
+    write_step "Cleaning up any existing UI process on port $UI_PORT..."
+    if lsof -ti:$UI_PORT 2>/dev/null >/dev/null; then
+        lsof -ti:$UI_PORT 2>/dev/null | xargs kill -9 2>/dev/null || true
+        sleep 1
+        write_success "Port $UI_PORT cleaned up"
     else
-        write_warning ".next directory not found, building UI first..."
-        npm run build
-        nohup npm run dev > "$PROJECT_ROOT/logs/ui.log" 2>&1 &
-        UI_PID=$!
-        echo $UI_PID > "$PROJECT_ROOT/.ui.pid"
-        write_info "UI started (PID: $UI_PID)"
+        write_info "Port $UI_PORT is already free"
     fi
     
-    cd "$PROJECT_ROOT"
+    # Do NOT start the UI - leave it for manual startup
+    echo ""
+    write_warning "UI server is NOT started automatically"
+    write_info "To start the UI manually, run:"
+    write_info "  cd $UI_DIR && npm run dev"
+    echo ""
     
-    # Wait for UI to be ready
-    if wait_for_http "http://localhost:$UI_PORT" "UI Server" 60; then
-        write_success "UI server is running on http://localhost:$UI_PORT"
-        UI_STARTED=true
-    else
-        write_error "UI server failed to start"
-        write_info "Check logs: tail -f logs/ui.log"
-        return 1
-    fi
+    UI_STARTED=false
+    return 0
 }
 
 ################################################################################
@@ -2193,7 +2085,7 @@ run_health_checks() {
 ################################################################################
 
 prepare_ipfs_and_api() {
-    write_header "Phase 6.5: Starting IPFS and API"
+    write_header "Phase 6.5: Starting IPFS (API Manual Startup)"
 
     local ipfs_env="$API_DIR/.env.ipfs"
     local encryption_key
@@ -2239,31 +2131,17 @@ EOF
     fi
     chmod 600 "$ipfs_env" 2>/dev/null || true
 
-    write_step "Starting IPFS and configuring the API to use it..."
+    write_step "Starting IPFS service..."
     cd "$PROJECT_ROOT"
-    local api_is_host_managed=false
-    if is_api_healthy && ! docker ps --format '{{.Names}}' | grep -q '^cecbs-api$'; then
-        api_is_host_managed=true
-    fi
-    if [ "$api_is_host_managed" = true ]; then
-        write_info "A healthy host API is already running; its IPFS setting will be checked after the daemon is ready."
-        if ! $COMPOSE -f docker-compose-fabric.yml up -d ipfs; then
-            IPFS_STATUS="unreachable"
-            write_error "Could not start the IPFS Compose service"
-            return 1
-        fi
-    elif [ "${CECBS_PREFER_HOST_API:-}" = "1" ] || [ "${CECBS_PREFER_HOST_API:-}" = "true" ]; then
-        if ! $COMPOSE -f docker-compose-fabric.yml up -d ipfs; then
-            IPFS_STATUS="unreachable"
-            write_error "Could not start the IPFS Compose service"
-            return 1
-        fi
-    elif ! $COMPOSE -f docker-compose-fabric.yml up -d ipfs cecbs-api; then
+    
+    # Always use IPFS only (no API container)
+    if ! $COMPOSE -f docker-compose-fabric.yml up -d ipfs; then
         IPFS_STATUS="unreachable"
-        write_error "Could not start IPFS/API Compose services"
+        write_error "Could not start the IPFS Compose service"
         return 1
     fi
 
+    write_step "Waiting for IPFS to be ready..."
     local attempt ipfs_ready=false
     for attempt in $(seq 1 30); do
         if curl -fsS --max-time 3 -X POST http://127.0.0.1:5001/api/v0/id >/dev/null 2>&1; then
@@ -2282,46 +2160,12 @@ EOF
         return 1
     fi
 
-    if [ "$api_is_host_managed" = true ]; then
-        if is_api_ipfs_configured; then
-            API_IPFS_CONFIGURED=true
-            write_success "The running host API already has IPFS enabled"
-            return 0
-        fi
-
-        write_warning "Restarting the healthy host API gracefully so it loads the persistent IPFS settings"
-        if ! stop_host_api_for_reconfiguration; then
-            write_error "IPFS is ready, but the API could not be restarted to load its configuration"
-            return 1
-        fi
-        API_ALREADY_RUNNING=false
-        if docker ps -a --format '{{.Names}}' | grep -q '^cecbs-api$'; then
-            if ! $COMPOSE -f docker-compose-fabric.yml up -d ipfs cecbs-api; then
-                write_error "Could not recreate the existing API container with the IPFS settings"
-                return 1
-            fi
-            API_IPFS_CONFIGURED=true
-        fi
-        if ! start_api_server; then
-            write_error "Host API did not recover after loading IPFS settings"
-            return 1
-        fi
-        if ! is_api_ipfs_configured; then
-            write_error "API restarted but /health does not report IPFS enabled"
-            return 1
-        fi
-        API_IPFS_CONFIGURED=true
-        return 0
-    fi
-
-    if ! start_api_server; then
-        write_error "API did not become healthy after its dependencies started"
-        return 1
-    fi
-    if ! is_api_ipfs_configured; then
-        write_error "API is healthy but /health does not report IPFS enabled"
-        return 1
-    fi
+    echo ""
+    write_success "IPFS is ready and API configuration file created"
+    write_info "IPFS configuration: $ipfs_env"
+    write_info "The API will automatically load these settings when you start it"
+    echo ""
+    
     API_IPFS_CONFIGURED=true
     return 0
 }
@@ -2329,61 +2173,53 @@ EOF
 initialize_nbe_data() {
     write_header "Phase 7: Initializing NBE Exchange Rate & Retention Policy"
 
-    # One source of truth (audit gap 1): NBE data is set ONLY by running
-    # scripts/set-nbe-initial-data.sh, and ONLY this phase runs it — and
-    # NBE data remains an explicit operator-approved input. Start the API
-    # first, collect the current rates interactively when they were not passed
-    # in the environment, then let the fail-loud initializer post and verify.
+    # NBE data initialization requires the API to be running
     echo ""
-
-    write_step "Starting API server..."
-    if ! start_api_server; then
+    
+    write_step "Checking if API is available..."
+    if ! is_api_healthy; then
         NBE_STATUS="api-not-running"
-        write_error "API did not become healthy; NBE data was not changed"
+        write_warning "API is not running yet (manual startup required)"
+        write_info "NBE data initialization will be skipped"
+        write_info "After starting the API, you can run: bash scripts/set-nbe-initial-data.sh"
+        return 0
+    fi
+
+    write_success "API is healthy - proceeding with NBE initialization"
+
+    if [ -z "${NBE_USD_BUYING_RATE:-}" ] || [ -z "${NBE_USD_SELLING_RATE:-}" ]; then
+        if [ -t 0 ]; then
+            write_info "Enter today's approved USD transaction rates. The script will not substitute an indicative or stale rate."
+            read -rp "Current approved USD buying rate (ETB): " NBE_USD_BUYING_RATE
+            read -rp "Current approved USD selling rate (ETB): " NBE_USD_SELLING_RATE
+            export NBE_USD_BUYING_RATE NBE_USD_SELLING_RATE
+        fi
+    fi
+    
+    if [ -z "${NBE_USD_BUYING_RATE:-}" ] || [ -z "${NBE_USD_SELLING_RATE:-}" ]; then
+        NBE_STATUS="rate-input-missing"
+        write_error "Current approved USD buying and selling rates are required; no forex rate was changed."
         return 1
     fi
 
-    if is_api_healthy; then
-        if [ -z "${NBE_USD_BUYING_RATE:-}" ] || [ -z "${NBE_USD_SELLING_RATE:-}" ]; then
-            if [ -t 0 ]; then
-                write_info "Enter today's approved USD transaction rates. The script will not substitute an indicative or stale rate."
-                read -rp "Current approved USD buying rate (ETB): " NBE_USD_BUYING_RATE
-                read -rp "Current approved USD selling rate (ETB): " NBE_USD_SELLING_RATE
-                export NBE_USD_BUYING_RATE NBE_USD_SELLING_RATE
-            fi
-        fi
-        if [ -z "${NBE_USD_BUYING_RATE:-}" ] || [ -z "${NBE_USD_SELLING_RATE:-}" ]; then
-            NBE_STATUS="rate-input-missing"
-            write_error "Current approved USD buying and selling rates are required; no forex rate was changed."
-            return 1
-        fi
+    write_success "API is running and healthy - applying supplied current NBE data..."
 
-        write_success "API is running and healthy - applying supplied current NBE data..."
-
-        # Run the NBE initialization script and report its REAL result.
-        # A failure is a failure: it is never swallowed as "already
-        # configured" (the old code did that for every failure, including
-        # login/API errors). Fail loudly so a bad rate/policy cannot hide.
-        if [ -f "$SCRIPTS_DIR/set-nbe-initial-data.sh" ]; then
-            if bash "$SCRIPTS_DIR/set-nbe-initial-data.sh"; then
-                write_success "NBE data set successfully"
-                NBE_STATUS="applied"
-            else
-                local nbe_rc=$?
-                write_error "NBE initialization FAILED (exit $nbe_rc) — NBE data was NOT set"
-                write_info "Fix the cause and re-run: bash scripts/set-nbe-initial-data.sh"
-                write_info "(Do not assume the data is already set — verify the NBE rates in the portal/API.)"
-                NBE_STATUS="failed"
-                return 1
-            fi
+    # Run the NBE initialization script
+    if [ -f "$SCRIPTS_DIR/set-nbe-initial-data.sh" ]; then
+        if bash "$SCRIPTS_DIR/set-nbe-initial-data.sh"; then
+            write_success "NBE data set successfully"
+            NBE_STATUS="applied"
         else
-            write_error "NBE initialization script not found at $SCRIPTS_DIR/set-nbe-initial-data.sh — NBE data was NOT set"
-            NBE_STATUS="script-missing"
+            local nbe_rc=$?
+            write_error "NBE initialization FAILED (exit $nbe_rc) — NBE data was NOT set"
+            write_info "Fix the cause and re-run: bash scripts/set-nbe-initial-data.sh"
+            write_info "(Do not assume the data is already set — verify the NBE rates in the portal/API.)"
+            NBE_STATUS="failed"
             return 1
         fi
     else
-        NBE_STATUS="api-not-running"
-        write_error "API health check failed; NBE data was NOT set"
+        write_error "NBE initialization script not found at $SCRIPTS_DIR/set-nbe-initial-data.sh — NBE data was NOT set"
+        NBE_STATUS="script-missing"
         return 1
     fi
 }

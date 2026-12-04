@@ -34,6 +34,48 @@ export const DynamicThemeProvider: React.FC<ThemeProviderProps> = ({ children })
   const organizationKey = useMemo(() => {
     if (!user) return 'DEFAULT';
     
+    // Normalize role by stripping _APPROVER suffix and handling sub-roles
+    let normalizedRole: string = user.role;
+    if (normalizedRole.endsWith('_APPROVER')) {
+      normalizedRole = normalizedRole.replace('_APPROVER', '');
+    }
+    
+    // Map all Banks sub-roles to BANKS theme
+    const banksRoles = ['BANK_MAKER', 'BANK_CHECKER', 'BANK OFFICER', 'FOREX OFFICER', 'BANK', 'BANKS'];
+    if (banksRoles.includes(normalizedRole)) {
+      normalizedRole = 'BANKS';
+    }
+    
+    // Map all NBE sub-roles to NBE theme
+    const nbeRoles = ['NBE OFFICER', 'NBE_ANALYST'];
+    if (nbeRoles.includes(normalizedRole)) {
+      normalizedRole = 'NBE';
+    }
+    
+    // Map all ECTA sub-roles to ECTA theme
+    const ectaRoles = ['ECTA_OFFICER', 'ECTA_SUPERVISOR', 'ECTA_INSPECTOR'];
+    if (ectaRoles.includes(normalizedRole)) {
+      normalizedRole = 'ECTA';
+    }
+    
+    // Map all ECX sub-roles to ECX theme
+    const ecxRoles = ['ECX_OPERATOR'];
+    if (ecxRoles.includes(normalizedRole)) {
+      normalizedRole = 'ECX';
+    }
+    
+    // Map all Customs sub-roles to CUSTOMS theme
+    const customsRoles = ['CUSTOMS_INSPECTOR', 'CUSTOM'];
+    if (customsRoles.includes(normalizedRole)) {
+      normalizedRole = 'CUSTOMS';
+    }
+    
+    // Map all Shipping sub-roles to SHIPPING theme
+    const shippingRoles = ['SHIPPING_OPERATOR'];
+    if (shippingRoles.includes(normalizedRole)) {
+      normalizedRole = 'SHIPPING';
+    }
+    
     // Map user roles to organization keys
     const roleMap: Record<string, keyof typeof organizationColors> = {
       ECTA: 'ECTA',
@@ -46,7 +88,7 @@ export const DynamicThemeProvider: React.FC<ThemeProviderProps> = ({ children })
       ADMIN: 'BANKS', // Default admin to Banks theme
     };
 
-    return roleMap[user.role] || 'DEFAULT';
+    return roleMap[normalizedRole] || 'DEFAULT';
   }, [user]);
 
   // Create theme based on organization

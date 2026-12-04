@@ -498,10 +498,13 @@ const ECXPortal: React.FC = () => {
     const isSuperAdmin = userRole === 'ADMIN';
     
     const allTabs = [
-      { index: 0, label: `Coffee Lots`, icon: <Coffee sx={{ fontSize: 20 }} />, roles: ['ECX', 'ADMIN', 'ECX Officer', 'Grading Officer', 'Warehouse Officer', 'Registration Officer', 'Release Officer'] },
-      { index: 1, label: 'Market Prices', icon: <TrendingUp sx={{ fontSize: 20 }} />, roles: ['ECX', 'ADMIN', 'ECX Officer'] },
-      { index: 2, label: 'Grading Standards', icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECX', 'ADMIN', 'ECX Officer', 'Grading Officer'] },
-      { index: 4, label: 'Service Charges', icon: <AttachMoney sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_ADMIN', 'ADMIN'] },
+      // Role Segregation:
+      // - ECX_OPERATOR: Operational processing
+      // - ECX_APPROVER: Full supervisory access
+      { index: 0, label: `Coffee Lots`, icon: <Coffee sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_APPROVER', 'ADMIN', 'ECX_OPERATOR'] },
+      { index: 1, label: 'Market Prices', icon: <TrendingUp sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_APPROVER', 'ADMIN', 'ECX_OPERATOR'] },
+      { index: 2, label: 'Grading Standards', icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_APPROVER', 'ADMIN', 'ECX_OPERATOR'] },
+      { index: 4, label: 'Service Charges', icon: <AttachMoney sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_APPROVER', 'ECX_ADMIN', 'ADMIN'] },
       // User Management used to be tab 3 here. It moved to the account
       // menu (Settings → User Management, /settings?section=users); the
       // ?tab= redirect below keeps old deep-links working.

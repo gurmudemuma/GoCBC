@@ -9,7 +9,15 @@
 export function canManageUsers(role: string | undefined | null): boolean {
   if (!role) return false;
   if (role === 'ADMIN') return true;
-  if (['ECTA', 'ECX', 'NBE', 'BANKS', 'CUSTOMS', 'SHIPPING'].includes(role)) return true;
+  // Include both base roles and _APPROVER roles for portal admins
+  if ([
+    'ECTA', 'ECTA_APPROVER',
+    'ECX', 'ECX_APPROVER',
+    'NBE', 'NBE_APPROVER',
+    'BANKS', 'BANK_APPROVER',
+    'CUSTOMS', 'CUSTOMS_APPROVER',
+    'SHIPPING', 'SHIPPING_APPROVER'
+  ].includes(role)) return true;
   return role.endsWith(' Portal Administrator');
 }
 

@@ -33,50 +33,35 @@ export default function Home() {
           EXPORTER: '/portals/exporter',
           ADMIN: '/admin', // Super Admin Portal
           
+          // Approver roles (portal admins)
+          ECTA_APPROVER: '/portals/ecta',
+          ECX_APPROVER: '/portals/ecx',
+          NBE_APPROVER: '/portals/nbe',
+          BANK_APPROVER: '/portals/banks',
+          CUSTOMS_APPROVER: '/portals/customs',
+          SHIPPING_APPROVER: '/portals/shipping',
+          
           // ECTA sub-roles
-          'Quality Inspector': '/portals/ecta',
-          'Lab Analyst': '/portals/ecta',
-          'Phytosanitary Officer': '/portals/ecta',
-          'License Officer': '/portals/ecta',
-          'Permit Officer': '/portals/ecta',
-          'ECTA Officer': '/portals/ecta',
+          ECTA_OFFICER: '/portals/ecta',
           
           // ECX sub-roles
-          'Grading Officer': '/portals/ecx',
-          'Warehouse Officer': '/portals/ecx',
-          'Registration Officer': '/portals/ecx',
-          'Release Officer': '/portals/ecx',
-          'ECX Officer': '/portals/ecx',
+          ECX_OPERATOR: '/portals/ecx',
           
           // NBE sub-roles
-          'NBE Officer': '/portals/nbe',
-          'Forex Officer': '/portals/nbe',
-          'Screening Officer': '/portals/nbe',
-          'Compliance Officer': '/portals/nbe',
-          'Exchange Rate Officer': '/portals/nbe',
-          'Settlement Officer': '/portals/nbe',
+          'NBE OFFICER': '/portals/nbe',
+          NBE_ANALYST: '/portals/nbe',
           
           // BANKS sub-roles
-          'Bank Officer': '/portals/banks',
-          'Branch Manager': '/portals/banks',
-          'Trade Finance Officer': '/portals/banks',
-          'Credit Analyst': '/portals/banks',
-          'LC Officer': '/portals/banks',
+          'BANK OFFICER': '/portals/banks',
+          BANK_MAKER: '/portals/banks',
+          BANK_CHECKER: '/portals/banks',
+          'FOREX OFFICER': '/portals/banks',
           
           // CUSTOMS sub-roles
-          'Customs Officer': '/portals/customs',
-          'Inspection Officer': '/portals/customs',
-          'Clearance Officer': '/portals/customs',
-          'Risk Analyst': '/portals/customs',
-          'ASYCUDA Officer': '/portals/customs',
-          'Duty Assessment Officer': '/portals/customs',
+          CUSTOMS_INSPECTOR: '/portals/customs',
           
           // SHIPPING sub-roles
-          'Logistics Officer': '/portals/shipping',
-          'Documentation Officer': '/portals/shipping',
-          'Operations Manager': '/portals/shipping',
-          'Shipping Coordinator': '/portals/shipping',
-          'Freight Forwarder': '/portals/shipping',
+          SHIPPING_OPERATOR: '/portals/shipping',
         };
         
         const targetPortal = portalRoutes[user.role] || '/portals/ecta';

@@ -248,12 +248,15 @@ const CustomsPortal: React.FC = () => {
     const isSuperAdmin = userRole === 'ADMIN';
     
     const allTabs = [
-      { index: 0, label: 'Submitted', icon: <LocalShipping />, roles: ['CUSTOMS', 'ADMIN', 'CUSTOMS Portal Administrator', 'Customs Officer'] },
-      { index: 1, label: 'Inspecting', icon: <Security />, roles: ['CUSTOMS', 'ADMIN', 'CUSTOMS Portal Administrator', 'Customs Officer', 'Inspection Officer'] },
-      { index: 2, label: 'Under Review', icon: <Warning />, roles: ['CUSTOMS', 'ADMIN', 'CUSTOMS Portal Administrator', 'Customs Officer', 'Clearance Officer'] },
-      { index: 3, label: 'Cleared', icon: <CheckCircle />, roles: ['CUSTOMS', 'ADMIN', 'CUSTOMS Portal Administrator', 'Customs Officer', 'Clearance Officer'] },
-      { index: 4, label: 'Rejected', icon: <Cancel />, roles: ['CUSTOMS', 'ADMIN', 'CUSTOMS Portal Administrator', 'Customs Officer'] },
-      { index: 5, label: 'Border Crossing', icon: <DirectionsBoat />, roles: ['CUSTOMS', 'ADMIN', 'CUSTOMS Portal Administrator', 'Customs Officer', 'Border Officer', 'Inspection Officer'] },
+      // Role Segregation:
+      // - CUSTOMS_INSPECTOR: Inspection and processing
+      // - CUSTOMS_APPROVER: Full supervisory access
+      { index: 0, label: 'Submitted', icon: <LocalShipping />, roles: ['CUSTOMS', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
+      { index: 1, label: 'Inspecting', icon: <Security />, roles: ['CUSTOMS', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
+      { index: 2, label: 'Under Review', icon: <Warning />, roles: ['CUSTOMS', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
+      { index: 3, label: 'Cleared', icon: <CheckCircle />, roles: ['CUSTOMS', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
+      { index: 4, label: 'Rejected', icon: <Cancel />, roles: ['CUSTOMS', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
+      { index: 5, label: 'Border Crossing', icon: <DirectionsBoat />, roles: ['CUSTOMS', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
       // User Management (6) and Audit Trail (7) used to be tabs here.
       // They moved to the account menu (Settings → User Management /
       // System Management, /settings?section=users | system); the

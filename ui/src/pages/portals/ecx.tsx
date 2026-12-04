@@ -10,12 +10,9 @@ export default function ECXPortalPage() {
   return (
     <ProtectedRoute allowedRoles={[
       'ECX', 
+      'ECX_APPROVER',
       'ADMIN',
-      'Grading Officer',
-      'Warehouse Officer',
-      'Registration Officer',
-      'Release Officer',
-      'ECX Officer'
+      'ECX_OPERATOR',
     ]}>
       <Head>
         <title>ECX Portal - CECBS</title>

@@ -10,12 +10,12 @@ export default function BanksPortalPage() {
   return (
     <ProtectedRoute allowedRoles={[
       'BANKS', 
+      'BANK_APPROVER',
       'ADMIN',
-      'Bank Officer',
-      'Branch Manager',
-      'Trade Finance Officer',
-      'Credit Analyst',
-      'LC Officer'
+      'BANK OFFICER',
+      'BANK_MAKER',
+      'BANK_CHECKER',
+      'FOREX OFFICER',
     ]}>
       <Head>
         <title>Banks Portal - CECBS</title>

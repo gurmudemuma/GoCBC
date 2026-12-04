@@ -20,7 +20,8 @@ fi
 if [ "$lock_hash" != "$installed_hash" ] || \
    [ ! -x node_modules/.bin/ts-node-dev ] || \
    { [ -f node_modules/.bin/ts-node-dev ] && grep -q 'node.exe' node_modules/.bin/ts-node-dev; }; then
-  rm -rf node_modules
+  # Clean node_modules content instead of removing the mount point
+  find node_modules -mindepth 1 -maxdepth 1 ! -name '.gocbc-package-lock-hash' -exec rm -rf {} + 2>/dev/null || true
   npm ci
   printf '%s\n' "$lock_hash" > "$hash_file"
 fi

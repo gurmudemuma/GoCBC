@@ -1,48 +1,42 @@
 import React from 'react';
-import Head from 'next/head';
-import { Box, Container, Typography, Button } from '@mui/material';
 import { useRouter } from 'next/router';
-import ReportProblemIcon from '@mui/icons-material/ReportProblem';
+import Head from 'next/head';
+import { Box, Container, Typography, Button, Paper } from '@mui/material';
+import { Home, Refresh } from '@mui/icons-material';
 
-export default function ServerErrorPage() {
+export default function Custom500() {
   const router = useRouter();
 
   return (
     <>
       <Head>
         <title>500 - Server Error | CECBS</title>
-        <meta name="description" content="Internal server error" />
       </Head>
       <Box
         sx={{
-          display: 'flex',
-          flexDirection: 'column',
           minHeight: '100vh',
+          display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          bgcolor: 'background.default',
+          background: 'linear-gradient(135deg, #9b30b7 0%, #FFD700 100%)',
+          p: 2,
         }}
       >
         <Container maxWidth="sm">
-          <Box
+          <Paper
+            elevation={8}
             sx={{
+              p: { xs: 3, sm: 5 },
               textAlign: 'center',
-              py: 8,
+              borderRadius: 3,
             }}
           >
-            <ReportProblemIcon
-              sx={{
-                fontSize: '8rem',
-                color: 'warning.main',
-                mb: 2,
-              }}
-            />
             <Typography
               variant="h1"
               sx={{
-                fontSize: '4rem',
+                fontSize: { xs: '4rem', sm: '6rem' },
                 fontWeight: 700,
-                color: 'text.primary',
+                color: '#9b30b7',
                 mb: 2,
               }}
             >
@@ -53,34 +47,56 @@ export default function ServerErrorPage() {
               sx={{
                 mb: 2,
                 fontWeight: 600,
+                color: '#000000',
               }}
             >
-              Internal Server Error
+              Server Error
             </Typography>
             <Typography
               variant="body1"
-              color="text.secondary"
-              sx={{ mb: 4 }}
+              sx={{
+                mb: 4,
+                color: '#666666',
+              }}
             >
-              Something went wrong on our end. Please try again later.
+              Something went wrong on our end. We're working to fix the issue. Please try again later.
             </Typography>
-            <Box sx={{ display: 'flex', gap: 2, justifyContent: 'center' }}>
+            <Box sx={{ display: 'flex', gap: 2, justifyContent: 'center', flexWrap: 'wrap' }}>
               <Button
                 variant="contained"
-                onClick={() => router.push('/')}
-                size="large"
-              >
-                Go to Home
-              </Button>
-              <Button
-                variant="outlined"
+                startIcon={<Refresh />}
                 onClick={() => router.reload()}
-                size="large"
+                sx={{
+                  background: 'linear-gradient(135deg, #9b30b7 0%, #9b30b7 100%)',
+                  color: '#ffffff',
+                  px: 3,
+                  py: 1.5,
+                  '&:hover': {
+                    background: 'linear-gradient(135deg, #7a2592 0%, #7a2592 100%)',
+                  },
+                }}
               >
                 Retry
               </Button>
+              <Button
+                variant="outlined"
+                startIcon={<Home />}
+                onClick={() => router.push('/')}
+                sx={{
+                  borderColor: '#9b30b7',
+                  color: '#9b30b7',
+                  px: 3,
+                  py: 1.5,
+                  '&:hover': {
+                    borderColor: '#7a2592',
+                    backgroundColor: 'rgba(155, 48, 183, 0.05)',
+                  },
+                }}
+              >
+                Home
+              </Button>
             </Box>
-          </Box>
+          </Paper>
         </Container>
       </Box>
     </>

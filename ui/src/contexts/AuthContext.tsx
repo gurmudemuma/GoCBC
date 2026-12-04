@@ -16,47 +16,31 @@ export type UserRole =
   | 'SHIPPING' 
   | 'EXPORTER' 
   | 'ADMIN'
+  // Portal Administrator roles (_APPROVER suffix)
+  | 'NBE_APPROVER'
+  | 'ECTA_APPROVER'
+  | 'ECX_APPROVER'
+  | 'BANK_APPROVER'
+  | 'CUSTOMS_APPROVER'
+  | 'SHIPPING_APPROVER'
   // ECTA specific roles
   | 'ECTA_SUPERVISOR'
   | 'ECTA_INSPECTOR'
-  | 'Quality Inspector'
-  | 'Lab Analyst'
-  | 'Phytosanitary Officer'
-  | 'License Officer'
-  | 'Permit Officer'
-  | 'ECTA Officer'
+  | 'ECTA_OFFICER'
   // ECX specific roles
-  | 'Grading Officer'
-  | 'Warehouse Officer'
-  | 'Registration Officer'
-  | 'Release Officer'
-  | 'ECX Officer'
+  | 'ECX_OPERATOR'
   // NBE specific roles
-  | 'NBE Officer'
-  | 'Forex Officer'
-  | 'Screening Officer'
-  | 'Compliance Officer'
-  | 'Exchange Rate Officer'
-  | 'Settlement Officer'
-  // Banks specific roles
-  | 'Bank Officer'
-  | 'Branch Manager'
-  | 'Trade Finance Officer'
-  | 'Credit Analyst'
-  | 'LC Officer'
+  | 'NBE OFFICER'
+  | 'NBE_ANALYST'
+  // Banks specific roles (maker-checker model)
+  | 'BANK OFFICER'
+  | 'BANK_MAKER'
+  | 'BANK_CHECKER'
+  | 'FOREX OFFICER'
   // Customs specific roles
-  | 'Customs Officer'
-  | 'Inspection Officer'
-  | 'Clearance Officer'
-  | 'Risk Analyst'
-  | 'ASYCUDA Officer'
-  | 'Duty Assessment Officer'
+  | 'CUSTOMS_INSPECTOR'
   // Shipping specific roles
-  | 'Logistics Officer'
-  | 'Documentation Officer'
-  | 'Operations Manager'
-  | 'Shipping Coordinator'
-  | 'Freight Forwarder';
+  | 'SHIPPING_OPERATOR';
 
 export interface User {
   id: string;

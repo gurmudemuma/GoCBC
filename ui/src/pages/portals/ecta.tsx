@@ -10,13 +10,9 @@ export default function ECTAPortalPage() {
   return (
     <ProtectedRoute allowedRoles={[
       'ECTA', 
+      'ECTA_APPROVER',
       'ADMIN',
-      'Quality Inspector',
-      'Lab Analyst',
-      'Phytosanitary Officer',
-      'License Officer',
-      'Permit Officer',
-      'ECTA Officer'
+      'ECTA_OFFICER',
     ]}>
       <Head>
         <title>ECTA Portal - CECBS</title>

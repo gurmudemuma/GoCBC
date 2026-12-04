@@ -1185,21 +1185,25 @@ const NBEPortal: React.FC = () => {
     
     const allTabs = [
       // Operational Tabs (like Banks Portal)
-      { index: 0, label: `Forex Monitoring`, icon: <CurrencyExchange sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer', 'Forex Officer', 'Exchange Rate Officer'] },
-      { index: 1, label: `LC Monitoring`, icon: <AccountBalance sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer', 'Forex Officer'] },
-      { index: 2, label: `Exchange Rates`, icon: <TrendingUp sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer', 'Exchange Rate Officer'] },
-      { index: 3, label: 'SWIFT Monitoring', icon: <FlightTakeoff sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer', 'Settlement Officer'] },
-      { index: 4, label: 'Forex Allocation Repatriation', icon: <CheckCircle sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer', 'Forex Officer', 'Settlement Officer'] },
-      { index: 5, label: 'Policy & Compliance', icon: <Gavel sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer', 'Compliance Officer', 'Screening Officer'] },
+      // Role Segregation:
+      // - NBE OFFICER: Broad monitoring and operational oversight
+      // - NBE_ANALYST: Analytics and reporting
+      // - NBE_APPROVER: Full supervisory access
+      { index: 0, label: `Forex Monitoring`, icon: <CurrencyExchange sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER'] },
+      { index: 1, label: `LC Monitoring`, icon: <AccountBalance sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER'] },
+      { index: 2, label: `Exchange Rates`, icon: <TrendingUp sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER'] },
+      { index: 3, label: 'SWIFT Monitoring', icon: <FlightTakeoff sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER'] },
+      { index: 4, label: 'Forex Allocation Repatriation', icon: <CheckCircle sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER'] },
+      { index: 5, label: 'Policy & Compliance', icon: <Gavel sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER'] },
       // Analytics & Admin Tabs
-      { index: 6, label: 'Analytics', icon: <Assessment sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer'] },
+      { index: 6, label: 'Analytics', icon: <Assessment sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER', 'NBE_ANALYST'] },
       // User Management (7) and Audit Trail (8) used to be tabs here.
       // They moved to the account menu (Settings → User Management /
       // System Management, /settings?section=users | system); the
       // ?tab= redirect below keeps old deep-links working. Indices 7–8
       // stay RESERVED (not reused): Payment Release keeps 9, so an old
       // ?tab=7/?tab=8 link can never be mistaken for it.
-      { index: 9, label: 'Payment Release', icon: <AttachMoney sx={{ fontSize: 20 }} />, roles: ['NBE', 'ADMIN', 'NBE Officer', 'Settlement Officer'] },
+      { index: 9, label: 'Payment Release', icon: <AttachMoney sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER'] },
     ];
     
     if (isSuperAdmin) return allTabs;

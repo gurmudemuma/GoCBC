@@ -59,10 +59,12 @@ type Props = {
 // Transparent-background emblem assets (processed from the originals in
 // ui/public/logo/ — see the header comment; originals are untouched).
 const logoMap: Record<string, string> = {
+  BANK: '/logo/cbe-mark.png',
   BANKS: '/logo/cbe-mark.png',
   NBE: '/logo/nbe-mark.png',
   ECTA: '/logo/ecta-mark.png',
   ECX: '/logo/ecx-mark.png',
+  CUSTOM: '/logo/customx-mark.png',
   CUSTOMS: '/logo/customx-mark.png',
   SHIPPING: '/logo/shipping-mark.png',
   EXPORTER: '/logo/ecta-mark.png', // Exporters use ECTA logo
@@ -75,9 +77,17 @@ const TEXT_GAP = 12;
 const FALLBACK_BRAND = { orgName: 'CECBS', portalName: 'Admin Portal' };
 
 // Roles are org keys ('ECTA', 'BANKS', ...) but some users carry the
-// display role ('ECTA Portal Administrator'); normalise both to the key.
+// display role ('ECTA Portal Administrator') or approver role ('BANK_APPROVER');
+// normalise all to the base org key.
 function orgKey(role: string): string {
-  return role.replace(/ Portal Administrator$/, '');
+  // Strip ' Portal Administrator' suffix
+  let key = role.replace(/ Portal Administrator$/, '');
+  // Strip '_APPROVER' suffix for portal admin roles
+  key = key.replace(/_APPROVER$/, '');
+  // Map singular to plural for BANKS and CUSTOMS
+  if (key === 'BANK') key = 'BANKS';
+  if (key === 'CUSTOM') key = 'CUSTOMS';
+  return key;
 }
 
 export default function OrganizationLogo({ role, height = 40 }: Props) {
@@ -85,6 +95,8 @@ export default function OrganizationLogo({ role, height = 40 }: Props) {
   const src = logoMap[key];
   const brand =
     (PORTAL_BRANDS as Record<string, { orgName: string; portalName: string }>)[key] || FALLBACK_BRAND;
+
+  console.log('[OrganizationLogo] role:', role, 'key:', key, 'src:', src, 'brand:', brand);
 
   return (
     <Box

@@ -768,39 +768,45 @@ const BanksPortal: React.FC = () => {
     const isSuperAdmin = userRole === 'ADMIN';
     
     // Define parent categories with their child tabs
+    // Role Segregation (Maker-Checker Model):
+    // - BANK_MAKER: Initiates LC applications and payment methods
+    // - BANK_CHECKER: Verifies documents and checks for discrepancies
+    // - BANK OFFICER: Operations (payment release, settlements, SWIFT, analytics)
+    // - FOREX OFFICER: Specialized forex and settlements only
+    // - BANK_APPROVER: Full supervisory access to all tabs
     const tabStructure = [
       {
         id: 'payment-operations',
         label: 'Payment Operations',
         icon: React.createElement(Payment),
-        roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'LC Officer', 'Payment Officer', 'Document Officer'],
+        roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER', 'BANK_MAKER', 'BANK_CHECKER'],
         children: [
           { 
             id: 'payment-methods', 
             label: 'Payment Methods', 
             icon: React.createElement(Payment),
-            roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'LC Officer', 'Payment Officer'],
+            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK_MAKER'], // Maker initiates LCs
             tabIndex: 0
           },
           { 
             id: 'document-examination', 
             label: `Document Examination${pendingPaymentDocumentReviewCount > 0 ? ` (${pendingPaymentDocumentReviewCount})` : ''}`,
             icon: React.createElement(Description),
-            roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Document Officer'],
+            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK_CHECKER'], // Checker verifies documents
             tabIndex: 2
           },
           { 
             id: 'payment-release', 
             label: `Payment Release${lcsForPaymentRelease.length > 0 ? ` (${lcsForPaymentRelease.length})` : ''}`, 
             icon: React.createElement(AttachMoney),
-            roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Payment Officer'],
+            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER'], // Officer releases payments
             tabIndex: 3
           },
           { 
             id: 'lc-discrepancies', 
             label: 'LC Discrepancies', 
             icon: React.createElement(Error),
-            roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'LC Officer', 'Document Officer'],
+            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK_MAKER', 'BANK_CHECKER'], // Both maker/checker see discrepancies
             tabIndex: 9
           },
         ]
@@ -809,20 +815,20 @@ const BanksPortal: React.FC = () => {
         id: 'forex-settlements',
         label: 'Forex & Settlements',
         icon: React.createElement(CurrencyExchange),
-        roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Forex Officer', 'LC Officer', 'Payment Officer'],
+        roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER', 'FOREX OFFICER'],
         children: [
           { 
             id: 'forex-allocations', 
             label: `Forex Allocations${persistedForexAllocations.length > 0 ? ` (${persistedForexAllocations.length})` : ''}`, 
             icon: React.createElement(CurrencyExchange),
-            roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Forex Officer'],
+            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'FOREX OFFICER'], // Forex officer handles forex
             tabIndex: 1
           },
           { 
             id: 'lc-settlements', 
             label: `LC Settlements${deliveredShipments.length > 0 ? ` (${deliveredShipments.length})` : ''}`, 
             icon: React.createElement(CheckCircle),
-            roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'LC Officer', 'Payment Officer'],
+            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER', 'FOREX OFFICER'], // Both officer types settle
             tabIndex: 5
           },
         ]
@@ -831,13 +837,13 @@ const BanksPortal: React.FC = () => {
         id: 'communication',
         label: 'Communication & Issues',
         icon: React.createElement(MessageOutlined),
-        roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'SWIFT Officer', 'LC Officer', 'Document Officer'],
+        roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER'],
         children: [
           { 
             id: 'swift-messages', 
             label: `SWIFT Messages${swiftMessages.length > 0 ? ` (${swiftMessages.length})` : ''}`, 
             icon: React.createElement(AccountBalance),
-            roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'SWIFT Officer'],
+            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER'], // Officer handles SWIFT
             tabIndex: 4
           },
         ]
@@ -846,13 +852,13 @@ const BanksPortal: React.FC = () => {
         id: 'service-charges',
         label: 'Service Charges',
         icon: React.createElement(AttachMoney),
-        roles: ['BANKS', 'ADMIN', 'BANK_ADMIN'],
+        roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK_ADMIN'],
         children: [
           {
             id: 'service-charges',
             label: 'Service Charges',
             icon: React.createElement(AttachMoney),
-            roles: ['BANKS', 'ADMIN', 'BANK_ADMIN'],
+            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK_ADMIN'], // Admin only
             tabIndex: 11
           },
         ]
@@ -867,13 +873,13 @@ const BanksPortal: React.FC = () => {
         id: 'analytics',
         label: 'Analytics',
         icon: React.createElement(Assessment),
-        roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer'],
+        roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER'],
         children: [
           {
             id: 'analytics',
             label: 'Analytics',
             icon: React.createElement(Assessment),
-            roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer'],
+            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER'], // Officer views analytics
             tabIndex: 6
           },
         ]

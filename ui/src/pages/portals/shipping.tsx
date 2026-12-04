@@ -10,12 +10,9 @@ export default function ShippingPortalPage() {
   return (
     <ProtectedRoute allowedRoles={[
       'SHIPPING', 
+      'SHIPPING_APPROVER',
       'ADMIN',
-      'Logistics Officer',
-      'Documentation Officer',
-      'Operations Manager',
-      'Shipping Coordinator',
-      'Freight Forwarder'
+      'SHIPPING_OPERATOR',
     ]}>
       <Head>
         <title>Shipping Portal - CECBS</title>

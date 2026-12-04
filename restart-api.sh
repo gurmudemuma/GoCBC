@@ -1,61 +1,51 @@
 #!/bin/bash
+# Quick restart of API server only
 
-# Portable repository root (Linux / macOS / Git Bash)
-if [ -z "${GO_CBC_ROOT:-}" ]; then
-  _gocbc_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  while [ "$_gocbc_here" != "/" ]; do
-    if [ -f "$_gocbc_here/scripts/lib/repo-root.sh" ]; then
-      # shellcheck disable=SC1091
-      . "$_gocbc_here/scripts/lib/repo-root.sh"
-      break
-    fi
-    _gocbc_here="$(dirname "$_gocbc_here")"
-  done
-  [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
-fi
 echo "🔄 Restarting API Server..."
 echo ""
 
-# Kill all ts-node-dev processes running server.ts
-echo "1. Stopping all running API instances..."
-pkill -f "ts-node-dev.*server.ts" && echo "   ✓ Stopped existing processes" || echo "   ℹ No processes found"
+# Find and kill existing API process
+echo "▶ Stopping existing API process..."
+pkill -f "node.*dist/server.js" || echo "  (No existing process found)"
 
-# Wait a moment for ports to be released
+# Wait a moment
 sleep 2
 
-# Verify port 3001 is free
-if ss -tln | grep -q ":3001 "; then
-    echo "   ⚠ Port 3001 still in use, forcing cleanup..."
-    fuser -k 3001/tcp 2>/dev/null
-    sleep 1
+# Start API again
+echo ""
+echo "▶ Starting API server..."
+cd /home/guda/Proj/GoCBC/api
+
+# Build if needed
+if [ ! -d "dist" ]; then
+  echo "  Building TypeScript..."
+  npm run build
 fi
 
-echo ""
-echo "2. Starting API server..."
-cd ${GO_CBC_ROOT}/api
-npm run dev > api.log 2>&1 &
+# Start in background
+nohup npm start > ../api-restart.log 2>&1 &
 API_PID=$!
 
-echo "   ✓ API started (PID: $API_PID)"
+echo "  API started with PID: $API_PID"
 echo ""
-echo "3. Waiting for API to be ready..."
 
-# Wait up to 30 seconds for API to respond
+# Wait for API to be ready
+echo "▶ Waiting for API to be ready..."
 for i in {1..30}; do
-    if curl -s http://localhost:3001/health > /dev/null 2>&1; then
-        echo "   ✓ API is responding!"
-        echo ""
-        echo "✅ API successfully restarted"
-        echo ""
-        echo "Health check:"
-        curl -s http://localhost:3001/health | jq '.' 2>/dev/null || curl -s http://localhost:3001/health
-        exit 0
-    fi
-    printf "."
-    sleep 1
+  if curl -s http://localhost:3001/health > /dev/null 2>&1; then
+    echo "  ✅ API is ready!"
+    echo ""
+    echo "🎉 API restarted successfully!"
+    echo ""
+    echo "  API: http://localhost:3001"
+    echo "  Health: http://localhost:3001/health"
+    echo "  Logs: tail -f /home/guda/Proj/GoCBC/api-restart.log"
+    exit 0
+  fi
+  echo "  Waiting... ($i/30)"
+  sleep 1
 done
 
-echo ""
-echo "   ⚠ API is not responding yet. Check logs with:"
-echo "      tail -f ${GO_CBC_ROOT}/api/api.log"
+echo "  ⚠️  API didn't respond within 30 seconds"
+echo "  Check logs: tail -f /home/guda/Proj/GoCBC/api-restart.log"
 exit 1

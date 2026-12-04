@@ -173,7 +173,15 @@ router.get('/',
       // Check if user has permission to view users
       // ADMIN can see all, other roles can only see their organization
       const isAdmin = userRole === 'ADMIN';
-      const canManageUsers = ['ADMIN', 'ECTA', 'ECX', 'NBE', 'BANKS', 'CUSTOMS', 'SHIPPING'].includes(userRole);
+      const canManageUsers = [
+        'ADMIN',
+        'ECTA', 'ECTA_APPROVER',
+        'ECX', 'ECX_APPROVER',
+        'NBE', 'NBE_APPROVER',
+        'BANKS', 'BANK_APPROVER',
+        'CUSTOMS', 'CUSTOMS_APPROVER',
+        'SHIPPING', 'SHIPPING_APPROVER'
+      ].includes(userRole);
 
       if (!canManageUsers) {
         return res.status(403).json({
@@ -344,8 +352,16 @@ router.post('/',
       const userOrganization = requestingUser?.organization;
       const isAdmin = userRole === 'ADMIN';
 
-      // Check permissions
-      const canManageUsers = ['ADMIN', 'ECTA', 'ECX', 'NBE', 'BANKS', 'CUSTOMS', 'SHIPPING'].includes(userRole);
+      // Check permissions - allow both base roles and _APPROVER roles
+      const canManageUsers = [
+        'ADMIN', 
+        'ECTA', 'ECTA_APPROVER',
+        'ECX', 'ECX_APPROVER',
+        'NBE', 'NBE_APPROVER',
+        'BANKS', 'BANK_APPROVER',
+        'CUSTOMS', 'CUSTOMS_APPROVER',
+        'SHIPPING', 'SHIPPING_APPROVER'
+      ].includes(userRole);
 
       if (!canManageUsers) {
         return res.status(403).json({
@@ -653,7 +669,15 @@ router.get('/:userId',
 
       // Check permissions: Admin, same organization admin, or own profile
       const isOwnProfile = requestingUser.userId === userId;
-      const canViewOrgUsers = ['ADMIN', 'ECTA', 'ECX', 'NBE', 'BANKS', 'CUSTOMS', 'SHIPPING'].includes(requestingUser.role);
+      const canViewOrgUsers = [
+        'ADMIN',
+        'ECTA', 'ECTA_APPROVER',
+        'ECX', 'ECX_APPROVER',
+        'NBE', 'NBE_APPROVER',
+        'BANKS', 'BANK_APPROVER',
+        'CUSTOMS', 'CUSTOMS_APPROVER',
+        'SHIPPING', 'SHIPPING_APPROVER'
+      ].includes(requestingUser.role);
 
       if (!isAdmin && !isOwnProfile && !canViewOrgUsers) {
         return res.status(403).json({
@@ -782,7 +806,15 @@ router.put('/:userId',
 
       const isAdmin = requestingUser.role === 'ADMIN';
       const isOwnProfile = requestingUser.userId === userId;
-      const canManageUsers = ['ADMIN', 'ECTA', 'ECX', 'NBE', 'BANKS', 'CUSTOMS', 'SHIPPING'].includes(requestingUser.role);
+      const canManageUsers = [
+        'ADMIN',
+        'ECTA', 'ECTA_APPROVER',
+        'ECX', 'ECX_APPROVER',
+        'NBE', 'NBE_APPROVER',
+        'BANKS', 'BANK_APPROVER',
+        'CUSTOMS', 'CUSTOMS_APPROVER',
+        'SHIPPING', 'SHIPPING_APPROVER'
+      ].includes(requestingUser.role);
 
       // Get target user to check organization and role
       const targetUser = await db.get('SELECT organization, role, username FROM users WHERE id = $1', [userId]);
@@ -795,7 +827,14 @@ router.put('/:userId',
       }
 
       const isSameOrg = targetUser.organization === requestingUser.organization;
-      const targetIsPortalAdmin = ['ECTA', 'ECX', 'NBE', 'BANKS', 'CUSTOMS', 'SHIPPING'].includes(targetUser.role);
+      const targetIsPortalAdmin = [
+        'ECTA', 'ECTA_APPROVER',
+        'ECX', 'ECX_APPROVER',
+        'NBE', 'NBE_APPROVER',
+        'BANKS', 'BANK_APPROVER',
+        'CUSTOMS', 'CUSTOMS_APPROVER',
+        'SHIPPING', 'SHIPPING_APPROVER'
+      ].includes(targetUser.role);
 
       // CRITICAL: Only super admin (ADMIN role) can modify portal admins
       if (targetIsPortalAdmin && !isAdmin) {
@@ -1132,7 +1171,15 @@ router.put('/:userId/status',
       const { status, reason } = req.body;
 
       const isAdmin = requestingUser.role === 'ADMIN';
-      const canManageUsers = ['ADMIN', 'ECTA', 'ECX', 'NBE', 'BANKS', 'CUSTOMS', 'SHIPPING'].includes(requestingUser.role);
+      const canManageUsers = [
+        'ADMIN',
+        'ECTA', 'ECTA_APPROVER',
+        'ECX', 'ECX_APPROVER',
+        'NBE', 'NBE_APPROVER',
+        'BANKS', 'BANK_APPROVER',
+        'CUSTOMS', 'CUSTOMS_APPROVER',
+        'SHIPPING', 'SHIPPING_APPROVER'
+      ].includes(requestingUser.role);
 
       if (!canManageUsers) {
         return res.status(403).json({
@@ -1156,7 +1203,14 @@ router.put('/:userId/status',
       }
 
       const isSameOrg = targetUser.organization === requestingUser.organization;
-      const targetIsPortalAdmin = ['ECTA', 'ECX', 'NBE', 'BANKS', 'CUSTOMS', 'SHIPPING'].includes(targetUser.role);
+      const targetIsPortalAdmin = [
+        'ECTA', 'ECTA_APPROVER',
+        'ECX', 'ECX_APPROVER',
+        'NBE', 'NBE_APPROVER',
+        'BANKS', 'BANK_APPROVER',
+        'CUSTOMS', 'CUSTOMS_APPROVER',
+        'SHIPPING', 'SHIPPING_APPROVER'
+      ].includes(targetUser.role);
 
       // CRITICAL: Only super admin (ADMIN role) can suspend/activate portal admins
       if (targetIsPortalAdmin && !isAdmin) {
@@ -1814,7 +1868,15 @@ router.delete('/:userId',
       const requestingUser = (req as any).user;
 
       const isAdmin = requestingUser.role === 'ADMIN';
-      const canManageUsers = ['ADMIN', 'ECTA', 'ECX', 'NBE', 'BANKS', 'CUSTOMS', 'SHIPPING'].includes(requestingUser.role);
+      const canManageUsers = [
+        'ADMIN',
+        'ECTA', 'ECTA_APPROVER',
+        'ECX', 'ECX_APPROVER',
+        'NBE', 'NBE_APPROVER',
+        'BANKS', 'BANK_APPROVER',
+        'CUSTOMS', 'CUSTOMS_APPROVER',
+        'SHIPPING', 'SHIPPING_APPROVER'
+      ].includes(requestingUser.role);
 
       // Check if user has permission to delete
       if (!canManageUsers) {
@@ -1855,7 +1917,14 @@ router.delete('/:userId',
       }
 
       const isSameOrg = targetUser.organization === requestingUser.organization;
-      const targetIsPortalAdmin = ['ECTA', 'ECX', 'NBE', 'BANKS', 'CUSTOMS', 'SHIPPING'].includes(targetUser.role);
+      const targetIsPortalAdmin = [
+        'ECTA', 'ECTA_APPROVER',
+        'ECX', 'ECX_APPROVER',
+        'NBE', 'NBE_APPROVER',
+        'BANKS', 'BANK_APPROVER',
+        'CUSTOMS', 'CUSTOMS_APPROVER',
+        'SHIPPING', 'SHIPPING_APPROVER'
+      ].includes(targetUser.role);
 
       // CRITICAL: Only super admin (ADMIN role) can delete portal admins
       if (targetIsPortalAdmin && !isAdmin) {
@@ -1985,13 +2054,21 @@ router.put('/:userId/permissions',
       const { permissions, action = 'set' } = req.body;
 
       // Permissions: super admin (ADMIN) may set any user's permissions.
-      // Organisation admins (ECTA/ECX/NBE/BANKS/CUSTOMS/SHIPPING) may only
+      // Organisation admins (ECTA/ECX/NBE/BANKS/CUSTOMS/SHIPPING and their _APPROVER variants) may only
       // set permissions for users in their own organisation who are not
       // portal administrators — the previous gate (ADMIN or ECTA, no
       // target check at all) let an ECTA admin overwrite bank_admin's
       // permissions cross-org (proven live 2026-11-13).
       const isAdmin = requestingUser.role === 'ADMIN';
-      const canManageUsers = ['ADMIN', 'ECTA', 'ECX', 'NBE', 'BANKS', 'CUSTOMS', 'SHIPPING'].includes(requestingUser.role);
+      const canManageUsers = [
+        'ADMIN',
+        'ECTA', 'ECTA_APPROVER',
+        'ECX', 'ECX_APPROVER',
+        'NBE', 'NBE_APPROVER',
+        'BANKS', 'BANK_APPROVER',
+        'CUSTOMS', 'CUSTOMS_APPROVER',
+        'SHIPPING', 'SHIPPING_APPROVER'
+      ].includes(requestingUser.role);
       if (!canManageUsers) {
         return res.status(403).json({
           success: false,
@@ -2021,7 +2098,14 @@ router.put('/:userId/permissions',
       }
 
       if (!isAdmin) {
-        const targetIsPortalAdmin = ['ECTA', 'ECX', 'NBE', 'BANKS', 'CUSTOMS', 'SHIPPING'].includes(user.role);
+        const targetIsPortalAdmin = [
+          'ECTA', 'ECTA_APPROVER',
+          'ECX', 'ECX_APPROVER',
+          'NBE', 'NBE_APPROVER',
+          'BANKS', 'BANK_APPROVER',
+          'CUSTOMS', 'CUSTOMS_APPROVER',
+          'SHIPPING', 'SHIPPING_APPROVER'
+        ].includes(user.role);
         if (targetIsPortalAdmin || user.organization !== requestingUser.organization) {
           return res.status(403).json({
             success: false,

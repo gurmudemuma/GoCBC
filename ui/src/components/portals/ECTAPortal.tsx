@@ -587,13 +587,16 @@ const ECTAPortal: React.FC = () => {
     
     // Define all available tabs
     const allTabs = [
-      { index: 0, label: `Pending Applications`, icon: <Assignment sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ADMIN', 'ECTA Officer', 'License Officer'] },
-      { index: 1, label: `Approved Exporters`, icon: <Coffee sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ADMIN', 'ECTA Officer', 'License Officer'] },
-      { index: 2, label: `Sales Contracts`, icon: <Description sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ADMIN', 'ECTA Officer', 'Permit Officer', 'ECTA_SUPERVISOR', 'ECTA_INSPECTOR'] },
-      { index: 3, label: `Quality Control`, icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ADMIN', 'Quality Inspector', 'Lab Analyst', 'ECTA Officer', 'ECTA_SUPERVISOR', 'ECTA_INSPECTOR'] },
-      { index: 4, label: `License Renewals`, icon: <Warning sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ADMIN', 'ECTA Officer', 'License Officer'] },
-      { index: 5, label: 'Analytics', icon: <Assessment sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ADMIN', 'ECTA Officer'] },
-      { index: 6, label: 'Pre-shipment Inspection', icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ADMIN', 'Quality Inspector', 'Lab Analyst', 'ECTA Officer', 'ECTA_SUPERVISOR', 'ECTA_INSPECTOR'] },
+      // Role Segregation:
+      // - ECTA_OFFICER: Operational oversight and processing
+      // - ECTA_APPROVER: Full supervisory access
+      { index: 0, label: `Pending Applications`, icon: <Assignment sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 1, label: `Approved Exporters`, icon: <Coffee sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 2, label: `Sales Contracts`, icon: <Description sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 3, label: `Quality Control`, icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 4, label: `License Renewals`, icon: <Warning sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 5, label: 'Analytics', icon: <Assessment sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 6, label: 'Pre-shipment Inspection', icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
       // User Management (7) and Audit Trail (8) used to be tabs here.
       // They moved to the account menu (Settings → User Management /
       // System Management, /settings?section=users | system); the
@@ -601,9 +604,9 @@ const ECTAPortal: React.FC = () => {
       // stay RESERVED (not reused): Post-Delivery Audits and
       // Phytosanitary Certificates keep 9 and 10, so an old
       // ?tab=7/?tab=8 link can never be mistaken for the new tabs.
-      { index: 9, label: 'Post-Delivery Audits', icon: <CheckCircle sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ADMIN', 'ECTA Officer'] },
-      { index: 10, label: 'Phytosanitary Certificates', icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ADMIN', 'Quality Inspector', 'Lab Analyst', 'ECTA Officer', 'ECTA_SUPERVISOR', 'ECTA_INSPECTOR'] },
-      { index: 11, label: 'Service Charges', icon: <AttachMoney sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_ADMIN', 'ADMIN'] },
+      { index: 9, label: 'Post-Delivery Audits', icon: <CheckCircle sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 10, label: 'Phytosanitary Certificates', icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 11, label: 'Service Charges', icon: <AttachMoney sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ECTA_ADMIN', 'ADMIN'] },
     ];
     
     // Super Admin sees all tabs
