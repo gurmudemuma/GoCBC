@@ -48,6 +48,7 @@ import { extractTxId, shortTxId } from '@/utils/txId';
 import { bankAccountHelperText, validateBankAccount } from '@/utils/fieldValidation';
 import { SalesContract } from '@/types';
 import { DocumentValidationDialog } from './DocumentValidationDialog';
+import CertificateDownloadButton from '@/components/shared/CertificateDownloadButton';
 import { apiFetch } from '@/config/api.config';
 import SWIFTMonitoringWrapper from '@/components/nbe/SWIFTMonitoringWrapper';
 import { useTabFromQuery } from '@/hooks/useTabFromQuery';
@@ -1455,25 +1456,58 @@ const NBEPortal: React.FC = () => {
           {/* Record Retention — slice-6 fix: ALLOCATED/UTILIZED rows had no
               way to record retention (POST /retention/:forexId/retention). */}
           {['ALLOCATED', 'UTILIZED'].includes(params.row.status) && (
-            <Tooltip title="Record Retention">
-              <IconButton
-                size="small"
-                color="primary"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setRetentionForm({
-                    forexId: params.row.forexId,
-                    fcyAccountNumber: '',
-                    // Never hardcode a retention rate: prefill from the active
-                    // ledger policy only; empty when no policy exists.
-                    retentionPercentage: coffeeRetentionPolicy ? String(coffeeRetentionPolicy.retentionRate) : '',
-                  });
-                  setRetentionDialogOpen(true);
-                }}
-              >
-                <Assignment />
-              </IconButton>
-            </Tooltip>
+            <>
+              {params.row.status === 'ALLOCATED' && (
+                <CertificateDownloadButton
+                  data={{
+                    type: 'FOREX_ALLOCATION',
+                    number: params.row.forexId || `FOREX-${params.row.contractId}`,
+                    issueDate: params.row.allocationDate || params.row.approvalDate || new Date().toISOString(),
+                    issuer: {
+                      organization: 'National Bank of Ethiopia (NBE)',
+                      officer: params.row.nbeOfficer || 'NBE Forex Officer',
+                    },
+                    recipient: {
+                      name: params.row.exporterName || params.row.exporterId || 'N/A',
+                    },
+                    details: {
+                      forexId: params.row.forexId,
+                      contractId: params.row.contractId,
+                      lcId: params.row.lcId,
+                      requestedAmount: params.row.requestedAmount,
+                      allocatedAmount: params.row.allocatedAmount,
+                      currency: params.row.currency,
+                      exchangeRate: params.row.exchangeRate,
+                      retentionRate: params.row.retentionRate,
+                      expiryDate: params.row.expiryDate,
+                      nbeApprovalRef: params.row.nbeApprovalRef,
+                    },
+                  }}
+                  variant="icon"
+                  size="small"
+                  label="Download Forex Allocation Certificate"
+                />
+              )}
+              <Tooltip title="Record Retention">
+                <IconButton
+                  size="small"
+                  color="primary"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRetentionForm({
+                      forexId: params.row.forexId,
+                      fcyAccountNumber: '',
+                      // Never hardcode a retention rate: prefill from the active
+                      // ledger policy only; empty when no policy exists.
+                      retentionPercentage: coffeeRetentionPolicy ? String(coffeeRetentionPolicy.retentionRate) : '',
+                    });
+                    setRetentionDialogOpen(true);
+                  }}
+                >
+                  <Assignment />
+                </IconButton>
+              </Tooltip>
+            </>
           )}
         </Box>
       ),

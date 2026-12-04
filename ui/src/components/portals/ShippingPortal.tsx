@@ -54,6 +54,7 @@ import {
   Refresh,
   Upload,
 } from '@mui/icons-material';
+import CertificateDownloadButton from '@/components/shared/CertificateDownloadButton';
 import { GridColDef } from '@mui/x-data-grid';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, BarChart, Bar } from 'recharts';
 import api, { formatDate, formatCurrency, getStatusColor } from '@/utils/api';
@@ -2819,18 +2820,54 @@ const ShippingPortal: React.FC = () => {
               is the portal-order state (B/L recorded after customs
               clearance); StartLandTransport accepts all three. */}
           {['CUSTOMS_CLEARED', 'FREIGHT_BOOKED', 'LOADED'].includes(params.row.status) && (
-            <Tooltip title="Start Land Transport">
-              <IconButton
-                size="small"
-                color="success"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openApprovalDialog('START_LAND_TRANSPORT', 'Start Land Transport', params.row.shipmentId);
-                }}
-              >
-                <LocalShipping />
-              </IconButton>
-            </Tooltip>
+            <>
+              {/* Download Bill of Lading for LOADED shipments */}
+              {params.row.status === 'LOADED' && params.row.billOfLading && (
+                <CertificateDownloadButton
+                  data={{
+                    type: 'BILL_OF_LADING',
+                    number: params.row.billOfLading,
+                    issueDate: params.row.loadedDate || params.row.createdAt || new Date().toISOString(),
+                    issuer: {
+                      organization: params.row.shippingLine || 'Shipping Company',
+                      officer: 'Shipping Agent',
+                    },
+                    recipient: {
+                      name: params.row.exporterName || params.row.exporterId || 'N/A',
+                    },
+                    details: {
+                      shipmentId: params.row.shipmentId,
+                      contractId: params.row.contractId,
+                      exporterId: params.row.exporterId,
+                      transportMode: params.row.transportMode,
+                      vesselName: params.row.vesselName,
+                      voyageNumber: params.row.voyageNumber,
+                      containerNumber: params.row.containerNumber,
+                      containerType: params.row.containerType,
+                      portOfLoading: params.row.portOfLoading,
+                      portOfDischarge: params.row.portOfDischarge,
+                      weight: params.row.weight,
+                      quantity: params.row.quantity,
+                    },
+                  }}
+                  variant="icon"
+                  size="small"
+                  label="Download Bill of Lading"
+                />
+              )}
+              <Tooltip title="Start Land Transport">
+                <IconButton
+                  size="small"
+                  color="success"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openApprovalDialog('START_LAND_TRANSPORT', 'Start Land Transport', params.row.shipmentId);
+                  }}
+                >
+                  <LocalShipping />
+                </IconButton>
+              </Tooltip>
+            </>
           )}
           
           {/* LAND_TRANSPORT → Port Arrival */}

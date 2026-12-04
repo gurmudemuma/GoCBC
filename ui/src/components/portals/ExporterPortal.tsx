@@ -79,6 +79,7 @@ import {
   HourglassEmpty,
   Info,
 } from '@mui/icons-material';
+import CertificateDownloadButton from '@/components/shared/CertificateDownloadButton';
 
 import { alpha } from '@mui/material/styles';
 import { GridColDef } from '@mui/x-data-grid';

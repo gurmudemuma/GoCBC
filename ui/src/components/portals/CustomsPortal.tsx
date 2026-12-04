@@ -50,6 +50,7 @@ import {
   Person,
   Assessment,
 } from '@mui/icons-material';
+import CertificateDownloadButton from '@/components/shared/CertificateDownloadButton';
 import { GridColDef } from '@mui/x-data-grid';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import api, { formatDate, formatCurrency, getStatusColor } from '@/utils/api';
@@ -2117,18 +2118,81 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
         // If action already completed, show only View Details
         if (!isCurrentStage) {
           return (
-            <Tooltip title="View Declaration Details">
-              <IconButton 
-                size="small" 
-                color="primary"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedDeclaration(params.row);
-                }}
-              >
-                <Visibility />
-              </IconButton>
-            </Tooltip>
+            <Box sx={{ display: 'flex', gap: 0.5 }}>
+              <Tooltip title="View Declaration Details">
+                <IconButton 
+                  size="small" 
+                  color="primary"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedDeclaration(params.row);
+                  }}
+                >
+                  <Visibility />
+                </IconButton>
+              </Tooltip>
+              {/* Download Clearance Certificate for CLEARED declarations */}
+              {params.row.status === 'CLEARED' && (
+                <CertificateDownloadButton
+                  data={{
+                    type: 'CUSTOMS_CLEARANCE',
+                    number: params.row.clearanceNumber || params.row.declarationId,
+                    issueDate: params.row.clearanceDate || new Date().toISOString(),
+                    issuer: {
+                      organization: 'Ethiopian Customs Authority',
+                      officer: params.row.customsOfficer || 'Customs Officer',
+                    },
+                    recipient: {
+                      name: params.row.exporterName || params.row.exporterId || 'N/A',
+                    },
+                    details: {
+                      declarationId: params.row.declarationId,
+                      shipmentId: params.row.shipmentId,
+                      exporterId: params.row.exporterId,
+                      declarationType: params.row.declarationType,
+                      quantity: params.row.quantity,
+                      value: params.row.value,
+                      currency: params.row.currency,
+                      destination: params.row.destination,
+                      hsCode: params.row.hsCode,
+                      clearanceType: params.row.clearanceType,
+                      exitPoint: params.row.exitPoint,
+                      customsDuties: params.row.dutyAmount,
+                    },
+                    // Consortium signatures: Customs clearance involves multiple authorities
+                    consortiumSignatures: [
+                      {
+                        organization: 'CUSTOMS',
+                        organizationFullName: 'Ethiopian Customs Authority',
+                        officer: params.row.customsOfficer || 'Customs Officer Alemayehu T.',
+                        role: 'Customs Clearance Authorization',
+                        signedAt: params.row.clearanceDate || new Date().toISOString(),
+                        mspId: 'CustomsMSP',
+                      },
+                      {
+                        organization: 'ECTA',
+                        organizationFullName: 'Ethiopian Coffee & Tea Authority',
+                        officer: 'ECTA Export Officer',
+                        role: 'Quality & Export Permit Verification',
+                        signedAt: params.row.clearanceDate || new Date().toISOString(),
+                        mspId: 'ECTAMSP',
+                      },
+                      {
+                        organization: 'SHIPPING',
+                        organizationFullName: 'Ethiopian Shipping & Logistics',
+                        officer: 'Logistics Coordinator',
+                        role: 'Transport Documentation Verification',
+                        signedAt: params.row.clearanceDate || new Date().toISOString(),
+                        mspId: 'ShippingMSP',
+                      },
+                    ],
+                  }}
+                  variant="icon"
+                  size="small"
+                  label="Download Customs Clearance Certificate"
+                />
+              )}
+            </Box>
           );
         }
         

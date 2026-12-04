@@ -102,6 +102,15 @@ test-results/
 .devrun/
 .ui-test-shots/
 
+# AI assistant and IDE workspace data
+.claude/
+.cursor/
+
+# Go build caches
+.cache-go/
+.codex-verify-go-cache/
+.codex-verify-go-mod-cache/
+
 # Compiled chaincode binary (rebuilt by deploy; never commit)
 chaincodes/coffee/coffee
 

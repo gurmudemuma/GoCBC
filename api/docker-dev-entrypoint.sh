@@ -26,4 +26,5 @@ if [ "$lock_hash" != "$installed_hash" ] || \
   printf '%s\n' "$lock_hash" > "$hash_file"
 fi
 
-exec npm run dev
+# Skip predev hooks inside Docker - dependencies are managed by compose
+exec npx ts-node-dev --respawn --transpile-only src/server.ts

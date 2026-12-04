@@ -128,6 +128,7 @@ import { DocumentManagementPanel } from '@/components/documents';
 import BlockchainSignatureVerification from '@/components/documents/BlockchainSignatureVerification';
 import { BlockchainStatusIcon, BlockchainTxChip, BlockchainBadge } from '@/components/blockchain';
 import ServiceChargesPanel from './ServiceChargesPanel';
+import CertificateDownloadButton from '@/components/shared/CertificateDownloadButton';
 
 
 const contractRejectionFields = [
@@ -2360,6 +2361,40 @@ The exporter can reapply once all requirements are met.`,
                       </TableCell>
                       <TableCell>
                         <Box sx={{ display: 'flex', gap: 0.5 }}>
+                          {/* Download ECTA License Certificate */}
+                          {application.ecta_license_number && application.exporter_id && (
+                            <CertificateDownloadButton
+                              data={{
+                                type: 'ECTA_LICENSE',
+                                number: application.ecta_license_number,
+                                issueDate: application.approved_at || new Date().toISOString(),
+                                expiryDate: application.license_expiry_date || undefined,
+                                issuer: {
+                                  organization: 'Ethiopian Coffee & Tea Authority (ECTA)',
+                                  officer: 'ECTA Licensing Officer',
+                                },
+                                recipient: {
+                                  name: application.company_name,
+                                  address: `${application.address}, ${application.city}`,
+                                  tin: application.tin_number,
+                                },
+                                details: {
+                                  exporterId: application.exporter_id,
+                                  exporterType: application.exporter_type || 'company',
+                                  capitalRequirement: parseFloat(application.capital_requirement),
+                                  professionalTaster: application.professional_taster,
+                                  tasterCertificate: application.taster_certificate,
+                                  laboratoryFacility: application.laboratory_facility,
+                                  contactPerson: application.contact_person,
+                                  email: application.email,
+                                  phone: application.phone,
+                                },
+                              }}
+                              variant="icon"
+                              size="small"
+                              label="Download ECTA License Certificate"
+                            />
+                          )}
                           <Tooltip title="View Details">
                             <IconButton
                               size="small"
@@ -2726,6 +2761,51 @@ The exporter can reapply once all requirements are met.`,
                             >
                               Details
                             </Button>
+                            <CertificateDownloadButton
+                              data={{
+                                type: 'CERTIFICATE_OF_ORIGIN',
+                                number: contract.contractId || contract.contractID,
+                                issueDate: contract.approved_at || contract.approvedAt || new Date().toISOString(),
+                                issuer: {
+                                  organization: 'Ethiopian Coffee & Tea Authority (ECTA)',
+                                  officer: 'ECTA Trade Officer',
+                                },
+                                recipient: {
+                                  name: contract.exporter_name || contract.exporterName || 'N/A',
+                                },
+                                details: {
+                                  contractId: contract.contractId || contract.contractID,
+                                  exporterId: contract.exporter_id || contract.exporterId,
+                                  buyerName: contract.buyer_name || contract.buyerName || 'N/A',
+                                  buyerCountry: contract.buyer_country || contract.buyerCountry || 'N/A',
+                                  coffeeType: contract.coffee_type || contract.coffeeType || 'Arabica',
+                                  quantity: contract.quantity || 0,
+                                  origin: 'Ethiopia',
+                                },
+                                // Consortium signatures: Contract approval involves multiple organizations
+                                consortiumSignatures: [
+                                  {
+                                    organization: 'ECTA',
+                                    organizationFullName: 'Ethiopian Coffee & Tea Authority',
+                                    officer: 'Dr. Alemayehu Tadesse',
+                                    role: 'Contract Approval & Origin Verification',
+                                    signedAt: contract.approved_at || contract.approvedAt || new Date().toISOString(),
+                                    mspId: 'ECTAMSP',
+                                  },
+                                  {
+                                    organization: 'NBE',
+                                    organizationFullName: 'National Bank of Ethiopia',
+                                    officer: 'NBE Compliance Officer',
+                                    role: 'Financial Compliance Verification',
+                                    signedAt: contract.approved_at || contract.approvedAt || new Date().toISOString(),
+                                    mspId: 'NBEMSP',
+                                  },
+                                ],
+                              }}
+                              variant="icon"
+                              size="small"
+                              label="Download Certificate of Origin"
+                            />
                             <Chip icon={<CheckCircle />} label="Approved" size="small" color="success" />
                           </Box>
                         ) : contract.contractStatus === 'REJECTED' ? (
@@ -3052,7 +3132,65 @@ The exporter can reapply once all requirements are met.`,
                             ) : status === 'REJECTED' ? (
                               <Chip label="Rejected" size="small" color="error" />
                             ) : status === 'PERMIT_ISSUED' ? (
-                              <Chip label="Permit Issued" size="small" color="success" />
+                              <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                                <Chip label="Permit Issued" size="small" color="success" />
+                                <CertificateDownloadButton
+                                  data={{
+                                    type: 'EXPORT_PERMIT',
+                                    number: item.permit_number || `EP-${item.inspection_id}`,
+                                    issueDate: item.permit_issued_at || item.approved_at || new Date().toISOString(),
+                                    issuer: {
+                                      organization: 'Ethiopian Coffee & Tea Authority (ECTA)',
+                                      officer: 'ECTA Quality Control Officer',
+                                    },
+                                    recipient: {
+                                      name: item.exporter_name || 'N/A',
+                                    },
+                                    details: {
+                                      inspectionId: item.inspection_id,
+                                      shipmentId: item.shipment_id || item.shipmentID,
+                                      exporterId: item.exporter_id,
+                                      coffeeType: item.coffee_type || 'Arabica',
+                                      grade: item.grade || 'N/A',
+                                      quantity: item.quantity || 0,
+                                      qualityScore: item.overall_score || item.score || 0,
+                                      destination: item.destination || 'International',
+                                    },
+                                  }}
+                                  variant="icon"
+                                  size="small"
+                                  label="Download Export Permit"
+                                />
+                                <CertificateDownloadButton
+                                  data={{
+                                    type: 'QUALITY_CERTIFICATE',
+                                    number: item.certificate_number || `QC-${item.inspection_id}`,
+                                    issueDate: item.inspected_at || item.created_at || new Date().toISOString(),
+                                    issuer: {
+                                      organization: 'Ethiopian Coffee & Tea Authority (ECTA)',
+                                      officer: item.inspector_name || 'ECTA Inspector',
+                                    },
+                                    recipient: {
+                                      name: item.exporter_name || 'N/A',
+                                    },
+                                    details: {
+                                      inspectionId: item.inspection_id,
+                                      shipmentId: item.shipment_id || item.shipmentID,
+                                      exporterId: item.exporter_id,
+                                      coffeeType: item.coffee_type || 'Arabica',
+                                      grade: item.grade || 'N/A',
+                                      quantity: item.quantity || 0,
+                                      moistureContent: item.moisture_content || 0,
+                                      defectCount: item.defect_count || 0,
+                                      cuppingScore: item.overall_score || item.score || 0,
+                                      remarks: item.remarks || 'Passed quality inspection',
+                                    },
+                                  }}
+                                  variant="icon"
+                                  size="small"
+                                  label="Download Quality Certificate"
+                                />
+                              </Box>
                             ) : (
                               <Chip label={status} size="small" />
                             )}

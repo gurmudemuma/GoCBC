@@ -267,26 +267,37 @@ const UserManagement: React.FC = () => {
   const columns: GridColDef[] = [
     {
       field: 'username',
-      headerName: 'Username',
-      width: 160,
+      headerName: 'USERNAME',
+      flex: 1,
+      minWidth: 180,
       headerClassName: 'professional-header',
       renderCell: (params) => (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 0.5 }}>
           <Box
             sx={{
-              width: 32,
-              height: 32,
-              borderRadius: '8px',
+              width: 36,
+              height: 36,
+              borderRadius: '50%',
               bgcolor: 'primary.main',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               color: 'white',
+              fontSize: '0.875rem',
+              fontWeight: 700,
+              boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
             }}
           >
-            <Person fontSize="small" />
+            {params.value?.charAt(0).toUpperCase() || 'U'}
           </Box>
-          <Typography variant="body2" fontWeight={600} sx={{ color: 'text.primary' }}>
+          <Typography 
+            variant="body2" 
+            fontWeight={600} 
+            sx={{ 
+              color: 'text.primary',
+              fontSize: '0.875rem',
+            }}
+          >
             {params.value}
           </Typography>
         </Box>
@@ -294,24 +305,39 @@ const UserManagement: React.FC = () => {
     },
     {
       field: 'full_name',
-      headerName: 'Full Name',
-      width: 200,
+      headerName: 'FULL NAME',
+      flex: 1,
+      minWidth: 200,
       headerClassName: 'professional-header',
       renderCell: (params) => (
-        <Typography variant="body2" sx={{ color: 'text.primary', fontWeight: 500 }}>
-          {params.value}
+        <Typography 
+          variant="body2" 
+          sx={{ 
+            color: 'text.primary', 
+            fontWeight: 500,
+            fontSize: '0.875rem',
+          }}
+        >
+          {params.value || '—'}
         </Typography>
       ),
     },
     {
       field: 'email',
-      headerName: 'Email Address',
-      width: 220,
+      headerName: 'EMAIL ADDRESS',
+      flex: 1,
+      minWidth: 240,
       headerClassName: 'professional-header',
       renderCell: (params) => (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <Email fontSize="small" sx={{ color: 'text.secondary' }} />
-          <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+          <Email fontSize="small" sx={{ color: 'text.secondary', fontSize: '1rem' }} />
+          <Typography 
+            variant="body2" 
+            sx={{ 
+              color: 'text.secondary',
+              fontSize: '0.875rem',
+            }}
+          >
             {params.value}
           </Typography>
         </Box>
@@ -319,30 +345,51 @@ const UserManagement: React.FC = () => {
     },
     {
       field: 'role',
-      headerName: 'Role',
-      width: 140,
+      headerName: 'ROLE',
+      width: 160,
       headerClassName: 'professional-header',
       renderCell: (params) => {
-        const roleColors: Record<string, string> = {
-          ADMIN: '#d32f2f',
-          ECTA: '#1976d2',
-          ECX: '#388e3c',
-          NBE: '#f57c00',
-          BANKS: '#7b1fa2',
-          CUSTOMS: '#0097a7',
-          SHIPPING: '#5d4037',
-          EXPORTER: '#689f38',
+        const roleColors: Record<string, { bg: string; text: string }> = {
+          ADMIN: { bg: '#d32f2f', text: '#ffffff' },
+          ECTA: { bg: '#078930', text: '#ffffff' },
+          ECTA_APPROVER: { bg: '#078930', text: '#ffffff' },
+          ECTA_OFFICER: { bg: '#4caf50', text: '#ffffff' },
+          ECX: { bg: '#0F47AF', text: '#ffffff' },
+          ECX_APPROVER: { bg: '#0F47AF', text: '#ffffff' },
+          ECX_OPERATOR: { bg: '#4a7fd9', text: '#ffffff' },
+          NBE: { bg: '#8B6F47', text: '#ffffff' },
+          NBE_APPROVER: { bg: '#8B6F47', text: '#ffffff' },
+          'NBE OFFICER': { bg: '#C4A574', text: '#000000' },
+          NBE_ANALYST: { bg: '#D4B896', text: '#000000' },
+          BANKS: { bg: '#9b30b7', text: '#ffffff' },
+          BANK_APPROVER: { bg: '#9b30b7', text: '#ffffff' },
+          'BANK OFFICER': { bg: '#b366cc', text: '#ffffff' },
+          BANK_MAKER: { bg: '#7a2592', text: '#ffffff' },
+          BANK_CHECKER: { bg: '#c45dd9', text: '#000000' },
+          'FOREX OFFICER': { bg: '#FFD700', text: '#000000' },
+          CUSTOMS: { bg: '#0F47AF', text: '#ffffff' },
+          CUSTOMS_APPROVER: { bg: '#0F47AF', text: '#ffffff' },
+          CUSTOMS_INSPECTOR: { bg: '#4a7fd9', text: '#ffffff' },
+          SHIPPING: { bg: '#006064', text: '#ffffff' },
+          SHIPPING_APPROVER: { bg: '#006064', text: '#ffffff' },
+          SHIPPING_OPERATOR: { bg: '#26c6da', text: '#000000' },
+          EXPORTER: { bg: '#689f38', text: '#ffffff' },
         };
+        const colors = roleColors[params.value] || { bg: '#666', text: '#ffffff' };
         return (
           <Chip
             label={params.value}
             size="small"
             sx={{
-              bgcolor: roleColors[params.value] || '#666',
-              color: 'white',
+              bgcolor: colors.bg,
+              color: colors.text,
               fontWeight: 600,
               fontSize: '0.75rem',
-              borderRadius: '6px',
+              borderRadius: '16px',
+              height: '24px',
+              '& .MuiChip-label': {
+                px: 1.5,
+              },
             }}
           />
         );
@@ -350,13 +397,21 @@ const UserManagement: React.FC = () => {
     },
     {
       field: 'organization',
-      headerName: 'Organization',
-      width: 160,
+      headerName: 'ORGANIZATION',
+      width: 180,
       headerClassName: 'professional-header',
       renderCell: (params) => (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <Business fontSize="small" sx={{ color: 'primary.main' }} />
-          <Typography variant="body2" fontWeight={500} noWrap sx={{ color: 'text.primary' }}>
+          <Business fontSize="small" sx={{ color: 'primary.main', fontSize: '1rem' }} />
+          <Typography 
+            variant="body2" 
+            fontWeight={500} 
+            noWrap 
+            sx={{ 
+              color: 'text.primary',
+              fontSize: '0.875rem',
+            }}
+          >
             {params.value}
           </Typography>
         </Box>
@@ -364,8 +419,8 @@ const UserManagement: React.FC = () => {
     },
     {
       field: 'status',
-      headerName: 'Status',
-      width: 120,
+      headerName: 'STATUS',
+      width: 130,
       headerClassName: 'professional-header',
       renderCell: (params) => {
         const isActive = params.value === 'active';
@@ -379,9 +434,15 @@ const UserManagement: React.FC = () => {
               color: isActive ? '#2e7d32' : '#f57c00',
               fontWeight: 600,
               fontSize: '0.75rem',
-              borderRadius: '6px',
+              borderRadius: '16px',
+              height: '24px',
+              border: `1px solid ${isActive ? '#a5d6a7' : '#ffcc80'}`,
               '& .MuiChip-icon': {
                 color: isActive ? '#2e7d32' : '#f57c00',
+                marginLeft: '4px',
+              },
+              '& .MuiChip-label': {
+                px: 1,
               },
             }}
           />
@@ -390,8 +451,8 @@ const UserManagement: React.FC = () => {
     },
     {
       field: 'actions',
-      headerName: 'Actions',
-      width: 280,
+      headerName: 'ACTIONS',
+      width: 300,
       sortable: false,
       headerClassName: 'professional-header',
       headerAlign: 'center',
@@ -850,21 +911,25 @@ const UserManagement: React.FC = () => {
               getRowHeight={() => 60}
               sx={{
                 border: 'none',
+                borderRadius: 2,
+                boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
                 '& .MuiDataGrid-root': {
                   border: 'none',
                 },
                 '& .professional-header': {
-                  backgroundColor: '#f8f9fa',
+                  backgroundColor: '#f5f7fa',
                   color: '#1a1a1a',
                   fontWeight: 700,
-                  fontSize: '0.875rem',
+                  fontSize: '0.8125rem',
                   textTransform: 'uppercase',
-                  letterSpacing: '0.5px',
+                  letterSpacing: '0.75px',
                 },
                 '& .MuiDataGrid-columnHeaders': {
-                  backgroundColor: '#f8f9fa',
+                  backgroundColor: '#f5f7fa',
                   borderBottom: '2px solid #e0e0e0',
                   borderRadius: 0,
+                  minHeight: '56px !important',
+                  maxHeight: '56px !important',
                 },
                 '& .MuiDataGrid-columnHeader': {
                   '&:focus, &:focus-within': {
@@ -873,13 +938,14 @@ const UserManagement: React.FC = () => {
                 },
                 '& .MuiDataGrid-columnHeaderTitle': {
                   fontWeight: 700,
-                  fontSize: '0.875rem',
+                  fontSize: '0.8125rem',
                   color: '#1a1a1a',
                 },
                 '& .MuiDataGrid-row': {
-                  borderBottom: '1px solid #f0f0f0',
+                  borderBottom: '1px solid #f5f5f5',
+                  cursor: 'pointer',
                   '&:hover': {
-                    backgroundColor: '#f8f9fa',
+                    backgroundColor: '#fafbfc',
                     transition: 'all 0.2s ease',
                   },
                   '&.Mui-selected': {
@@ -891,14 +957,16 @@ const UserManagement: React.FC = () => {
                 },
                 '& .MuiDataGrid-cell': {
                   borderBottom: 'none',
-                  padding: '12px 16px',
+                  padding: '16px',
+                  display: 'flex',
+                  alignItems: 'center',
                   '&:focus, &:focus-within': {
                     outline: 'none',
                   },
                 },
                 '& .MuiDataGrid-footerContainer': {
                   borderTop: '2px solid #e0e0e0',
-                  backgroundColor: '#fafafa',
+                  backgroundColor: '#fafbfc',
                   minHeight: 56,
                 },
                 '& .MuiTablePagination-root': {

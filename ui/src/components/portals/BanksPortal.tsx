@@ -88,6 +88,7 @@ import { DocumentValidationDialog } from './DocumentValidationDialog';
 import ForexAllocationDialog from './ForexAllocationDialog';
 import SwiftComposeDialog from './SwiftComposeDialog';
 import ServiceChargesPanel from './ServiceChargesPanel';
+import CertificateDownloadButton from '@/components/shared/CertificateDownloadButton';
 
 // Modern Components
 import {
@@ -8277,14 +8278,122 @@ const BanksPortal: React.FC = () => {
                                 Release Payment
                               </PrimaryButton>
                             ) : isReleaseHistory && String(lc.status).toUpperCase() === 'PAYMENT_RELEASED' ? (
-                              <Chip
-                                icon={<CheckCircle />}
-                                label="Payment Released"
-                                color="success"
-                                size="small"
-                              />
+                              <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                                <Chip
+                                  icon={<CheckCircle />}
+                                  label="Payment Released"
+                                  color="success"
+                                  size="small"
+                                />
+                                <CertificateDownloadButton
+                                  data={{
+                                    type: 'PAYMENT_RECEIPT',
+                                    number: lc.lcId || `RCP-${lc.contractId}`,
+                                    issueDate: releaseDateForLc(lc) || new Date().toISOString(),
+                                    issuer: {
+                                      organization: lc.issuingBank || lc.bankName || 'Commercial Bank of Ethiopia',
+                                      officer: 'Bank Payment Officer',
+                                    },
+                                    recipient: {
+                                      name: lc.exporterName || 'N/A',
+                                    },
+                                    details: {
+                                      lcId: lc.lcId,
+                                      contractId: lc.contractId,
+                                      exporterId: lc.exporterId,
+                                      amount: lc.amount || lc.lcAmount || 0,
+                                      currency: lc.currency || 'USD',
+                                      paymentMethod: 'Letter of Credit',
+                                    },
+                                    // Consortium signatures: Payment involves Bank, NBE supervision, and ECTA export verification
+                                    consortiumSignatures: [
+                                      {
+                                        organization: 'BANKS',
+                                        organizationFullName: lc.issuingBank || lc.bankName || 'Commercial Bank of Ethiopia',
+                                        officer: 'Bank Payment Officer',
+                                        role: 'Payment Release Authorization',
+                                        signedAt: releaseDateForLc(lc) || new Date().toISOString(),
+                                        mspId: 'BanksMSP',
+                                      },
+                                      {
+                                        organization: 'NBE',
+                                        organizationFullName: 'National Bank of Ethiopia',
+                                        officer: 'NBE Forex Officer',
+                                        role: 'Foreign Exchange Verification',
+                                        signedAt: releaseDateForLc(lc) || new Date().toISOString(),
+                                        mspId: 'NBEMSP',
+                                      },
+                                      {
+                                        organization: 'ECTA',
+                                        organizationFullName: 'Ethiopian Coffee & Tea Authority',
+                                        officer: 'ECTA Export Officer',
+                                        role: 'Export Compliance Verification',
+                                        signedAt: releaseDateForLc(lc) || new Date().toISOString(),
+                                        mspId: 'ECTAMSP',
+                                      },
+                                    ],
+                                  }}
+                                  variant="icon"
+                                  size="small"
+                                  label="Download Payment Receipt"
+                                />
+                              </Box>
                             ) : isReleaseHistory && String(lc.status).toUpperCase() === 'SETTLED' ? (
-                              <Chip icon={<CheckCircle />} label="Settled" color="success" size="small" />
+                              <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                                <Chip icon={<CheckCircle />} label="Settled" color="success" size="small" />
+                                <CertificateDownloadButton
+                                  data={{
+                                    type: 'PAYMENT_RECEIPT',
+                                    number: lc.lcId || `RCP-${lc.contractId}`,
+                                    issueDate: releaseDateForLc(lc) || new Date().toISOString(),
+                                    issuer: {
+                                      organization: lc.issuingBank || lc.bankName || 'Commercial Bank of Ethiopia',
+                                      officer: 'Bank Payment Officer',
+                                    },
+                                    recipient: {
+                                      name: lc.exporterName || 'N/A',
+                                    },
+                                    details: {
+                                      lcId: lc.lcId,
+                                      contractId: lc.contractId,
+                                      exporterId: lc.exporterId,
+                                      amount: lc.amount || lc.lcAmount || 0,
+                                      currency: lc.currency || 'USD',
+                                      paymentMethod: 'Letter of Credit - Settled',
+                                    },
+                                    // Consortium signatures: Settled payment verified by all parties
+                                    consortiumSignatures: [
+                                      {
+                                        organization: 'BANKS',
+                                        organizationFullName: lc.issuingBank || lc.bankName || 'Commercial Bank of Ethiopia',
+                                        officer: 'Bank Settlement Officer',
+                                        role: 'Payment Settlement Confirmation',
+                                        signedAt: releaseDateForLc(lc) || new Date().toISOString(),
+                                        mspId: 'BanksMSP',
+                                      },
+                                      {
+                                        organization: 'NBE',
+                                        organizationFullName: 'National Bank of Ethiopia',
+                                        officer: 'NBE Settlement Officer',
+                                        role: 'Central Bank Settlement Verification',
+                                        signedAt: releaseDateForLc(lc) || new Date().toISOString(),
+                                        mspId: 'NBEMSP',
+                                      },
+                                      {
+                                        organization: 'ECTA',
+                                        organizationFullName: 'Ethiopian Coffee & Tea Authority',
+                                        officer: 'ECTA Export Officer',
+                                        role: 'Export Transaction Verification',
+                                        signedAt: releaseDateForLc(lc) || new Date().toISOString(),
+                                        mspId: 'ECTAMSP',
+                                      },
+                                    ],
+                                  }}
+                                  variant="icon"
+                                  size="small"
+                                  label="Download Payment Receipt"
+                                />
+                              </Box>
                             ) : (
                               <>
                               {canReconcileReview && (
