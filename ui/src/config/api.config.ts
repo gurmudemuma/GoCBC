@@ -137,7 +137,11 @@ async function doFetch(
       // gets its own clone — a fetch Response body can only be read once.
       return inFlight.then((r) => r.clone());
     }
-    const p = fetch(url, { ...options, headers });
+    const p = fetch(url, {
+      ...options,
+      headers,
+      credentials: options.credentials ?? (withAuth ? 'include' : 'same-origin'),
+    });
     inFlightMutations.set(key, p);
     p.then(
       () => inFlightMutations.delete(key),
@@ -151,6 +155,7 @@ async function doFetch(
   const response = await fetch(url, {
     ...options,
     headers,
+    credentials: options.credentials ?? (withAuth ? 'include' : 'same-origin'),
   });
 
   if (withAuth) handleUnauthorized(response);

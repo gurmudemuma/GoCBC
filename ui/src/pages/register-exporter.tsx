@@ -421,8 +421,10 @@ const RegisterExporterPage = () => {
         const currentInvoice = await api.get(`/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}?email=${encodeURIComponent(formData.email.trim())}`);
         const invoice = currentInvoice.data.data as RegistrationInvoice;
         setRegistrationInvoice(invoice);
-        if (!['PAYMENT_SUBMITTED', 'PAID'].includes(invoice.status)) {
-          setError('Submit the bank transfer reference before submitting this application. ECTA will verify the transfer before approval.');
+        if (invoice.status !== 'PAID') {
+          setError(invoice.status === 'PAYMENT_SUBMITTED'
+            ? 'Your transfer details are awaiting ECTA verification. The application can be submitted after the fee is verified as paid.'
+            : 'Pay the exporter registration fee and have the transfer verified before submitting this application.');
           return;
         }
         serviceChargeInvoiceId = invoice.invoiceId;
@@ -494,10 +496,7 @@ const RegisterExporterPage = () => {
       console.error('[REGISTER] Submission error:', err);
       const apiInvoice = err.response?.data?.data?.invoice as RegistrationInvoice | undefined;
       if (apiInvoice) setRegistrationInvoice(apiInvoice);
-      const apiMessage = err.response?.data?.error?.message || err.message || 'Submission failed. Please try again.';
-      setError(err.response?.status === 402 && apiInvoice?.status === 'PAYMENT_SUBMITTED'
-        ? 'The API rejected an invoice that is marked PAYMENT SUBMITTED. Restart the API so it loads the updated approval-stage payment rule, then refresh the payment status and try again.'
-        : apiMessage);
+      setError(err.response?.data?.error?.message || err.message || 'Submission failed. Please try again.');
     } finally {
       setLoading(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -737,7 +736,12 @@ const RegisterExporterPage = () => {
                     )}
                     {registrationInvoice.status === 'PAYMENT_SUBMITTED' && (
                       <Alert severity="info" sx={{ mb: 2 }}>
-                        Your transfer details were submitted. You may submit this application now; ECTA staff must match its reference, amount and currency, and date against the official bank statement before approval.
+                        Your transfer details were submitted and are awaiting ECTA verification. You can submit the application after the fee is verified as paid.
+                      </Alert>
+                    )}
+                    {registrationInvoice.status === 'PENDING_PAYMENT' && (
+                      <Alert severity="warning" sx={{ mb: 2 }}>
+                        Complete the bank transfer, submit the transfer details, and wait for ECTA to verify payment before submitting this application.
                       </Alert>
                     )}
                     {registrationInvoice.receiptAvailable && (
@@ -792,9 +796,9 @@ const RegisterExporterPage = () => {
                     sx={{ ...btnSx, borderColor: alpha(C.purple, 0.4), color: C.purple, borderWidth: 2, '&:hover': { borderWidth: 2, borderColor: C.purple, bgcolor: alpha(C.purple, 0.05) } }}>
                     Edit Application
                   </Button>
-                  <Button variant="contained" size="large" startIcon={<Send />} onClick={handleSubmit} disabled={loading || paymentLoading || Boolean(registrationInvoice && !['PAYMENT_SUBMITTED', 'PAID'].includes(registrationInvoice.status))}
+                  <Button variant="contained" size="large" startIcon={<Send />} onClick={handleSubmit} disabled={loading || paymentLoading || Boolean(registrationInvoice && registrationInvoice.status !== 'PAID')}
                     sx={{ ...btnSx, background: purpleGrad, boxShadow: `0 4px 16px ${alpha(C.purple, 0.35)}`, '&:hover': { background: `linear-gradient(135deg,${C.purpleDark} 0%,${C.purpleDarker} 100%)`, boxShadow: `0 6px 20px ${alpha(C.purple, 0.45)}` }, '&:disabled': { opacity: 0.6 } }}>
-                    {loading ? 'Submitting…' : registrationInvoice ? 'Submit Application' : 'Continue to submit'}
+                    {loading ? 'Submitting…' : registrationInvoice ? registrationInvoice.status === 'PAID' ? 'Submit Application' : 'Payment verification required' : 'Continue to submit'}
                   </Button>
                 </Stack>
               </Box>

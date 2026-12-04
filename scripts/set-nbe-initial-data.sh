@@ -26,7 +26,7 @@
 
 set -euo pipefail
 
-API_BASE="${API_BASE:-http://localhost:3001/api/v1}"
+API_BASE="${API_BASE:-http://${API_HOST:-localhost}:${API_PORT:-3001}/api/v1}"
 NBE_USERNAME="${NBE_USERNAME:-nbe_admin}"
 NBE_PASSWORD="${NBE_PASSWORD:-password123}"
 
@@ -40,6 +40,9 @@ TARGET_RETENTION="40"
 
 command -v curl >/dev/null 2>&1 || { echo "❌ curl is required but not installed" >&2; exit 1; }
 command -v node >/dev/null 2>&1 || { echo "❌ Node.js is required but not installed" >&2; exit 1; }
+
+COOKIE_JAR="$(mktemp)" || { echo "❌ Could not create temporary cookie jar" >&2; exit 1; }
+trap 'rm -f "$COOKIE_JAR"' EXIT
 
 die() {
   echo "❌ $*" >&2
@@ -137,12 +140,14 @@ api_call() {
   local tmpfile http_code curl_rc
   tmpfile="$(mktemp)" || die "could not create temp file"
   if [ -n "$body" ]; then
-    curl -sS -o "$tmpfile" -w "%{http_code}" -X "$method" "$url" \
+    curl --noproxy '*' -sS -o "$tmpfile" -w "%{http_code}" -X "$method" "$url" \
+      -b "$COOKIE_JAR" -c "$COOKIE_JAR" \
       -H "Authorization: Bearer ${TOKEN:-}" \
       -H "Content-Type: application/json" \
       -d "$body" > "$tmpfile.code" 2>"$tmpfile.err" || curl_rc=$?
   else
-    curl -sS -o "$tmpfile" -w "%{http_code}" -X "$method" "$url" \
+    curl --noproxy '*' -sS -o "$tmpfile" -w "%{http_code}" -X "$method" "$url" \
+      -b "$COOKIE_JAR" -c "$COOKIE_JAR" \
       -H "Authorization: Bearer ${TOKEN:-}" > "$tmpfile.code" 2>"$tmpfile.err" || curl_rc=$?
   fi
   curl_rc="${curl_rc:-0}"
@@ -189,11 +194,11 @@ policy_matches_target() {
 echo ""
 echo "🔐 Logging in as NBE Admin..."
 
-# Login — no TOKEN yet, so call curl directly (api_call adds an empty
-# Authorization header otherwise, which is harmless, but keep login explicit).
+# Login supports both legacy bearer-token mode and HttpOnly cookie mode.
 login_body="$(mktemp)" || die "could not create temp file"
 login_code_file="$(mktemp)" || die "could not create temp file"
-if ! curl -sS -o "$login_body" -w "%{http_code}" -X POST "$API_BASE/auth/login" \
+if ! curl --noproxy '*' -sS -o "$login_body" -w "%{http_code}" -X POST "$API_BASE/auth/login" \
+    -c "$COOKIE_JAR" \
     -H "Content-Type: application/json" \
     -d "{\"username\":\"$NBE_USERNAME\",\"password\":\"$NBE_PASSWORD\"}" \
     > "$login_code_file" 2>"$login_body.err"; then
@@ -208,9 +213,14 @@ if [ "$login_code" != "200" ]; then
   die "NBE login failed: HTTP $login_code"
 fi
 TOKEN="$(json_field "$login_response" data.token token)"
-if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
+COOKIE_AUTH="$(json_field "$login_response" data.cookieAuth cookieAuth)"
+if { [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; } && [ "$COOKIE_AUTH" != "true" ]; then
   pretty_json "$login_response"
-  die "NBE login failed: no token in response (HTTP $login_code)"
+  die "NBE login failed: response contained neither a bearer token nor cookieAuth=true (HTTP $login_code)"
+fi
+if [ "$COOKIE_AUTH" = "true" ] && [ ! -s "$COOKIE_JAR" ]; then
+  pretty_json "$login_response"
+  die "NBE cookie login failed: server reported cookieAuth=true but did not set a cookie"
 fi
 
 echo "✅ NBE login successful"

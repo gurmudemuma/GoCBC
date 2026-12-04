@@ -221,7 +221,7 @@ export async function checkApplicationRegistrationCharge(input: {
       error: paid ? undefined : {
         status: 402,
         code: 'SERVICE_CHARGE_REQUIRED',
-        message: 'Submit the bank transfer reference before submitting the application; ECTA verifies it before approval',
+        message: 'The exporter registration fee must be verified as paid before submitting the application',
       },
     };
   }
@@ -234,6 +234,6 @@ export async function checkApplicationRegistrationCharge(input: {
     required: true,
     paid: false,
     invoice: result.invoice,
-    error: result.error || { status: 402, code: 'SERVICE_CHARGE_REQUIRED', message: 'Submit the bank transfer reference before submitting the application; ECTA verifies it before approval' },
+    error: result.error || { status: 402, code: 'SERVICE_CHARGE_REQUIRED', message: 'The exporter registration fee must be verified as paid before submitting the application' },
   };
 }

@@ -1118,7 +1118,6 @@ Contact system administrator if the issue persists.`,
     setSelectedApplication(application);
     
     // Fetch real documents for this exporter application
-    const token = localStorage.getItem('authToken');
     let applicationDocuments: any[] = [];
 
     // Helper function to format date safely
@@ -1167,13 +1166,12 @@ Contact system administrator if the issue persists.`,
       return Array.from(seen.values());
     };
     
-    if (token) {
+    if (user) {
       try {
         console.log('[ECTA] Fetching documents for application:', application.application_id);
         const response = await apiFetch(`/documents/entity/EXPORTER_APPLICATION/${application.application_id}`, {
           method: 'GET',
           headers: {
-            'Authorization': `Bearer ${token}`,
             'Content-Type': 'application/json',
           },
         });
@@ -1207,7 +1205,6 @@ Contact system administrator if the issue persists.`,
                 const verifyResponse = await apiFetch(`/documents/${doc.id}/verify-signatures`, {
                   method: 'GET',
                   headers: {
-                    'Authorization': `Bearer ${token}`,
                     'Content-Type': 'application/json',
                   },
                 });

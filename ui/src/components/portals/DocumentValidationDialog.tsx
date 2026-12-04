@@ -4,6 +4,7 @@
  */
 
 import React, { useState } from 'react';
+import { buildApiUrl } from '@/config/api.config';
 import {
   Dialog,
   DialogTitle,
@@ -443,35 +444,29 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
                                   startIcon={<Visibility />}
                                   onClick={async () => {
                                     try {
-                                      const apiUrl = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3001/api/v1';
-                                      
                                       // Always use document ID to construct URL (most reliable)
                                       if (!doc.id) {
                                         throw new Error('Document ID is missing');
                                       }
                                       
-                                      const docUrl = `${apiUrl}/documents/${doc.id}/download?inline=true`;
+                                      const docUrl = buildApiUrl(`/documents/${doc.id}/download?inline=true`);
                                       
                                       console.log('[DOCUMENT] Viewing document:', { 
                                         docId: doc.id, 
                                         docUrl, 
                                         docStatus: doc.status,
-                                        docName: doc.name,
-                                        apiUrl
+                                        docName: doc.name
                                       });
                                       
                                       // Get auth token from localStorage
                                       const token = localStorage.getItem('authToken');
-                                      if (!token) {
-                                        alert('Authentication required. Please log in again.');
-                                        return;
-                                      }
                                       
                                       // Fetch document with auth headers
                                       const response = await fetch(docUrl, {
-                                        headers: {
+                                        credentials: 'include',
+                                        headers: token ? {
                                           'Authorization': `Bearer ${token}`
-                                        }
+                                        } : {},
                                       });
                                       
                                       if (!response.ok) {
@@ -515,35 +510,29 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
                                   startIcon={<Download />}
                                   onClick={async () => {
                                     try {
-                                      const apiUrl = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3001/api/v1';
-                                      
                                       // Always use document ID to construct URL (most reliable)
                                       if (!doc.id) {
                                         throw new Error('Document ID is missing');
                                       }
                                       
-                                      const docUrl = `${apiUrl}/documents/${doc.id}/download`;
+                                      const docUrl = buildApiUrl(`/documents/${doc.id}/download`);
                                       
                                       console.log('[DOCUMENT] Downloading document:', { 
                                         docId: doc.id, 
                                         docUrl, 
                                         docName: doc.name,
-                                        docStatus: doc.status,
-                                        apiUrl
+                                        docStatus: doc.status
                                       });
                                       
                                       // Get auth token from localStorage
                                       const token = localStorage.getItem('authToken');
-                                      if (!token) {
-                                        alert('Authentication required. Please log in again.');
-                                        return;
-                                      }
                                       
                                       // Fetch document with auth headers
                                       const response = await fetch(docUrl, {
-                                        headers: {
+                                        credentials: 'include',
+                                        headers: token ? {
                                           'Authorization': `Bearer ${token}`
-                                        }
+                                        } : {},
                                       });
                                       
                                       if (!response.ok) {

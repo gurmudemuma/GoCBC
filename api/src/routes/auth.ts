@@ -14,6 +14,22 @@ import {
   isTokenRevoked,
   revokeToken,
 } from '../middleware/auth';
+import {
+  generateTokenPair,
+  generateLegacyToken,
+  validateRefreshToken,
+  revokeRefreshToken,
+  revokeAllUserRefreshTokens,
+  parseDeviceInfo,
+  TokenPayload,
+} from '../utils/jwtUtils';
+import {
+  setAuthCookies,
+  clearAuthCookies,
+  getRefreshToken,
+  getAccessToken,
+  isCookieAuthEnabled,
+} from '../middleware/cookieAuth';
 
 const router = Router();
 const db = DatabaseService.getInstance();
@@ -180,18 +196,86 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
         ? buildPermissions(user.role, user.permissions)
         : [...APPLICANT_PERMISSIONS];
 
-    // Generate JWT token (expiry honoured from JWT_EXPIRY, default 8h)
-    const token = signToken({
-      sub: user.id,
-      userId: user.id,
+    // Map database field names to camelCase for frontend
+    const userResponse = {
+      id: user.id,
       username: user.username,
+      email: user.email,
+      fullName: user.full_name || user.username, // Use full_name if available
       role: user.role,
-      org: user.organization,
       organization: user.organization,
-      exporterId: user.exporter_id || undefined,
-      ectaLicense: user.ecta_license || undefined,
+      exporterId: user.exporter_id || null,
+      ectaLicense: user.ecta_license || null,
+      phone: user.phone || null,
+      status: user.status,
       permissions,
-    });
+      lastLogin: new Date().toISOString(),
+    };
+
+    // Check if cookie authentication is enabled
+    const useCookieAuth = isCookieAuthEnabled();
+    
+    let token: string;
+    let responseData: any;
+    
+    if (useCookieAuth) {
+      // Generate dual token system (access + refresh)
+      const tokenPayload: TokenPayload = {
+        sub: user.id,
+        userId: user.id,
+        username: user.username,
+        role: user.role,
+        org: user.organization,
+        organization: user.organization,
+        exporterId: user.exporter_id || undefined,
+        ectaLicense: user.ecta_license || undefined,
+        permissions,
+      };
+      
+      const deviceInfo = parseDeviceInfo(
+        req.headers['user-agent'],
+        req.ip || req.socket?.remoteAddress
+      );
+      
+      const tokens = await generateTokenPair(tokenPayload, deviceInfo);
+      
+      // Set HttpOnly cookies
+      setAuthCookies(
+        res,
+        tokens.accessToken,
+        tokens.refreshToken,
+        tokens.accessTokenExpiry,
+        tokens.refreshTokenExpiry
+      );
+      
+      // For cookie mode, don't return tokens in response body
+      responseData = {
+        user: userResponse,
+        cookieAuth: true,
+      };
+      
+      logger.info(`User logged in with cookie auth: ${username}`);
+    } else {
+      // Legacy JWT mode (backward compatibility)
+      token = signToken({
+        sub: user.id,
+        userId: user.id,
+        username: user.username,
+        role: user.role,
+        org: user.organization,
+        organization: user.organization,
+        exporterId: user.exporter_id || undefined,
+        ectaLicense: user.ecta_license || undefined,
+        permissions,
+      });
+      
+      responseData = {
+        token,
+        user: userResponse,
+      };
+      
+      logger.info(`User logged in with legacy JWT: ${username}`);
+    }
 
     // Record last login (best effort — must not break login)
     try {
@@ -211,33 +295,11 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
       logger.warn('Failed to log audit trail:', auditError);
     }
 
-    // Remove sensitive data from response
-    const { password: _, ...userWithoutPassword } = user;
-
-    // Map database field names to camelCase for frontend
-    const userResponse = {
-      id: user.id,
-      username: user.username,
-      email: user.email,
-      fullName: user.full_name || user.username, // Use full_name if available
-      role: user.role,
-      organization: user.organization,
-      exporterId: user.exporter_id || null,
-      ectaLicense: user.ecta_license || null,
-      phone: user.phone || null,
-      status: user.status,
-      permissions,
-      lastLogin: new Date().toISOString(),
-    };
-
     logger.info(`User logged in successfully: ${username}`);
 
     res.json({
       success: true,
-      data: {
-        token,
-        user: userResponse,
-      },
+      data: responseData,
     });
   } catch (error) {
     logger.error('Login error:', error);
@@ -258,7 +320,8 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
  */
 router.get('/me', async (req: Request, res: Response) => {
   try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
+    // Check cookies first, then Authorization header (dual-mode support)
+    const token = getAccessToken(req) || req.headers.authorization?.replace('Bearer ', '');
 
     if (!token) {
       return res.status(401).json({
@@ -327,14 +390,13 @@ router.get('/me', async (req: Request, res: Response) => {
 
 /**
  * @route   POST /api/v1/auth/logout
- * @desc    Logout user (client-side token removal)
+ * @desc    Logout user (revoke tokens and clear cookies)
  * @access  Private
  */
 router.post('/logout', async (req: Request, res: Response) => {
   try {
-    // Logout used to be client-side only, so a logged-out token kept
-    // working until expiry. Revoke it server-side by its jti.
-    const token = req.headers.authorization?.replace('Bearer ', '');
+    // Revoke access token (server-side)
+    const token = req.cookies?.cecbs_access_token || req.headers.authorization?.replace('Bearer ', '');
     if (token) {
       try {
         const decoded: any = jwt.verify(token, getJwtSecret());
@@ -343,11 +405,28 @@ router.post('/logout', async (req: Request, res: Response) => {
           await revokeToken(decoded.jti, decoded.userId || decoded.sub, expiresAt);
         }
       } catch (e) {
-        // An expired/invalid token is already unusable; a missing
-        // revoked_tokens table (migration not run) is logged, not fatal.
-        logger.warn('Logout revocation skipped:', (e as Error).message);
+        logger.warn('Logout access token revocation skipped:', (e as Error).message);
       }
     }
+    
+    // Revoke refresh token if using cookie auth
+    if (isCookieAuthEnabled()) {
+      const refreshToken = getRefreshToken(req);
+      if (refreshToken) {
+        try {
+          const decoded: any = jwt.verify(refreshToken, getJwtSecret());
+          if (decoded.jti) {
+            await revokeRefreshToken(decoded.jti);
+          }
+        } catch (e) {
+          logger.warn('Logout refresh token revocation skipped:', (e as Error).message);
+        }
+      }
+      
+      // Clear cookies
+      clearAuthCookies(res);
+    }
+    
     logger.info('User logged out');
     res.json({
       success: true,
@@ -372,7 +451,8 @@ router.post('/logout', async (req: Request, res: Response) => {
  */
 router.get('/validate', async (req: Request, res: Response) => {
   try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
+    // Check cookies first, then Authorization header (dual-mode support)
+    const token = getAccessToken(req) || req.headers.authorization?.replace('Bearer ', '');
 
     if (!token) {
       return res.status(401).json({
@@ -418,78 +498,196 @@ router.get('/validate', async (req: Request, res: Response) => {
 
 /**
  * @route   POST /api/v1/auth/refresh
- * @desc    Refresh JWT token
+ * @desc    Refresh access token using refresh token (dual token system)
  * @access  Private
  */
 router.post('/refresh', async (req: Request, res: Response) => {
   try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
+    // Get refresh token from cookie (cookie auth) or body (legacy)
+    let refreshToken: string | null = null;
+    
+    if (isCookieAuthEnabled()) {
+      refreshToken = getRefreshToken(req);
+      if (!refreshToken) {
+        return res.status(401).json({
+          success: false,
+          error: {
+            code: 'NO_REFRESH_TOKEN',
+            message: 'No refresh token provided',
+          },
+        });
+      }
+    } else {
+      // Legacy mode: refresh from access token
+      const token = req.headers.authorization?.replace('Bearer ', '');
+      if (!token) {
+        return res.status(401).json({
+          success: false,
+          error: {
+            code: 'NO_TOKEN',
+            message: 'No authentication token provided',
+          },
+        });
+      }
+      
+      // Verify token
+      const decoded: any = jwt.verify(token, getJwtSecret());
 
-    if (!token) {
-      return res.status(401).json({
-        success: false,
-        error: {
-          code: 'NO_TOKEN',
-          message: 'No authentication token provided',
+      // Refresh used to re-issue from any unexpired token with no DB
+      // check, so a suspended user's token could be extended forever.
+      const unusable = await assertTokenUsable(decoded);
+      if (unusable) {
+        return res.status(401).json({
+          success: false,
+          error: { code: 'ACCOUNT_SUSPENDED', message: unusable },
+        });
+      }
+
+      // Rotate: revoke the old token so it cannot be reused, then issue
+      // a fresh one with a new jti.
+      if (decoded.jti) {
+        try {
+          await revokeToken(
+            decoded.jti,
+            decoded.userId || decoded.sub,
+            new Date((decoded.exp || 0) * 1000)
+          );
+        } catch (e) {
+          logger.warn('Refresh rotation skipped:', (e as Error).message);
+        }
+      }
+
+      // Re-derive permissions from the database, not from the old token.
+      let permissions: string[] = decoded.permissions || [];
+      if (decoded.role !== 'APPLICANT') {
+        const account = await db.get(
+          'SELECT role, permissions, status FROM users WHERE id = $1',
+          [decoded.userId || decoded.sub]
+        );
+        permissions =
+          account?.status === 'active'
+            ? buildPermissions(account.role, account.permissions)
+            : [...APPLICANT_PERMISSIONS];
+      }
+
+      // Generate new token
+      const newToken = signToken({
+        sub: decoded.userId || decoded.sub,
+        userId: decoded.userId || decoded.sub,
+        username: decoded.username,
+        role: decoded.role,
+        org: decoded.organization || decoded.org,
+        organization: decoded.organization || decoded.org,
+        permissions,
+      });
+
+      return res.json({
+        success: true,
+        data: {
+          token: newToken,
         },
       });
     }
-
-    // Verify token
-    const decoded: any = jwt.verify(token, getJwtSecret());
-
-    // Refresh used to re-issue from any unexpired token with no DB
-    // check, so a suspended user's token could be extended forever.
-    const unusable = await assertTokenUsable(decoded);
-    if (unusable) {
+    
+    // Cookie auth mode: validate and use refresh token
+    const validation = await validateRefreshToken(refreshToken);
+    
+    if (!validation.valid) {
+      // Clear invalid cookies
+      clearAuthCookies(res);
+      
       return res.status(401).json({
         success: false,
-        error: { code: 'ACCOUNT_SUSPENDED', message: unusable },
+        error: {
+          code: 'INVALID_REFRESH_TOKEN',
+          message: validation.error || 'Invalid or expired refresh token',
+        },
       });
     }
-
-    // Rotate: revoke the old token so it cannot be reused, then issue
-    // a fresh one with a new jti.
-    if (decoded.jti) {
+    
+    // Get fresh user data from database
+    const user = await db.get(
+      `SELECT id, username, email, full_name, role, organization,
+       exporter_id, ecta_license, phone, permissions, status
+       FROM users WHERE id = $1`,
+      [validation.userId]
+    );
+    
+    if (!user) {
+      clearAuthCookies(res);
+      return res.status(401).json({
+        success: false,
+        error: {
+          code: 'USER_NOT_FOUND',
+          message: 'User not found',
+        },
+      });
+    }
+    
+    // Check account status
+    if (user.status !== 'active' && user.status !== 'rejected' && user.status !== 'inactive') {
+      clearAuthCookies(res);
+      return res.status(401).json({
+        success: false,
+        error: {
+          code: 'ACCOUNT_SUSPENDED',
+          message: `Your account is ${user.status}. Please contact support.`,
+        },
+      });
+    }
+    
+    // Build fresh permissions
+    const permissions =
+      user.status === 'active'
+        ? buildPermissions(user.role, user.permissions)
+        : [...APPLICANT_PERMISSIONS];
+    
+    // Generate new token pair
+    const tokenPayload: TokenPayload = {
+      sub: user.id,
+      userId: user.id,
+      username: user.username,
+      role: user.role,
+      org: user.organization,
+      organization: user.organization,
+      exporterId: user.exporter_id || undefined,
+      ectaLicense: user.ecta_license || undefined,
+      permissions,
+    };
+    
+    const deviceInfo = parseDeviceInfo(
+      req.headers['user-agent'],
+      req.ip || req.socket?.remoteAddress
+    );
+    
+    const tokens = await generateTokenPair(tokenPayload, deviceInfo);
+    
+    // Revoke the old refresh token (rotation)
+    const oldRefreshDecoded: any = jwt.decode(refreshToken);
+    if (oldRefreshDecoded?.jti) {
       try {
-        await revokeToken(
-          decoded.jti,
-          decoded.userId || decoded.sub,
-          new Date((decoded.exp || 0) * 1000)
-        );
+        await revokeRefreshToken(oldRefreshDecoded.jti);
       } catch (e) {
-        logger.warn('Refresh rotation skipped:', (e as Error).message);
+        logger.warn('Old refresh token revocation skipped:', (e as Error).message);
       }
     }
-
-    // Re-derive permissions from the database, not from the old token.
-    let permissions: string[] = decoded.permissions || [];
-    if (decoded.role !== 'APPLICANT') {
-      const account = await db.get(
-        'SELECT role, permissions, status FROM users WHERE id = $1',
-        [decoded.userId || decoded.sub]
-      );
-      permissions =
-        account?.status === 'active'
-          ? buildPermissions(account.role, account.permissions)
-          : [...APPLICANT_PERMISSIONS];
-    }
-
-    // Generate new token
-    const newToken = signToken({
-      sub: decoded.userId || decoded.sub,
-      userId: decoded.userId || decoded.sub,
-      username: decoded.username,
-      role: decoded.role,
-      org: decoded.organization || decoded.org,
-      organization: decoded.organization || decoded.org,
-      permissions,
-    });
-
+    
+    // Set new cookies
+    setAuthCookies(
+      res,
+      tokens.accessToken,
+      tokens.refreshToken,
+      tokens.accessTokenExpiry,
+      tokens.refreshTokenExpiry
+    );
+    
+    logger.info(`Access token refreshed for user ${user.username}`);
+    
     res.json({
       success: true,
       data: {
-        token: newToken,
+        cookieAuth: true,
+        refreshed: true,
       },
     });
   } catch (error) {

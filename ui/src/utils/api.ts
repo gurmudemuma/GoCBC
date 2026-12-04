@@ -23,6 +23,7 @@ class CECBSApi {
     this.client = axios.create({
       baseURL: API_BASE_URL,
       timeout: 120000, // Increased to 120s for document signing operations
+      withCredentials: true, // Important: send cookies with requests
       headers: {
         'Content-Type': 'application/json',
       },
@@ -60,6 +61,14 @@ class CECBSApi {
         
         // Handle authentication errors (401 Unauthorized)
         if (error.response?.status === 401 && !originalRequest._retry) {
+          // Auth routes have their own recovery behavior. In particular,
+          // validate may reject an expired access cookie while its refresh
+          // cookie is still valid, so the session context must get a chance
+          // to rotate it before treating the user as logged out.
+          if (originalRequest.url?.includes('/auth/')) {
+            return Promise.reject(error);
+          }
+
           originalRequest._retry = true;
           
           console.warn('Authentication failed (401) - Session expired or invalid token');

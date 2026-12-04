@@ -51,8 +51,10 @@ BLOCKCHAIN_STARTED=false   # Phase 3: peers up AND count gate passed
 CHAINCODE_DEPLOYED=false   # Phase 5: deploy + committed check + smoke test all passed
 DATABASE_REACHABLE=false   # Phase 6: PostgreSQL readiness/connection check passed
 DATABASE_MIGRATED=false    # Phase 6: migrations actually ran in the API container
-NBE_STATUS="not attempted" # Phase 7: applied | api-not-running | rate-input-missing | failed | script-missing
+NBE_STATUS="not attempted" # Phase 7: applied | api-not-running | api-not-healthy | rate-input-missing | failed | script-missing
+NBE_FAILURE_REASON=""
 API_ALREADY_RUNNING=false  # Phase 1.5: healthy API found during port cleanup
+API_RESPONDING=false       # API health endpoint responds, but readiness is false
 UI_ALREADY_RUNNING=false   # Phase 1.5: live UI found on 3000, left running
 API_STARTED=false          # API healthy after Phase 7 startup
 UI_STARTED=false           # UI healthy after Phase 7 startup
@@ -71,6 +73,7 @@ SCRIPTS_DIR="$PROJECT_ROOT/scripts"
 
 # Port definitions
 API_PORT="${API_PORT:-3001}"
+API_HOST="${API_HOST:-127.0.0.1}"
 UI_PORT="${UI_PORT:-3000}"
 POSTGRES_PORT=5432
 ORDERER_PORT=7050
@@ -293,22 +296,27 @@ wait_for_http() {
     return 1
 }
 
+# Query the host API directly, avoiding localhost's IPv4/IPv6 resolution and
+# any proxy configured in the shell environment.
+api_health_response() {
+    curl --noproxy '*' -sS --max-time 3 "http://${API_HOST}:${API_PORT}/health" 2>/dev/null
+}
+
 # Is the live API healthy? True only when /health reports a healthy status
 # and its database dependency is connected. Used by cleanup_ports, the
 # conditional IPFS reconfiguration, and Phase 7 (NBE initialization).
-# API is really up). /health body (api/src/server.ts): {"status":
-# "healthy", "services": {"database": bool, "blockchain": bool, ...}}.
+# /health body (api/src/server.ts): {"status":"healthy",
+# "services":{"database":bool,"blockchain":bool,...}}.
 is_api_healthy() {
     local body
-    body=$(curl -s --max-time 2 "http://localhost:${API_PORT}/health" 2>/dev/null) || return 1
-    printf '%s' "$body" | grep -q '"status"[[:space:]]*:[[:space:]]*"healthy"' && \
-        printf '%s' "$body" | grep -q '"database"[[:space:]]*:[[:space:]]*true'
+    body=$(api_health_response) || return 1
+    printf '%s' "$body" | jq -e '.status == "healthy" and .services.database == true' >/dev/null 2>&1
 }
 
 # Is the current host API process using the persistent IPFS configuration?
 is_api_ipfs_configured() {
     local body
-    body=$(curl -s --max-time 2 "http://localhost:${API_PORT}/health" 2>/dev/null) || return 1
+    body=$(api_health_response) || return 1
     printf '%s' "$body" | grep -q '"ipfs"[[:space:]]*:[[:space:]]*true'
 }
 
@@ -793,6 +801,13 @@ cleanup_ports() {
                 write_warning "Port $port is in use by the HEALTHY live API (PID(s): $pids) — leaving it running"
                 write_info "  └─ Existing API stays up; startup will not interrupt it."
                 API_ALREADY_RUNNING=true
+                API_RESPONDING=true
+                ports_left_running=$((ports_left_running + 1))
+                continue
+            fi
+            if [ "$port" -eq "$API_PORT" ] && [ -n "$(api_health_response)" ]; then
+                write_warning "Port $port is serving the API, but its health check is not ready (PID(s): $pids) — preserving it"
+                API_RESPONDING=true
                 ports_left_running=$((ports_left_running + 1))
                 continue
             fi
@@ -1917,7 +1932,17 @@ start_api_server() {
     if is_api_healthy; then
         write_success "API server is healthy on http://localhost:$API_PORT"
         API_STARTED=true
+        API_RESPONDING=true
         if is_api_ipfs_configured; then API_IPFS_CONFIGURED=true; fi
+        return 0
+    fi
+
+    local api_health
+    api_health=$(api_health_response)
+    if [ -n "$api_health" ]; then
+        write_warning "API is responding at http://${API_HOST}:${API_PORT}, but is not healthy yet: $api_health"
+        write_info "Preserving the host API process; startup will not terminate a responding service"
+        API_RESPONDING=true
         return 0
     fi
     
@@ -2004,7 +2029,7 @@ run_health_checks() {
     # Check API health — "healthy" only. The old code also accepted any
     # body containing "status" as a success, so a degraded API passed.
     write_step "Testing API health endpoint..."
-    API_HEALTH=$(curl -s --max-time 5 "http://localhost:$API_PORT/health" 2>/dev/null)
+    API_HEALTH=$(api_health_response)
     if echo "$API_HEALTH" | jq -e '.status == "healthy"' &>/dev/null 2>&1; then
         write_success "API is healthy"
     elif echo "$API_HEALTH" | grep -q '"status"'; then
@@ -2172,16 +2197,24 @@ EOF
 
 initialize_nbe_data() {
     write_header "Phase 7: Initializing NBE Exchange Rate & Retention Policy"
+    local api_health
 
     # NBE data initialization requires the API to be running
     echo ""
     
     write_step "Checking if API is available..."
-    if ! is_api_healthy; then
-        NBE_STATUS="api-not-running"
-        write_warning "API is not running yet (manual startup required)"
-        write_info "NBE data initialization will be skipped"
-        write_info "After starting the API, you can run: bash scripts/set-nbe-initial-data.sh"
+    api_health=$(api_health_response)
+    if ! printf '%s' "$api_health" | jq -e '.status == "healthy" and .services.database == true' >/dev/null 2>&1; then
+        if [ -n "$api_health" ]; then
+            NBE_STATUS="api-not-healthy"
+            write_warning "API is responding at http://${API_HOST}:${API_PORT}, but its health check is not ready: $api_health"
+            write_info "NBE data initialization is skipped until the API and database are healthy"
+        else
+            NBE_STATUS="api-not-running"
+            write_warning "No API response at http://${API_HOST}:${API_PORT}/health"
+            write_info "NBE data initialization is skipped because the API endpoint is unreachable"
+        fi
+        write_info "Once the API is healthy, run: bash scripts/set-nbe-initial-data.sh"
         return 0
     fi
 
@@ -2206,11 +2239,15 @@ initialize_nbe_data() {
 
     # Run the NBE initialization script
     if [ -f "$SCRIPTS_DIR/set-nbe-initial-data.sh" ]; then
-        if bash "$SCRIPTS_DIR/set-nbe-initial-data.sh"; then
+        local nbe_output nbe_rc
+        if nbe_output=$(bash "$SCRIPTS_DIR/set-nbe-initial-data.sh" 2>&1); then
+            printf '%s\n' "$nbe_output"
             write_success "NBE data set successfully"
             NBE_STATUS="applied"
         else
-            local nbe_rc=$?
+            nbe_rc=$?
+            printf '%s\n' "$nbe_output"
+            NBE_FAILURE_REASON=$(printf '%s\n' "$nbe_output" | grep -E '^❌' | tail -n 1 || true)
             write_error "NBE initialization FAILED (exit $nbe_rc) — NBE data was NOT set"
             write_info "Fix the cause and re-run: bash scripts/set-nbe-initial-data.sh"
             write_info "(Do not assume the data is already set — verify the NBE rates in the portal/API.)"
@@ -2429,9 +2466,22 @@ main() {
 show_manual_startup_instructions() {
     write_header "Manual Startup Instructions"
 
+    local current_api_health
+    current_api_health=$(api_health_response)
+    if printf '%s' "$current_api_health" | jq -e '.status == "healthy" and .services.database == true' >/dev/null 2>&1; then
+        API_STARTED=true
+        API_RESPONDING=true
+    elif [ -n "$current_api_health" ]; then
+        API_STARTED=false
+        API_RESPONDING=true
+    else
+        API_STARTED=false
+        API_RESPONDING=false
+    fi
+
     # Honest banner (audit gap 6/9): a checkmark ONLY for a step that
-    # actually ran and passed in this run. Anything skipped prints
-    # SKIPPED, never a checkmark. The flags are set by the phases above.
+    # actually ran and passed in this run. API status is refreshed here so
+    # the final banner does not report a stale health snapshot.
     echo ""
     if [ "$SKIP_BLOCKCHAIN" = true ]; then
         write_info "⏭ SKIPPED: Blockchain network (--skip-blockchain flag)"
@@ -2460,9 +2510,15 @@ show_manual_startup_instructions() {
     elif [ "$API_STARTED" = true ]; then
         write_success "✅ API (port $API_PORT) is running"
         write_warning "⚠ UI (port $UI_PORT) did not start"
+    elif [ "$API_RESPONDING" = true ]; then
+        write_warning "⚠ API (port $API_PORT) is responding but not healthy; inspect its /health response"
+        write_info "Current /health response: $current_api_health"
+        if [ "$UI_STARTED" = false ]; then
+            write_warning "⚠ UI (port $UI_PORT) did not start"
+        fi
     elif [ "$UI_STARTED" = true ]; then
         write_success "✅ UI (port $UI_PORT) is running"
-        write_warning "⚠ API (port $API_PORT) did not start"
+        write_warning "⚠ API (port $API_PORT) did not respond"
     else
         write_warning "⚠ API and UI are not confirmed running"
     fi
@@ -2471,13 +2527,19 @@ show_manual_startup_instructions() {
             write_success "✅ NBE data set by Phase 7"
             ;;
         api-not-running)
-            write_error "✗ NBE data NOT set — API did not become healthy during startup"
+            write_error "✗ NBE data NOT set — no API response was available during startup"
+            ;;
+        api-not-healthy)
+            write_error "✗ NBE data NOT set — API is running but not healthy; resolve the health-check issue and retry"
             ;;
         rate-input-missing)
             write_error "✗ NBE data NOT set — rerun start-all.sh interactively and enter approved USD buy/sell rates"
             ;;
         failed|script-missing)
             write_error "✗ NBE data NOT set (Phase 7 status: $NBE_STATUS) — re-run bash scripts/set-nbe-initial-data.sh after fixing the cause"
+            if [ -n "$NBE_FAILURE_REASON" ]; then
+                write_info "NBE failure detail: $NBE_FAILURE_REASON"
+            fi
             ;;
         *)
             write_info "⏭ SKIPPED: NBE data status unknown ($NBE_STATUS)"

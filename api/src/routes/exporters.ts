@@ -260,12 +260,11 @@ router.post('/exporter-applications',
         invoiceId: applicationData.serviceChargeInvoiceId,
         email: applicationData.email,
       });
-      const transferReferenceSubmitted = registrationCharge.invoice?.status === 'PAYMENT_SUBMITTED';
-      if (registrationCharge.required && !registrationCharge.paid && !transferReferenceSubmitted) {
+      if (registrationCharge.required && !registrationCharge.paid) {
         const error = registrationCharge.error || {
           status: 402,
           code: 'SERVICE_CHARGE_REQUIRED',
-          message: 'Submit the exporter registration bank transfer reference before submitting the application',
+          message: 'The exporter registration fee must be verified as paid before submitting the application',
         };
         return res.status(error.status).json({
           success: false,

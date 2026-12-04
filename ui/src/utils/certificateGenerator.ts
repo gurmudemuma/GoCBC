@@ -4,6 +4,96 @@
  * Features: Custom branding, digital signatures, official seals, QR codes
  */
 
+/**
+ * Validate certificate data before generation
+ */
+function validateCertificateData(data: CertificateData): { valid: boolean; errors: string[] } {
+  const errors: string[] = [];
+
+  // Required fields validation
+  if (!data.type) errors.push('Certificate type is required');
+  if (!data.number || typeof data.number !== 'string' || data.number.trim() === '') {
+    errors.push('Certificate number is required');
+  }
+  if (!data.issueDate) errors.push('Issue date is required');
+  
+  // Date validation
+  if (data.issueDate && isNaN(Date.parse(data.issueDate))) {
+    errors.push('Issue date must be a valid date');
+  }
+  if (data.expiryDate && isNaN(Date.parse(data.expiryDate))) {
+    errors.push('Expiry date must be a valid date');
+  }
+  if (data.issueDate && data.expiryDate && new Date(data.expiryDate) <= new Date(data.issueDate)) {
+    errors.push('Expiry date must be after issue date');
+  }
+
+  // Issuer validation
+  if (!data.issuer || typeof data.issuer !== 'object') {
+    errors.push('Issuer information is required');
+  } else {
+    if (!data.issuer.organization || data.issuer.organization.trim() === '') {
+      errors.push('Issuer organization is required');
+    }
+    if (!data.issuer.officer || data.issuer.officer.trim() === '') {
+      errors.push('Issuer officer name is required');
+    }
+  }
+
+  // Recipient validation
+  if (!data.recipient || typeof data.recipient !== 'object') {
+    errors.push('Recipient information is required');
+  } else {
+    if (!data.recipient.name || data.recipient.name.trim() === '') {
+      errors.push('Recipient name is required');
+    }
+  }
+
+  // Details validation
+  if (!data.details || typeof data.details !== 'object') {
+    errors.push('Certificate details are required');
+  }
+
+  // Consortium signatures validation (if present)
+  if (data.consortiumSignatures) {
+    if (!Array.isArray(data.consortiumSignatures)) {
+      errors.push('Consortium signatures must be an array');
+    } else {
+      data.consortiumSignatures.forEach((sig, index) => {
+        if (!sig.organization) errors.push(`Signature ${index + 1}: Organization is required`);
+        if (!sig.officer) errors.push(`Signature ${index + 1}: Officer is required`);
+        if (!sig.role) errors.push(`Signature ${index + 1}: Role is required`);
+        if (!sig.signedAt || isNaN(Date.parse(sig.signedAt))) {
+          errors.push(`Signature ${index + 1}: Valid timestamp is required`);
+        }
+        if (!sig.mspId) errors.push(`Signature ${index + 1}: MSP ID is required`);
+      });
+    }
+  }
+
+  // XSS prevention - check for script tags or dangerous HTML
+  const dangerousPattern = /<script|javascript:|onerror=|onload=/i;
+  const fieldsToCheck = [
+    data.number,
+    data.issuer?.organization,
+    data.issuer?.officer,
+    data.recipient?.name,
+    data.recipient?.address,
+    JSON.stringify(data.details)
+  ];
+
+  fieldsToCheck.forEach((field) => {
+    if (field && dangerousPattern.test(field)) {
+      errors.push('Certificate data contains potentially dangerous content');
+    }
+  });
+
+  return {
+    valid: errors.length === 0,
+    errors
+  };
+}
+
 export interface CertificateData {
   type: 'ECTA_LICENSE' | 'EXPORT_PERMIT' | 'PHYTOSANITARY' | 'QUALITY_CERTIFICATE' | 
         'CERTIFICATE_OF_ORIGIN' | 'CUSTOMS_CLEARANCE' | 'BILL_OF_LADING' | 
@@ -784,6 +874,14 @@ function generateCertificateHTML(data: CertificateData): string {
  * Download certificate as PDF (opens print dialog)
  */
 export async function downloadCertificate(data: CertificateData): Promise<void> {
+  // Validate input data first
+  const validation = validateCertificateData(data);
+  if (!validation.valid) {
+    const errorMessage = `Certificate validation failed:\n${validation.errors.join('\n')}`;
+    console.error(errorMessage);
+    throw new Error(errorMessage);
+  }
+
   try {
     const html = generateCertificateHTML(data);
     
@@ -814,8 +912,12 @@ export async function downloadCertificate(data: CertificateData): Promise<void> 
  * Generate filename for certificate
  */
 export function getCertificateFilename(type: CertificateData['type'], number: string): string {
+  if (!type || !number) {
+    throw new Error('Certificate type and number are required for filename generation');
+  }
   const typeSlug = type.replace(/_/g, '-').toLowerCase();
-  const sanitizedNumber = number.replace(/[^a-zA-Z0-9-]/g, '_');
+  // Sanitize number to prevent directory traversal and special characters
+  const sanitizedNumber = number.replace(/[^a-zA-Z0-9-]/g, '_').substring(0, 100);
   const timestamp = new Date().toISOString().split('T')[0];
   return `${typeSlug}-${sanitizedNumber}-${timestamp}.pdf`;
 }

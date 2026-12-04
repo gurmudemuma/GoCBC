@@ -77,8 +77,13 @@ const validateRequest = (req: Request, res: Response, next: any) => {
 // differences: the doc-exists check runs first, so a 403 means "exists
 // but not yours").
 const DOCUMENT_REVIEWER_ROLES = new Set([
-  'ADMIN', 'ECTA', 'ECTA_ADMIN', 'ECX', 'ECX_ADMIN', 'BANKS', 'BANK_ADMIN',
-  'NBE', 'NBE_ADMIN', 'CUSTOMS', 'CUSTOMS_ADMIN', 'SHIPPING', 'SHIPPING_ADMIN',
+  'ADMIN',
+  'ECTA', 'ECTA_ADMIN', 'ECTA_OFFICER', 'ECTA_APPROVER', 'ECTA_SUPERVISOR', 'ECTA_INSPECTOR',
+  'ECX', 'ECX_ADMIN', 'ECX_OPERATOR', 'ECX_APPROVER',
+  'BANK', 'BANKS', 'BANK_ADMIN', 'BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER',
+  'NBE', 'NBE_ADMIN', 'NBE_ANALYST', 'NBE_APPROVER',
+  'CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_INSPECTOR', 'CUSTOMS_APPROVER',
+  'SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_OPERATOR', 'SHIPPING_APPROVER',
 ]);
 
 function documentCallerIds(user: any): Set<string> {

@@ -1098,8 +1098,8 @@ const BanksPortal: React.FC = () => {
 
   const loadBankingData = async () => {
     const token = localStorage.getItem('authToken');
-    if (!token) {
-      console.error('[BANKS] No auth token found');
+    if (!token && !user) {
+      console.error('[BANKS] No authenticated user found');
       showError('Authentication Required', 'Please log in to access banking data', '');
       return;
     }
@@ -1908,7 +1908,7 @@ const BanksPortal: React.FC = () => {
     const token = localStorage.getItem('authToken');
     let contractDocuments: any[] = [];
     
-    if (token) {
+    if (token || user) {
       try {
         devLog('[BANKS] 📄 Fetching documents for contract:', contract.contractId);
         const response = await apiFetch(`/documents/entity/CONTRACT/${contract.contractId}`, {
@@ -2039,7 +2039,7 @@ const BanksPortal: React.FC = () => {
 
   const handleApproveLC = async (lcId: string, exporterId: string) => {
     const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!token && !user) {
       showError('Authentication Required', 'You are not authenticated', 'Please login again to continue');
       return;
     }
@@ -2088,7 +2088,7 @@ const BanksPortal: React.FC = () => {
   // issuingBank and advisingBank are optional.
   const handleIssueStandbyLC = async () => {
     const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!token && !user) {
       showError('Authentication Required', 'You are not authenticated', 'Please login again to continue');
       return;
     }
@@ -2156,7 +2156,7 @@ const BanksPortal: React.FC = () => {
   // handleRejectForex.
   const handleRejectLC = async (lcId: string) => {
     const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!token && !user) {
       showError('Authentication Required', 'You are not authenticated');
       return;
     }
@@ -2199,7 +2199,7 @@ const BanksPortal: React.FC = () => {
     if (selectedLCIds.length === 0) return;
     
     const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!token && !user) {
       showError('Authentication Required', 'You are not authenticated');
       return;
     }
@@ -2257,7 +2257,7 @@ const BanksPortal: React.FC = () => {
     if (!selectedLC) return;
 
     const token = localStorage.getItem('authToken');
-    if (!token) return;
+    if (!token && !user) return;
 
     try {
       const response = await apiFetch(`/banking/lc/${selectedLC.lcId}/amend`, {
@@ -2289,7 +2289,7 @@ const BanksPortal: React.FC = () => {
 
   const handlePaymentMethodSubmit = async (type: string, data: any) => {
     const token = localStorage.getItem('authToken');
-    if (!token || !selectedContract) return;
+    if ((!token && !user) || !selectedContract) return;
 
     try {
       if (type === 'cad') {
@@ -2677,7 +2677,7 @@ const BanksPortal: React.FC = () => {
       );
       return false;
     }
-    if (!token) {
+    if (!token && !user) {
       showError('Authentication Required', 'You are not authenticated');
       return false;
     }
@@ -2714,7 +2714,7 @@ const BanksPortal: React.FC = () => {
 
   const handleReconcileVerifiedPayment = async (lcId: string, paymentId: string): Promise<boolean> => {
     const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!token && !user) {
       showError('Authentication Required', 'You are not authenticated');
       return false;
     }
@@ -2742,7 +2742,7 @@ const BanksPortal: React.FC = () => {
   // Allocate Forex - Bank action
   const handleAllocateForex = async (forex: any) => {
     const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!token && !user) {
       showError('Authentication Required', 'You are not authenticated');
       return;
     }
@@ -2824,7 +2824,7 @@ const BanksPortal: React.FC = () => {
   // chars; impossible once ALLOCATED ("funds are committed").
   const handleRejectForex = async (forex: any) => {
     const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!token && !user) {
       showError('Authentication Required', 'You are not authenticated');
       return;
     }
@@ -2874,7 +2874,7 @@ const BanksPortal: React.FC = () => {
       return;
     }
     const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!token && !user) {
       showError('Authentication Required', 'You are not authenticated');
       return;
     }
@@ -2932,7 +2932,7 @@ const BanksPortal: React.FC = () => {
   
   const confirmUtilizeForex = async () => {
     const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!token && !user) {
       showError('Authentication Required', 'You are not authenticated');
       return;
     }
@@ -2986,7 +2986,7 @@ const BanksPortal: React.FC = () => {
   // dialog closed either way.
   const handleCreateSwiftMessage = async (msg: any): Promise<boolean> => {
     const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!token && !user) {
       showError('Authentication Required', 'You are not authenticated');
       return false;
     }
@@ -3096,7 +3096,7 @@ const BanksPortal: React.FC = () => {
   // the rows, or [] on failure — never throws.
   const fetchSwiftMessages = async (): Promise<any[]> => {
     const token = localStorage.getItem('authToken');
-    if (!token) return [];
+    if (!token && !user) return [];
     try {
       const response = await apiFetch('/api/v1/swift/messages', {
         headers: { 'Authorization': `Bearer ${token}` },
@@ -3184,7 +3184,7 @@ const BanksPortal: React.FC = () => {
   // bank has externally transmitted the MT103 and recorded SENT on Fabric.
   const handleSimulateBuyerBankResponse = async (msg: any) => {
     const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!token && !user) {
       showError('Authentication Required', 'You are not authenticated');
       return;
     }
@@ -3243,7 +3243,7 @@ const BanksPortal: React.FC = () => {
 
   const handleFetchAllianceCloudBuyerResponse = async (msg: any) => {
     const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!token && !user) {
       showError('Authentication Required', 'You are not authenticated');
       return;
     }
@@ -3334,7 +3334,7 @@ const BanksPortal: React.FC = () => {
   // requires a reason). Never re-creates the message.
   const handleSwiftLifecycleAction = async (msg: any, action: 'approve' | 'send' | 'receive' | 'process' | 'settle' | 'reject') => {
     const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!token && !user) {
       showError('Authentication Required', 'You are not authenticated');
       return;
     }

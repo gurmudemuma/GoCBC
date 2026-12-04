@@ -118,6 +118,61 @@ class DocumentStorageService {
     shouldEncrypt: boolean = true
   ): Promise<DocumentMetadata> {
     try {
+      // Input validation
+      if (!file || !Buffer.isBuffer(file)) {
+        throw new Error('File must be a valid Buffer');
+      }
+      
+      if (file.length === 0) {
+        throw new Error('File cannot be empty');
+      }
+      
+      // Size limit: 50MB
+      const MAX_FILE_SIZE = 50 * 1024 * 1024;
+      if (file.length > MAX_FILE_SIZE) {
+        throw new Error(`File size exceeds maximum allowed size of ${MAX_FILE_SIZE / 1024 / 1024}MB`);
+      }
+      
+      if (!filename || typeof filename !== 'string' || filename.trim() === '') {
+        throw new Error('Filename is required');
+      }
+      
+      // Sanitize filename - prevent directory traversal
+      const sanitizedFilename = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, '_').substring(0, 255);
+      if (sanitizedFilename === '' || sanitizedFilename === '.' || sanitizedFilename === '..') {
+        throw new Error('Invalid filename');
+      }
+      
+      if (!mimeType || typeof mimeType !== 'string' || mimeType.trim() === '') {
+        throw new Error('MIME type is required');
+      }
+      
+      // Validate MIME type
+      const allowedMimeTypes = [
+        'application/pdf',
+        'image/jpeg',
+        'image/png',
+        'image/gif',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'text/plain',
+        'text/csv'
+      ];
+      
+      if (!allowedMimeTypes.includes(mimeType.toLowerCase())) {
+        throw new Error(`MIME type '${mimeType}' is not allowed`);
+      }
+      
+      if (!category || typeof category !== 'string' || category.trim() === '') {
+        throw new Error('Document category is required');
+      }
+      
+      if (!uploadedBy || typeof uploadedBy !== 'string' || uploadedBy.trim() === '') {
+        throw new Error('Uploader ID is required');
+      }
+      
       const documentId = `DOC_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
       
       // Encrypt document if required
@@ -183,6 +238,16 @@ class DocumentStorageService {
    */
   async getDocument(documentId: string): Promise<{ data: Buffer; metadata: DocumentMetadata }> {
     try {
+      // Validate document ID to prevent directory traversal
+      if (!documentId || typeof documentId !== 'string' || documentId.trim() === '') {
+        throw new Error('Document ID is required');
+      }
+      
+      // Ensure documentId doesn't contain path traversal patterns
+      if (documentId.includes('..') || documentId.includes('/') || documentId.includes('\\')) {
+        throw new Error('Invalid document ID format');
+      }
+      
       // Load metadata
       const metadataPath = path.join(this.localStoragePath, `${documentId}.meta.json`);
       const metadataContent = await fs.readFile(metadataPath, 'utf-8');

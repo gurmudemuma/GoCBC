@@ -88,14 +88,20 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   // Check if user is already logged in on mount
   useEffect(() => {
     checkAuth();
-    
-    // Set up periodic token refresh (every 20 hours - before 24h expiry)
+  }, []); // Only run once on mount
+
+  // Refresh only while a user session is active. Otherwise anonymous visitors
+  // would periodically call the protected refresh endpoint and be treated as
+  // expired sessions by the API client's 401 handler.
+  useEffect(() => {
+    if (!user) return;
+
     const refreshInterval = setInterval(() => {
       refreshToken();
-    }, 20 * 60 * 60 * 1000); // 20 hours in milliseconds
-    
+    }, 10 * 60 * 1000); // 10 minutes for cookie mode
+
     return () => clearInterval(refreshInterval);
-  }, []); // Only run once on mount
+  }, [user]);
 
   // Global check: If user is rejected and tries to access any page other than resubmit, redirect
   useEffect(() => {
@@ -119,47 +125,125 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const checkAuth = async () => {
     try {
+      // For cookie-based auth, credentials are automatically sent
+      // For legacy auth, check localStorage for token
       const token = localStorage.getItem('authToken');
       const storedUser = localStorage.getItem('user');
       
-      // If we have both token and user data, validate token first
-      if (token && storedUser) {
-        // Validate token by making a test API call
-        try {
-          const response = await api.get('/auth/validate', {
-            headers: { Authorization: `Bearer ${token}` }
+      // Try to validate session (works for both cookie and token auth)
+      try {
+        // Try cookie-based validation first (cookie mode)
+        const response = await api.get('/auth/validate', {
+          withCredentials: true, // Important: send cookies
+        });
+        
+        // Session is valid
+        if (response.data.success) {
+          // Fetch current user data
+          const meResponse = await api.get('/auth/me', {
+            withCredentials: true,
           });
           
-          // Token is valid, restore session
-          if (response.data.success) {
-            const userData = JSON.parse(storedUser);
+          if (meResponse.data.success && meResponse.data.data.user) {
+            const userData = meResponse.data.data.user;
             
-            // Normalize role to uppercase (fix for case sensitivity issues)
+            // Normalize role to uppercase
             if (userData.role && typeof userData.role === 'string') {
               userData.role = userData.role.toUpperCase() as UserRole;
             }
             
             setUser(userData);
             
-            // Check if token is about to expire and refresh it
-            checkTokenExpiry(token);
-          } else {
-            // Token validation failed, clear session
-            console.warn('Token validation failed, clearing session');
+            // Store user data for offline access (not token - that's in HttpOnly cookie)
+            localStorage.setItem('user', JSON.stringify(userData));
+            
+            // Clear any old authToken (legacy mode token) since we're in cookie mode
+            if (token) {
+              console.log('Clearing old legacy token - now using cookie mode');
+              localStorage.removeItem('authToken');
+            }
+          }
+        } else {
+          // Session validation failed, clear session
+          console.warn('Session validation failed, clearing session');
+          localStorage.removeItem('authToken');
+          localStorage.removeItem('user');
+        }
+      } catch (error: any) {
+        // An expired access cookie does not necessarily mean the session has
+        // ended. Try rotating it with the refresh cookie before falling back
+        // to legacy bearer-token validation or clearing the session.
+        try {
+          const refreshResponse = await api.post('/auth/refresh', {}, {
+            withCredentials: true,
+          });
+
+          if (refreshResponse.data.success && refreshResponse.data.data.cookieAuth) {
+            const meResponse = await api.get('/auth/me', {
+              withCredentials: true,
+            });
+
+            if (meResponse.data.success && meResponse.data.data.user) {
+              const userData = meResponse.data.data.user;
+              if (userData.role && typeof userData.role === 'string') {
+                userData.role = userData.role.toUpperCase() as UserRole;
+              }
+
+              setUser(userData);
+              localStorage.setItem('user', JSON.stringify(userData));
+              if (token) localStorage.removeItem('authToken');
+              return;
+            }
+          }
+        } catch (refreshError: any) {
+          if (refreshError.response?.status !== 401) {
+            console.warn('Cookie session refresh during restore failed:', refreshError);
+          }
+        }
+
+        // Cookie validation failed - try with token if available (legacy mode)
+        if (token) {
+          try {
+            const response = await api.get('/auth/validate', {
+              headers: { Authorization: `Bearer ${token}` },
+              withCredentials: true,
+            });
+            
+            if (response.data.success && storedUser) {
+              const userData = JSON.parse(storedUser);
+              
+              // Normalize role to uppercase
+              if (userData.role && typeof userData.role === 'string') {
+                userData.role = userData.role.toUpperCase() as UserRole;
+              }
+              
+              setUser(userData);
+              checkTokenExpiry(token);
+            } else {
+              throw new Error('Token validation failed');
+            }
+          } catch (tokenError) {
+            // Both cookie and token validation failed - clear everything
+            console.warn('Both cookie and token validation failed, clearing session');
             localStorage.removeItem('authToken');
             localStorage.removeItem('user');
+            
+            // Don't redirect if user is on login page or landing page
+            const publicPaths = ['/login', '/', '/register-exporter'];
+            if (!publicPaths.includes(router.pathname)) {
+              router.push('/login');
+            }
           }
-        } catch (error: any) {
-          // Token is invalid (401) - clear it silently
-          console.warn('Stored token is invalid or expired, clearing session');
+        } else {
+          // No cookie, no token - session is invalid
+          console.warn('No valid session found, clearing any stale data');
           localStorage.removeItem('authToken');
           localStorage.removeItem('user');
           
-          // Don't redirect if user is on login page or landing page - let them login naturally
-          // Only redirect if they're trying to access a protected page with an invalid token
+          // Don't redirect if user is on login page or landing page
           const publicPaths = ['/login', '/', '/register-exporter'];
           if (!publicPaths.includes(router.pathname)) {
-            router.push('/login?error=session_expired');
+            router.push('/login');
           }
         }
       }
@@ -194,109 +278,121 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const refreshToken = async () => {
     try {
       const token = localStorage.getItem('authToken');
-      if (!token) return;
       
+      // Call refresh endpoint (supports both cookie and legacy mode)
       const response = await api.post('/auth/refresh', {}, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        withCredentials: true, // Important: send cookies for refresh token
       });
       
-      if (response.data.success && response.data.data.token) {
-        const newToken = response.data.data.token;
-        localStorage.setItem('authToken', newToken);
-        console.log('Token refreshed successfully');
+      if (response.data.success) {
+        // Cookie mode - no token in response
+        if (response.data.data.cookieAuth) {
+          console.log('Token refreshed successfully (cookie mode)');
+          // No need to store token, it's in HttpOnly cookie
+        } 
+        // Legacy mode - token in response
+        else if (response.data.data.token) {
+          const newToken = response.data.data.token;
+          localStorage.setItem('authToken', newToken);
+          console.log('Token refreshed successfully (legacy mode)');
+        }
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to refresh token:', error);
-      // If refresh fails, user will be logged out on next API call
+      // If refresh fails and we get 401, user needs to login again
+      if (error.response?.status === 401) {
+        console.warn('Refresh token expired, logging out');
+        logout();
+      }
     }
   };
 
   const login = async (username: string, password: string) => {
     try {
       console.log('Attempting login for user:', username);
-      const response = await api.post('/auth/login', { username, password });
+      const response = await api.post('/auth/login', 
+        { username, password },
+        { withCredentials: true } // Important: allow cookies to be set
+      );
       
       if (!response.data || !response.data.success) {
         throw new Error(response.data?.error?.message || 'Login failed - invalid response from server');
       }
       
-      const { token, user: userData } = response.data.data;
+      const responseData = response.data.data;
       
-      if (!token || !userData) {
-        throw new Error('Login failed - missing token or user data');
+      // Cookie mode - no token in response
+      if (responseData.cookieAuth) {
+        console.log('Login successful (cookie mode)');
+        const userData = responseData.user;
+        localStorage.removeItem('authToken');
+        
+        // Normalize role to uppercase
+        if (userData.role && typeof userData.role === 'string') {
+          userData.role = userData.role.toUpperCase() as UserRole;
+        }
+        
+        // Store user data only (token is in HttpOnly cookie)
+        localStorage.setItem('user', JSON.stringify(userData));
+        setUser(userData);
+        
+        // Handle special statuses
+        if (userData.role === 'EXPORTER' && userData.status === 'rejected') {
+          console.log('User has rejected status, redirecting to resubmission page');
+          router.push('/resubmit-application');
+          return;
+        }
+        
+        if (userData.role === 'EXPORTER' && userData.status === 'inactive') {
+          console.log('User is an applicant with pending application');
+          router.push('/application-status');
+          return;
+        }
+        
+        // Redirect to portal
+        const roleRoute = getPortalRoute(userData.role);
+        console.log('Redirecting to portal:', roleRoute);
+        router.push(roleRoute);
       }
-      
-      // Normalize role to uppercase (fix for case sensitivity issues)
-      if (userData.role && typeof userData.role === 'string') {
-        userData.role = userData.role.toUpperCase() as UserRole;
+      // Legacy mode - token in response
+      else {
+        const { token, user: userData } = responseData;
+        
+        if (!token || !userData) {
+          throw new Error('Login failed - missing token or user data');
+        }
+        
+        // Normalize role to uppercase
+        if (userData.role && typeof userData.role === 'string') {
+          userData.role = userData.role.toUpperCase() as UserRole;
+        }
+        
+        console.log('Login successful (legacy mode) for user:', userData.username, 'Role:', userData.role);
+        
+        // Store token and user data
+        localStorage.setItem('authToken', token);
+        localStorage.setItem('user', JSON.stringify(userData));
+        setUser(userData);
+
+        // Handle special statuses
+        if (userData.role === 'EXPORTER' && userData.status === 'rejected') {
+          console.log('User has rejected status, redirecting to resubmission page');
+          router.push('/resubmit-application');
+          return;
+        }
+
+        if (userData.role === 'EXPORTER' && userData.status === 'inactive') {
+          console.log('User is an applicant with pending application');
+          router.push('/application-status');
+          return;
+        }
+
+        // Redirect to portal
+        const roleRoute = getPortalRoute(userData.role);
+        console.log('Redirecting to portal:', roleRoute);
+        router.push(roleRoute);
       }
-      
-      console.log('Login successful for user:', userData.username, 'Role:', userData.role);
-      
-      // Store token and user data
-      localStorage.setItem('authToken', token);
-      localStorage.setItem('user', JSON.stringify(userData));
-      setUser(userData);
-
-      // Check if user has rejected status - redirect to resubmission page (EXPORTER role only)
-      if (userData.role === 'EXPORTER' && userData.status === 'rejected') {
-        console.log('User has rejected status, redirecting to resubmission page');
-        router.push('/resubmit-application');
-        return;
-      }
-
-      // Check if user is an applicant (EXPORTER with inactive status) - redirect to application status page
-      if (userData.role === 'EXPORTER' && userData.status === 'inactive') {
-        console.log('User is an applicant with pending application, redirecting to application status page');
-        router.push('/application-status');
-        return;
-      }
-
-      // Redirect directly to appropriate portal based on role
-      // Map organization-level roles to their portals
-      const getPortalRoute = (role: string): string => {
-        // ECTA roles
-        if (['ECTA', 'Quality Inspector', 'Lab Analyst', 'Phytosanitary Officer', 'License Officer', 'Permit Officer', 'ECTA Officer'].includes(role)) {
-          return '/portals/ecta';
-        }
-        // ECX roles
-        if (['ECX', 'Grading Officer', 'Warehouse Officer', 'Registration Officer', 'Release Officer', 'ECX Officer'].includes(role)) {
-          return '/portals/ecx';
-        }
-        // NBE roles
-        if (['NBE', 'NBE Officer', 'Forex Officer', 'Screening Officer', 'Compliance Officer', 'Exchange Rate Officer', 'Settlement Officer'].includes(role)) {
-          return '/portals/nbe';
-        }
-        // Banks roles
-        if (['BANKS', 'Bank Officer', 'Branch Manager', 'Trade Finance Officer', 'Credit Analyst', 'LC Officer', 'Forex Officer'].includes(role)) {
-          return '/portals/banks';
-        }
-        // Customs roles
-        if (['CUSTOMS', 'Customs Officer', 'Inspection Officer', 'Clearance Officer', 'Risk Analyst', 'ASYCUDA Officer', 'Duty Assessment Officer'].includes(role)) {
-          return '/portals/customs';
-        }
-        // Shipping roles
-        if (['SHIPPING', 'Logistics Officer', 'Documentation Officer', 'Operations Manager', 'Shipping Coordinator', 'Freight Forwarder'].includes(role)) {
-          return '/portals/shipping';
-        }
-        // Exporter
-        if (role === 'EXPORTER') {
-          return '/portals/exporter';
-        }
-        // Admin
-        if (role === 'ADMIN') {
-          return '/admin';
-        }
-        // Default fallback
-        return '/portals/ecta';
-      };
-
-      // Always redirect to specific portal, never to home
-      const roleRoute = getPortalRoute(userData.role);
-      console.log('Redirecting to portal:', roleRoute);
-      router.push(roleRoute);
     } catch (error: any) {
       console.error('Login error:', error);
       
@@ -321,7 +417,57 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     }
   };
 
+  // Helper function to get portal route based on role
+  const getPortalRoute = (role: string): string => {
+    // ECTA roles
+    if (['ECTA', 'Quality Inspector', 'Lab Analyst', 'Phytosanitary Officer', 'License Officer', 'Permit Officer', 'ECTA Officer'].includes(role)) {
+      return '/portals/ecta';
+    }
+    // ECX roles
+    if (['ECX', 'Grading Officer', 'Warehouse Officer', 'Registration Officer', 'Release Officer', 'ECX Officer'].includes(role)) {
+      return '/portals/ecx';
+    }
+    // NBE roles
+    if (['NBE', 'NBE Officer', 'Forex Officer', 'Screening Officer', 'Compliance Officer', 'Exchange Rate Officer', 'Settlement Officer'].includes(role)) {
+      return '/portals/nbe';
+    }
+    // Banks roles
+    if (['BANKS', 'BANK_APPROVER', 'BANK_MAKER', 'BANK_CHECKER', 'BANK OFFICER', 'Bank Officer', 'Branch Manager', 'Trade Finance Officer', 'Credit Analyst', 'LC Officer', 'FOREX OFFICER', 'Forex Officer'].includes(role)) {
+      return '/portals/banks';
+    }
+    // Customs roles
+    if (['CUSTOMS', 'Customs Officer', 'Inspection Officer', 'Clearance Officer', 'Risk Analyst', 'ASYCUDA Officer', 'Duty Assessment Officer'].includes(role)) {
+      return '/portals/customs';
+    }
+    // Shipping roles
+    if (['SHIPPING', 'Logistics Officer', 'Documentation Officer', 'Operations Manager', 'Shipping Coordinator', 'Freight Forwarder'].includes(role)) {
+      return '/portals/shipping';
+    }
+    // Exporter
+    if (role === 'EXPORTER') {
+      return '/portals/exporter';
+    }
+    // Admin
+    if (role === 'ADMIN') {
+      return '/admin';
+    }
+    // Default fallback
+    return '/portals/ecta';
+  };
+
   const logout = () => {
+    // Call logout endpoint to revoke tokens and clear cookies
+    api.post('/auth/logout', {}, { 
+      withCredentials: true,
+      headers: localStorage.getItem('authToken') 
+        ? { Authorization: `Bearer ${localStorage.getItem('authToken')}` }
+        : {}
+    }).catch((error) => {
+      console.error('Logout API call failed:', error);
+      // Continue with client-side logout even if API call fails
+    });
+    
+    // Clear client-side storage
     localStorage.removeItem('authToken');
     localStorage.removeItem('user');
     setUser(null);

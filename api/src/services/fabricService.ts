@@ -3145,6 +3145,16 @@ export class FabricService {
   // These provide a lower-level interface for routes that call chaincode directly
 
   public async submitTransaction(functionName: string, ...args: string[]): Promise<ChaincodeResponse> {
+    // Validate function name
+    if (!functionName || typeof functionName !== 'string' || functionName.trim() === '') {
+      throw new Error('Function name is required and must be a non-empty string');
+    }
+    
+    // Validate arguments
+    if (args.some(arg => typeof arg !== 'string')) {
+      throw new Error('All transaction arguments must be strings');
+    }
+    
     const result = await this.invokeChaincode(functionName, args);
     if (!result.success) {
       // Let the API route's error handler run. Several older routes used this
@@ -3158,6 +3168,21 @@ export class FabricService {
    *  org's pooled gateway for this call; the authenticated request's MSP
    *  is used everywhere no pin is given). */
   public async submitTransactionAs(mspId: string, functionName: string, ...args: string[]): Promise<ChaincodeResponse> {
+    // Validate MSP ID
+    if (!mspId || typeof mspId !== 'string' || mspId.trim() === '') {
+      throw new Error('MSP ID is required and must be a non-empty string');
+    }
+    
+    // Validate function name
+    if (!functionName || typeof functionName !== 'string' || functionName.trim() === '') {
+      throw new Error('Function name is required and must be a non-empty string');
+    }
+    
+    // Validate arguments
+    if (args.some(arg => typeof arg !== 'string')) {
+      throw new Error('All transaction arguments must be strings');
+    }
+    
     const result = await this.invokeChaincode(functionName, args, mspId);
     if (!result.success) {
       throw new Error(result.error || `Fabric rejected transaction ${functionName}`);
@@ -3166,6 +3191,16 @@ export class FabricService {
   }
 
   public async evaluateTransaction(functionName: string, ...args: string[]): Promise<ChaincodeResponse> {
+    // Validate function name
+    if (!functionName || typeof functionName !== 'string' || functionName.trim() === '') {
+      throw new Error('Function name is required and must be a non-empty string');
+    }
+    
+    // Validate arguments
+    if (args.some(arg => typeof arg !== 'string')) {
+      throw new Error('All query arguments must be strings');
+    }
+    
     // Preserve the legacy interface while honoring the authenticated
     // request's MSP identity and the shared Gateway's serialization lock.
     return this.queryChaincode(functionName, args);

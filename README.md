@@ -2,6 +2,27 @@
 
 Multi-organization platform for **exporter onboarding**, **sales contracts**, **letters of credit**, **shipments**, **customs**, **shipping**, **forex**, **SWIFT**, and **payment settlement** on Hyperledger Fabric, with a Next.js portal suite and a TypeScript API.
 
+## 🎯 Latest Updates - December 3, 2026
+
+### HttpOnly Cookie Authentication & Security Enhancements
+
+**New Features:**
+- ✅ **HttpOnly Cookie Authentication** with refresh token rotation (optional, backward compatible)
+- ✅ **Dual Token System**: 15-minute access tokens + 7-day refresh tokens  
+- ✅ **Comprehensive Input Validation** across all API routes, services, and UI
+- ✅ **Enhanced File Upload Security** with MIME validation and size limits
+- ✅ **XSS Prevention** in certificate generation and form inputs
+
+**Key Documentation:**
+- 📄 [Cookie Auth Implementation Guide](./docs/COOKIE-AUTH-IMPLEMENTATION.md) - Full configuration guide
+- 📄 [Implementation Summary](./COOKIE-AUTH-IMPLEMENTATION-SUMMARY.md) - Quick reference
+- 📄 [Validation & Security](./docs/VALIDATION-SECURITY-ENHANCEMENTS.md) - Input validation guide
+
+**Testing:**
+- 🧪 `./scripts/testing/test-cookie-auth.sh` - Automated test suite (10 tests)
+
+---
+
 ## Documentation
 
 **Start here:** [docs/README.md](./docs/README.md)

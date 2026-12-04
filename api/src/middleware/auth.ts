@@ -570,20 +570,33 @@ export const authMiddleware = async (
   next: NextFunction
 ) => {
   try {
-    const authHeader = req.headers.authorization;
+    // Support both cookie-based and header-based authentication
+    // Check for cookie first (if cookie auth is enabled), then fall back to Authorization header
+    let token: string | null = null;
+    
+    // Check for cookie (HttpOnly cookie auth)
+    if (req.cookies && req.cookies.cecbs_access_token) {
+      token = req.cookies.cecbs_access_token;
+    }
+    
+    // Fall back to Authorization header (backward compatibility)
+    if (!token) {
+      const authHeader = req.headers.authorization;
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        token = authHeader.substring(7);
+      }
+    }
 
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    if (!token) {
       return res.status(401).json({
         success: false,
         error: {
           code: 'AUTHENTICATION_ERROR',
-          message: 'Missing or invalid authorization header',
+          message: 'Missing or invalid authentication credentials',
         },
         timestamp: new Date().toISOString(),
       });
     }
-
-    const token = authHeader.substring(7);
 
     // There is deliberately no test-mode bypass here any more: a fixed
     // token that granted full ADMIN in development was a second way to
