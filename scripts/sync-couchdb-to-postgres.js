@@ -3,15 +3,20 @@
 
 const { Pool } = require('pg');
 const axios = require('axios');
+const { getCouchDBAuth } = require('./couchdb-auth');
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL || 'postgresql://cecbs:cecbs123@localhost:5432/cecbs'
 });
 
-const COUCHDB_URL = 'http://admin:adminpw@localhost:5984/coffeechannel_coffee';
+const COUCHDB_URL = (process.env.COUCHDB_URL || 'http://localhost:5984').replace(/\/+$/, '');
+const COUCHDB_DB = process.env.COUCHDB_DB || 'coffeechannel_coffee';
+const couchDBAuth = getCouchDBAuth();
 
 async function fetchAllDocs() {
-  const response = await axios.get(`${COUCHDB_URL}/_all_docs?include_docs=true&limit=1000`);
+  const response = await axios.get(`${COUCHDB_URL}/${COUCHDB_DB}/_all_docs?include_docs=true&limit=1000`, {
+    auth: couchDBAuth
+  });
   return response.data.rows.filter(row => row.doc && !row.id.startsWith('_design'));
 }
 

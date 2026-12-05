@@ -21,7 +21,7 @@ function AppContent({ Component, pageProps }: AppProps) {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
       {!isPublicPage && <NavigationBar />}
-      <Box sx={{ flexGrow: 1 }}>
+      <Box sx={{ flexGrow: 1, width: '100%', minWidth: 0 }}>
         <Component {...pageProps} />
       </Box>
     </Box>

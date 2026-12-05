@@ -30,7 +30,7 @@ Use this page as a quick control-room reference for approval authority by portal
 
 ### NBE / forex
 
-- Exchange rate update: `NBE_ANALYST` or `NBE_APPROVER`
+- Exchange rate update: `NBE_ANALYST` or `NBE_APPROVER`; legacy `NBE`, `NBE_ADMIN`, and `NBE OFFICER` roles are also accepted
 - Forex confirmation: `NBE_APPROVER`
 - Forex allocation: `NBE_APPROVER` (and selected bank checker/approver flows where configured)
 

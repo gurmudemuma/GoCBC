@@ -95,6 +95,7 @@ const ECXPortal: React.FC = () => {
 
   // Intake dialog (Step 1: Exporter delivers to warehouse)
   const [intakeOpen, setIntakeOpen] = useState(false);
+  const [pendingIntakeLotNumber, setPendingIntakeLotNumber] = useState('');
   const [intakeForm, setIntakeForm] = useState({
     exporterId: '', exporterName: '', warehouseId: 'WH-ADDIS-01',
     origin: '', subRegion: '', quantity: '', bags: '',
@@ -316,7 +317,8 @@ const ECXPortal: React.FC = () => {
       return;
     }
     try {
-      const ecxLotNumber = genLotNumber(intakeForm.origin);
+      const ecxLotNumber = pendingIntakeLotNumber || genLotNumber(intakeForm.origin);
+      if (!pendingIntakeLotNumber) setPendingIntakeLotNumber(ecxLotNumber);
       const payload = {
         ecxLotNumber, ...intakeForm,
         quantity: qty,
@@ -330,6 +332,7 @@ const ECXPortal: React.FC = () => {
       if (res.data?.success) {
         showSuccess('Warehouse Receipt Issued', `Lot ${ecxLotNumber} received at ${intakeForm.warehouseId}`, 'Next: ECX grader will inspect and assign grade within 2 working days.', extractTxId(res));
         setIntakeOpen(false);
+        setPendingIntakeLotNumber('');
         setIntakeForm({ exporterId: '', exporterName: '', warehouseId: 'WH-ADDIS-01', origin: '', subRegion: '', quantity: '', bags: '', processingMethod: '', harvestSeason: '2025/2026' });
         loadData();
       } else if (res.data?.error?.code === 'CHAINCODE_UPGRADING') {

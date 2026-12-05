@@ -212,11 +212,11 @@ const AnalyticsDashboard: React.FC<{
   }
 
   return (
-    <Box sx={{ p: 3 }}>
+    <Box sx={{ p: { xs: 1.5, sm: 2, md: 3 }, minWidth: 0 }}>
       {/* Header Controls */}
       <Box sx={{ mb: 3, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
-        <Box sx={{ display: 'flex', gap: 2 }}>
-          <FormControl size="small" sx={{ minWidth: 150 }}>
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: '100%' }}>
+          <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 150 }, flex: { xs: '1 1 100%', sm: '0 1 auto' } }}>
             <InputLabel>Date Range</InputLabel>
             <Select
               value={dateRange}
@@ -269,8 +269,8 @@ const AnalyticsDashboard: React.FC<{
       {/* Tab 1: Trends - Time Series Charts */}
       {activeTab === 1 && (
         <Box>
-          <Box sx={{ mb: 3, display: 'flex', gap: 2 }}>
-            <FormControl size="small" sx={{ minWidth: 150 }}>
+          <Box sx={{ mb: 3, display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+            <FormControl size="small" sx={{ minWidth: { xs: 140, sm: 150 } }}>
               <InputLabel>Metric</InputLabel>
               <Select
                 value={selectedMetric}
@@ -282,7 +282,7 @@ const AnalyticsDashboard: React.FC<{
                 <MenuItem value="payments">Payments</MenuItem>
               </Select>
             </FormControl>
-            <FormControl size="small" sx={{ minWidth: 150 }}>
+            <FormControl size="small" sx={{ minWidth: { xs: 140, sm: 150 } }}>
               <InputLabel>Group By</InputLabel>
               <Select
                 value={timePeriod}

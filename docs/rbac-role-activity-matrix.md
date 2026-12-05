@@ -55,7 +55,7 @@ The system uses a maker/checker/approver pattern where possible. `ADMIN` remains
 
 | Activity group | Role(s) |
 |---|---|
-| Exchange rate operations and monitoring | `NBE_ANALYST`, `NBE_APPROVER` |
+| Exchange rate operations and monitoring | `NBE_ANALYST`, `NBE_APPROVER`; legacy `NBE`, `NBE_ADMIN`, and `NBE OFFICER` roles are also accepted |
 | Forex confirm | `NBE_APPROVER` |
 | Forex allocate | `NBE_APPROVER` or `BANK_CHECKER` / `BANK_APPROVER` (joint control points) |
 | Contract-level NBE workflows | `NBE_ANALYST`, `NBE_APPROVER` |

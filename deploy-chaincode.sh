@@ -129,7 +129,8 @@ run_chaincode_warmup() {
 
     for attempt in $(seq 1 6); do
         if command -v timeout >/dev/null 2>&1; then
-            warmup_output=$(timeout "${query_timeout}s" docker exec \
+            # timeout invokes docker directly, bypassing the path-conversion guard in docker().
+            warmup_output=$(MSYS_NO_PATHCONV=1 timeout "${query_timeout}s" docker exec \
                 -e CORE_PEER_LOCALMSPID=ECTAMSP \
                 -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
                 peer0.ecta.cecbs.et peer chaincode query \

@@ -1176,6 +1176,11 @@ router.post('/:paymentID/documents/reject',
       .withMessage('A rejection reason between 10 and 2000 characters is required'),
   ],
   validateRequest,
+  requireServiceCharge(async (req) => ({
+    serviceCode: 'BANK_DOCUMENT_EXAMINATION',
+    referenceId: String(req.params.paymentID),
+    payerId: (await getLedgerPaymentExporterId(String(req.params.paymentID))) || '',
+  })),
   async (req: Request, res: Response) => {
     const { paymentID } = req.params;
     const reason = String(req.body.reason || '').trim();
@@ -1287,6 +1292,11 @@ router.post('/:paymentID/verify',
     body('comments').optional().isString(),
   ],
   validateRequest,
+  requireServiceCharge(async (req) => ({
+    serviceCode: 'BANK_DOCUMENT_EXAMINATION',
+    referenceId: String(req.params.paymentID),
+    payerId: (await getLedgerPaymentExporterId(String(req.params.paymentID))) || '',
+  })),
   async (req: Request, res: Response) => {
     try {
       const { paymentID } = req.params;

@@ -868,7 +868,7 @@ router.post('/',
  *       500:
  *         description: Internal server error
  */
-router.get('/', async (req, res) => {
+router.get('/', authMiddleware, async (req, res) => {
   try {
     const { exporterID, eudrCompliant, status: statusFilter } = req.query;
     

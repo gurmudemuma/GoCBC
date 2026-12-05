@@ -13,6 +13,21 @@ bash .cursor/verify-system-ready.sh
 
 ## Docker / Fabric
 
+The Fabric peers and CouchDB containers require one shared CouchDB password.
+Before starting the stack, set a strong, unique `COUCHDB_PASSWORD` in the
+project-root `.env` file (ignored by Git):
+
+```dotenv
+COUCHDB_PASSWORD=<your-strong-secret>
+```
+
+`docker-compose-fabric.yml` fails configuration if this value is missing. For
+an existing deployment with persistent CouchDB volumes, changing this value
+alone does not rotate the password stored in CouchDB; coordinate the CouchDB
+password update with the peer configuration before restarting the network.
+Standalone CouchDB maintenance and diagnostic scripts also require
+`COUCHDB_PASSWORD`; root-level scripts read it from the process environment.
+
 | Artifact | Role |
 |----------|------|
 | `docker-compose-fabric.yml` | Orderer, org peers, CouchDB, CCAAS chaincode service, optional app containers |

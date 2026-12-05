@@ -8,6 +8,8 @@
 
 const axios = require('axios');
 const { Pool } = require('pg');
+const { getCouchDBAuth } = require('../../../scripts/couchdb-auth');
+require('dotenv').config();
 
 const pool = new Pool({
   host: process.env.DB_HOST || 'localhost',
@@ -17,12 +19,14 @@ const pool = new Pool({
   password: process.env.DB_PASSWORD || 'cecbs123',
 });
 
-const COUCHDB_URL = 'http://admin:adminpw@localhost:5984';
+const COUCHDB_URL = (process.env.COUCHDB_URL || 'http://localhost:5984').replace(/\/+$/, '');
+const couchDBAuth = getCouchDBAuth();
 const DB_NAME = 'coffeechannel_coffee';
 
 async function syncContracts() {
   console.log('📄 Syncing contracts...');
   const response = await axios.get(`${COUCHDB_URL}/${DB_NAME}/_all_docs`, {
+    auth: couchDBAuth,
     params: { startkey: '"CONTRACT_"', endkey: '"CONTRACT_\ufff0"', include_docs: true, limit: 10000 }
   });
   
@@ -78,6 +82,7 @@ async function syncContracts() {
 async function syncLCs() {
   console.log('💳 Syncing Letters of Credit...');
   const response = await axios.get(`${COUCHDB_URL}/${DB_NAME}/_all_docs`, {
+    auth: couchDBAuth,
     params: { startkey: '"LC_"', endkey: '"LC_\ufff0"', include_docs: true, limit: 10000 }
   });
   
@@ -135,6 +140,7 @@ async function syncLCs() {
 async function syncShipments() {
   console.log('🚢 Syncing shipments...');
   const response = await axios.get(`${COUCHDB_URL}/${DB_NAME}/_all_docs`, {
+    auth: couchDBAuth,
     params: { startkey: '"SHIPMENT_"', endkey: '"SHIPMENT_\ufff0"', include_docs: true, limit: 10000 }
   });
   
@@ -217,6 +223,7 @@ async function syncAll() {
     let forexSynced = 0;
     try {
       const forexResponse = await axios.get(`${COUCHDB_URL}/${DB_NAME}/_all_docs`, {
+        auth: couchDBAuth,
         params: { startkey: '"FOREX_"', endkey: '"FOREX_\ufff0"', include_docs: true, limit: 10000 }
       });
       

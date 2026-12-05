@@ -2455,43 +2455,45 @@ const inspectHandler = async (req: Request, res: Response) => {
         });
       }
 
-      // Update status to UNDER_INSPECTION (the chaincode review state; INSPECTING exists in no state machine)
-      await db.run(
-        `UPDATE customs_declarations 
-         SET status = $1, customs_officer = $2, updated_at = CURRENT_TIMESTAMP 
-         WHERE declaration_number = $3`,
-        ['UNDER_INSPECTION', user.username, declId]
-      );
-
-      // Also update CouchDB
+      // The ledger is authoritative: do not mirror the status unless the
+      // endorsed chaincode transaction succeeds.
+      let blockchainResult: any;
       try {
-        const couchDbUrl = process.env.COUCHDB_URL || 'http://couchdb.ecta:5984';
-        const axios = require('axios');
-        
-        // Get current document
-        const getResp = await axios.get(
-          `${couchDbUrl}/coffeechannel_coffee/customs:${declId}`,
-          { auth: { username: 'admin', password: 'adminpw' } }
+        blockchainResult = await fabricService.invokeChaincode(
+          'ReviewCustomsDeclaration',
+          [declId, user.username, 'STANDARD', 'Inspection started']
         );
-        
-        const doc = getResp.data;
-        doc.status = 'UNDER_INSPECTION';
-        doc.customsOfficer = user.username;
-        doc.updatedAt = new Date().toISOString();
-        
-        // Update document
-        await axios.put(
-          `${couchDbUrl}/coffeechannel_coffee/customs:${declId}`,
-          doc,
-          {
-            auth: { username: 'admin', password: 'adminpw' },
-            headers: { 'Content-Type': 'application/json' }
-          }
-        );
-        logger.info(`✅ [CUSTOMS] Declaration ${declId} updated in CouchDB: status=inspecting`);
-      } catch (couchError: any) {
-        logger.warn(`[CUSTOMS] CouchDB update failed (non-critical):`, couchError.message);
+      } catch (chainError: any) {
+        logger.error(`[CUSTOMS] Failed to record inspection start for ${declId} on ledger:`, chainError);
+        return res.status(503).json({
+          success: false,
+          error: {
+            code: 'CUSTOMS_INSPECTION_FAILED',
+            message: `Inspection for declaration ${declId} could not be recorded on the ledger. No status change was recorded.`
+          },
+          timestamp: new Date().toISOString()
+        });
       }
+
+      if (!blockchainResult?.success) {
+        logger.error(`[CUSTOMS] Inspection start for ${declId} was not recorded on ledger: ${blockchainResult?.error || 'Chaincode call did not succeed'}`);
+        return res.status(503).json({
+          success: false,
+          error: {
+            code: 'CUSTOMS_INSPECTION_FAILED',
+            message: `Inspection for declaration ${declId} could not be recorded on the ledger. No status change was recorded.`
+          },
+          timestamp: new Date().toISOString()
+        });
+      }
+
+      const blockchainTxId = blockchainResult.txId || null;
+      await db.run(
+        `UPDATE customs_declarations
+         SET status = $1, customs_officer = $2, blockchain_tx_id = $3, updated_at = CURRENT_TIMESTAMP
+         WHERE declaration_number = $4`,
+        ['UNDER_INSPECTION', user.username, blockchainTxId, declId]
+      );
 
       logger.info(`[CUSTOMS] ✅ Declaration ${declId} inspection started: status=UNDER_INSPECTION`);
       // Audit: this inline chain move never called the audited
@@ -2502,6 +2504,7 @@ const inspectHandler = async (req: Request, res: Response) => {
         entityId: declId,
         action: 'INSPECT',
         newValue: 'UNDER_INSPECTION',
+        blockchainTxId: blockchainTxId || undefined,
         metadata: { customsOfficer: user.username },
       }, `customs declaration ${declId} inspect`);
 
@@ -2522,6 +2525,7 @@ const inspectHandler = async (req: Request, res: Response) => {
           declarationId: declId,
           status: 'UNDER_INSPECTION',
           customsOfficer: user.username,
+          blockchainTxId,
           message: 'Inspection started successfully'
         },
         timestamp: new Date().toISOString()

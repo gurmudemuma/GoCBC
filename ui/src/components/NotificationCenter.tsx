@@ -699,8 +699,10 @@ const NotificationCenter: React.FC<NotificationCenterProps> = ({ userRole }) => 
           elevation: 8,
           sx: {
             mt: 1.5,
-            minWidth: 420,
-            maxWidth: 480,
+            width: { xs: 'calc(100vw - 32px)', sm: 420 },
+            minWidth: { xs: 0, sm: 420 },
+            maxWidth: { xs: 'calc(100vw - 32px)', sm: 480 },
+            boxSizing: 'border-box',
             maxHeight: 600,
             borderRadius: 2,
             overflow: 'visible',

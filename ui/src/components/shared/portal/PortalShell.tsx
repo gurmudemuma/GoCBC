@@ -42,8 +42,10 @@ export const PortalShell: React.FC<PortalShellProps> = ({
     <Box
       sx={{
         minHeight: '100vh',
+        width: '100%',
+        minWidth: 0,
         background: portalBackground(brand),
-        p: { xs: 2, md: 3 },
+        p: { xs: 1.5, sm: 2, md: 3 },
       }}
     >
       {/* Portal header */}
@@ -53,12 +55,20 @@ export const PortalShell: React.FC<PortalShellProps> = ({
           display: 'flex',
           alignItems: 'flex-start',
           justifyContent: 'space-between',
-          gap: 2,
+          gap: { xs: 1.5, sm: 2 },
           flexWrap: 'wrap',
         }}
       >
-        <Box>
-          <Typography variant="h4" sx={{ fontWeight: 700, color: b.primary }}>
+        <Box sx={{ minWidth: 0, flex: '1 1 240px' }}>
+          <Typography
+            variant="h4"
+            sx={{
+              fontWeight: 700,
+              color: b.primary,
+              fontSize: { xs: '1.5rem', sm: '1.75rem', md: '2.125rem' },
+              overflowWrap: 'anywhere',
+            }}
+          >
             {title}
           </Typography>
           {subtitle ? (
@@ -68,11 +78,11 @@ export const PortalShell: React.FC<PortalShellProps> = ({
           ) : null}
         </Box>
         {actions ? (
-          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>{actions}</Box>
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', maxWidth: '100%' }}>{actions}</Box>
         ) : null}
       </Box>
 
-      {children}
+      <Box sx={{ width: '100%', minWidth: 0 }}>{children}</Box>
 
       {/* Portal footer — identical on every portal */}
       <Box

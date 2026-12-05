@@ -686,17 +686,21 @@ const NavigationBar: React.FC = () => {
         {router.pathname !== '/' && router.pathname !== '/login' && (
           <Box 
             sx={{ 
-              px: 3, 
+              px: { xs: 1.5, sm: 3 },
               py: 1, 
               backgroundColor: 'rgba(0, 0, 0, 0.1)',
               borderTop: '1px solid rgba(255, 255, 255, 0.05)',
+              maxWidth: '100%',
+              overflowX: 'auto',
             }}
           >
             <Breadcrumbs 
               separator={<NavigateNext fontSize="small" sx={{ color: 'rgba(255, 255, 255, 0.5)' }} />}
               sx={{ 
+                whiteSpace: 'nowrap',
+                '& .MuiBreadcrumbs-ol': { flexWrap: 'nowrap' },
                 '& .MuiBreadcrumbs-separator': { 
-                  mx: 1,
+                  mx: { xs: 0.5, sm: 1 },
                 },
               }}
             >

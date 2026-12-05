@@ -3,6 +3,7 @@
  */
 
 const axios = require('axios');
+const { getCouchDBAuth } = require('../../scripts/couchdb-auth');
 
 async function testBlockchainData() {
   console.log('\n🧪 Testing Blockchain UI Data Fetching\n');
@@ -33,8 +34,8 @@ async function testBlockchainData() {
   console.log('\n📋 Test 2: Checking CouchDB for all entity types...');
   try {
     const resp2 = await axios.get(
-      'http://localhost:5984/coffeechannel_coffee/_all_docs?limit=1000',
-      { auth: { username: 'admin', password: 'adminpw' } }
+      `${(process.env.COUCHDB_URL || 'http://localhost:5984').replace(/\/+$/, '')}/coffeechannel_coffee/_all_docs?limit=1000`,
+      { auth: getCouchDBAuth() }
     );
     
     const ids = resp2.data.rows.map(r => r.id);

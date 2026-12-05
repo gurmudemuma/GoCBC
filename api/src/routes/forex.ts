@@ -610,7 +610,10 @@ router.post('/retention-policy', authMiddleware, requireRole(['NBE', 'NBE_ADMIN'
 });
 
 // POST /api/v1/forex/exchange-rate — NBE sets official exchange rate
-router.post('/exchange-rate', authMiddleware, requireRole(['NBE_ANALYST', 'NBE_APPROVER']), async (req, res) => {
+router.post('/exchange-rate', authMiddleware, requireRole([
+  'NBE_ANALYST', 'NBE_APPROVER',
+  'NBE', 'NBE_ADMIN', 'NBE OFFICER',
+]), async (req, res) => {
   try {
     const user = (req as any).user;
     const { rateID, currency, buyingRate, sellingRate, setBy } = req.body;

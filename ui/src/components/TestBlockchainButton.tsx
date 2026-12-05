@@ -12,6 +12,7 @@
 import React, { useState } from 'react';
 import { Button, Dialog, DialogTitle, DialogContent, DialogActions, Typography, Box, Alert } from '@mui/material';
 import { Science } from '@mui/icons-material';
+import { apiFetch } from '@/config/api.config';
 
 interface ForexData {
   forexId: string;
@@ -28,40 +29,29 @@ export const TestBlockchainButton: React.FC = () => {
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<{ success: boolean; data?: ForexData[]; error?: string } | null>(null);
 
-  const testDirectBlockchainAccess = async () => {
+  const testBlockchainAccess = async () => {
     setTesting(true);
     setResult(null);
 
     try {
-      console.log('🧪 Testing direct CouchDB blockchain access...');
-      
-      const auth = btoa('admin:adminpw');
-      const response = await fetch(
-        'http://localhost:5984/coffeechannel_coffee/_all_docs?startkey="FOREX_"&endkey="FOREX_\\ufff0"&include_docs=true',
-        {
-          method: 'GET',
-          headers: {
-            'Authorization': `Basic ${auth}`,
-            'Content-Type': 'application/json'
-          }
-        }
-      );
+      console.log('🧪 Testing authenticated blockchain API access...');
+      const response = await apiFetch('/banking/forex');
 
       if (!response.ok) {
-        throw new Error(`CouchDB error: ${response.status} ${response.statusText}`);
+        throw new Error(`API request failed: ${response.status} ${response.statusText}`);
       }
 
-      const data = await response.json();
-      
-      const forexData: ForexData[] = data.rows.map((row: any) => ({
-        forexId: row.doc.forexId,
-        status: row.doc.status,
-        requestedAmount: row.doc.requestedAmount,
-        allocatedAmount: row.doc.allocatedAmount,
-        currency: row.doc.currency,
-        exporterId: row.doc.exporterId,
-        lcId: row.doc.lcId || 'N/A'
-      }));
+      const payload: {
+        success?: boolean;
+        data?: ForexData[];
+        error?: string | { message?: string };
+      } = await response.json();
+      if (!payload.success || !Array.isArray(payload.data)) {
+        const message = typeof payload.error === 'string' ? payload.error : payload.error?.message;
+        throw new Error(message || 'The API returned an invalid forex response');
+      }
+
+      const forexData = payload.data;
 
       console.log(`✅ Found ${forexData.length} forex records from blockchain:`, forexData);
       
@@ -89,7 +79,7 @@ export const TestBlockchainButton: React.FC = () => {
         startIcon={<Science />}
         onClick={() => {
           setOpen(true);
-          testDirectBlockchainAccess();
+          testBlockchainAccess();
         }}
         sx={{ ml: 2 }}
       >
@@ -98,19 +88,19 @@ export const TestBlockchainButton: React.FC = () => {
 
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="md" fullWidth>
         <DialogTitle>
-          🔗 Direct Blockchain Access Test
+          🔗 Authenticated Blockchain API Test
         </DialogTitle>
         <DialogContent>
           {testing && (
             <Alert severity="info">
-              Testing direct CouchDB connection to Hyperledger Fabric state database...
+              Testing the authenticated API connection to Hyperledger Fabric data...
             </Alert>
           )}
 
           {result && result.success && (
             <Box>
               <Alert severity="success" sx={{ mb: 2 }}>
-                ✅ Successfully connected to blockchain!
+                ✅ Successfully queried blockchain data through the API!
                 <br />
                 Found {result.data?.length || 0} forex records
               </Alert>
@@ -118,7 +108,7 @@ export const TestBlockchainButton: React.FC = () => {
               {result.data && result.data.length > 0 && (
                 <Box sx={{ mt: 2 }}>
                   <Typography variant="h6" gutterBottom>
-                    Forex Records from Blockchain:
+                    Forex Records:
                   </Typography>
                   {result.data.map((forex, index) => (
                     <Box
@@ -158,20 +148,15 @@ export const TestBlockchainButton: React.FC = () => {
 
           {result && !result.success && (
             <Alert severity="error">
-              ❌ Connection failed: {result.error}
+              ❌ Request failed: {result.error}
               <br /><br />
-              Possible causes:
-              <ul>
-                <li>CouchDB not running on port 5984</li>
-                <li>CORS not enabled</li>
-                <li>Wrong credentials</li>
-              </ul>
+              Check that you are signed in and the API is available.
             </Alert>
           )}
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpen(false)}>Close</Button>
-          <Button onClick={testDirectBlockchainAccess} disabled={testing} variant="contained">
+          <Button onClick={testBlockchainAccess} disabled={testing} variant="contained">
             Test Again
           </Button>
         </DialogActions>

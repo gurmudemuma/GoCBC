@@ -46,16 +46,17 @@ export const PortalCard: React.FC<PortalCardProps> = ({
     {title ? (
       <Box
         sx={{
-          px: 3,
-          pt: 2.5,
+          px: { xs: 1.5, sm: 3 },
+          pt: { xs: 2, sm: 2.5 },
           pb: 1,
           display: 'flex',
           alignItems: 'flex-start',
           justifyContent: 'space-between',
           gap: 2,
+          flexWrap: 'wrap',
         }}
       >
-        <Box>
+        <Box sx={{ minWidth: 0, flex: '1 1 220px' }}>
           <Typography variant="h6" sx={{ fontWeight: 600 }}>
             {title}
           </Typography>
@@ -65,10 +66,12 @@ export const PortalCard: React.FC<PortalCardProps> = ({
             </Typography>
           ) : null}
         </Box>
-        {headerActions}
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', maxWidth: '100%' }}>
+          {headerActions}
+        </Box>
       </Box>
     ) : null}
-    <Box sx={{ p: noPadding ? 0 : 3 }}>{children}</Box>
+    <Box sx={{ p: noPadding ? 0 : { xs: 1.5, sm: 2, md: 3 }, minWidth: 0 }}>{children}</Box>
   </Paper>
 );
 

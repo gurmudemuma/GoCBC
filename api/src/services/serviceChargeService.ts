@@ -120,12 +120,29 @@ export async function serviceChargeGateResult(inputRaw: ServiceChargeInvoiceInpu
   error?: { status: number; code: string; message: string };
 }> {
   const input = normalizeInvoiceInput(inputRaw);
-  const catalog = await getServiceChargeCatalog(input.serviceCode);
-  if (!catalog) {
-    return { required: false, paid: true };
+  if (!input.referenceId || (!input.payerId && !input.payerEmail)) {
+    return {
+      required: true,
+      paid: false,
+      error: { status: 400, code: 'SERVICE_CHARGE_CONTEXT_MISSING', message: 'A payer and service reference are required before this paid service can proceed' },
+    };
   }
-  if (!catalog.enabled) {
-    return { required: false, paid: true };
+
+  if (await paidInvoiceExists(input)) return { required: true, paid: true };
+
+  const catalog = await getServiceChargeCatalog(input.serviceCode);
+  if (!catalog || !catalog.enabled) {
+    return {
+      required: true,
+      paid: false,
+      error: {
+        status: 503,
+        code: 'SERVICE_CHARGE_NOT_CONFIGURED',
+        message: !catalog
+          ? `The ${input.serviceCode} fee is missing from the catalog; an administrator must configure it before this service can proceed`
+          : `The ${input.serviceCode} fee is disabled; an administrator must configure and enable it before this service can proceed`,
+      },
+    };
   }
   if (Number(catalog.amount) <= 0 || !catalog.bank_name || !catalog.bank_account) {
     return {
@@ -134,14 +151,6 @@ export async function serviceChargeGateResult(inputRaw: ServiceChargeInvoiceInpu
       error: { status: 503, code: 'SERVICE_CHARGE_CONFIGURATION_INVALID', message: `The ${input.serviceCode} charge is enabled but its amount or bank transfer details are incomplete` },
     };
   }
-  if (!input.referenceId || (!input.payerId && !input.payerEmail)) {
-    return {
-      required: true,
-      paid: false,
-      error: { status: 400, code: 'SERVICE_CHARGE_CONTEXT_MISSING', message: 'A payer and service reference are required before this paid service can proceed' },
-    };
-  }
-  if (await paidInvoiceExists(input)) return { required: true, paid: true };
 
   try {
     const invoice = await createOrGetServiceChargeInvoice(input);
@@ -155,11 +164,18 @@ export async function serviceChargeGateResult(inputRaw: ServiceChargeInvoiceInpu
   }
 }
 
-export function requireServiceCharge(resolveContext: ServiceChargeContextResolver) {
+export function requireServiceCharge(
+  resolveContext: ServiceChargeContextResolver,
+  options: { allowPaymentSubmitted?: boolean } = {}
+) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const result = await serviceChargeGateResult(await resolveContext(req));
-      if (!result.required || result.paid) {
+      if (
+        !result.required ||
+        result.paid ||
+        (options.allowPaymentSubmitted && result.invoice?.status === 'PAYMENT_SUBMITTED')
+      ) {
         next();
         return;
       }
@@ -197,7 +213,6 @@ export async function checkApplicationRegistrationCharge(input: {
     referenceId: input.email,
     payerEmail: input.email,
   });
-  const catalog = await getServiceChargeCatalog(context.serviceCode);
   const invoiceParams: any[] = [context.serviceCode, context.referenceId, context.payerEmail];
   const invoiceIdClause = input.invoiceId ? ' AND i.invoice_id = $4' : '';
   if (input.invoiceId) invoiceParams.push(input.invoiceId);
@@ -225,8 +240,6 @@ export async function checkApplicationRegistrationCharge(input: {
       },
     };
   }
-
-  if (!catalog?.enabled) return { required: false, paid: true };
 
   const result = await serviceChargeGateResult(context);
   if (result.paid) return { required: result.required, paid: true };

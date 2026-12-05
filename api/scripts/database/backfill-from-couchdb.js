@@ -4,18 +4,21 @@
 
 const { Pool } = require('pg');
 const axios = require('axios');
+const { getCouchDBAuth } = require('../../../scripts/couchdb-auth');
+require('dotenv').config();
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL || 'postgresql://cecbs:cecbs123@localhost:5432/cecbs'
 });
 
-const COUCHDB_URL = process.env.COUCHDB_URL || 'http://admin:adminpw@localhost:5984';
+const COUCHDB_URL = (process.env.COUCHDB_URL || 'http://localhost:5984').replace(/\/+$/, '');
+const couchDBAuth = getCouchDBAuth();
 const COUCHDB_DB = 'coffeechannel_coffee';
 
 async function fetchFromCouchDB(startKey, endKey, limit = 100) {
   try {
     const url = `${COUCHDB_URL}/${COUCHDB_DB}/_all_docs?include_docs=true&startkey="${startKey}"&endkey="${endKey}"&limit=${limit}`;
-    const response = await axios.get(url);
+    const response = await axios.get(url, { auth: couchDBAuth });
     return response.data.rows.map(row => row.doc);
   } catch (error) {
     console.error(`Failed to fetch from CouchDB (${startKey}):`, error.message);

@@ -319,6 +319,7 @@ const ECTAPortal: React.FC = () => {
   const [postDeliveryAuditFilter, setPostDeliveryAuditFilter] = useState<'ALL' | 'COMPLETED' | 'PENDING'>('ALL');
   const [inspectionRecords, setInspectionRecords] = useState<any[]>([]);
   const [allInspectionRecords, setAllInspectionRecords] = useState<any[]>([]);
+  const [pendingQualityInspectionIds, setPendingQualityInspectionIds] = useState<Record<string, string>>({});
   const [contracts, setContracts] = useState<any[]>([]);
   const [allContracts, setAllContracts] = useState<any[]>([]);
   const [applications, setApplications] = useState<ExporterApplication[]>([]);
@@ -1626,10 +1627,14 @@ The exporter can reapply once all requirements are met.`,
   // STAGE 1: Request/Schedule Inspection (CREATED → REQUESTED)
   const handleRequestInspection = async (shipment: any) => {
     try {
-      const inspectionID = `INSP${Date.now()}`;
+      const shipmentID = String(shipment.shipmentId || '');
+      const inspectionID = pendingQualityInspectionIds[shipmentID] || `INSP${Date.now()}`;
+      if (!pendingQualityInspectionIds[shipmentID]) {
+        setPendingQualityInspectionIds((current) => ({ ...current, [shipmentID]: inspectionID }));
+      }
       const response = await api.post('/quality/inspections', {
         inspectionID,
-        shipmentID: shipment.shipmentId,
+        shipmentID,
         contractID: shipment.contractId,
         exporterID: shipment.exporterId,
         coffeeType: shipment.grade || shipment.coffeeType || 'Arabica',
@@ -1646,6 +1651,11 @@ The exporter can reapply once all requirements are met.`,
           `Inspection ${inspectionID} scheduled for shipment ${shipment.shipmentId}`,
           'ECTA inspector will perform physical inspection within 2 working days'
         );
+        setPendingQualityInspectionIds((current) => {
+          const next = { ...current };
+          delete next[shipmentID];
+          return next;
+        });
         loadData();
       } else {
         showError('Inspection Request Failed', response.data.error?.message || 'Failed to schedule inspection');

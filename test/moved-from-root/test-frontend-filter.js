@@ -6,6 +6,7 @@
 
 const { Pool } = require('pg');
 const axios = require('axios');
+const { getCouchDBAuth } = require('../../scripts/couchdb-auth');
 
 const pool = new Pool({
   host: 'localhost',
@@ -21,9 +22,12 @@ async function testFilter() {
     
     // Step 1: Get LC from blockchain (simulating API call)
     console.log('Step 1: Checking blockchain LC status...');
-    const { execSync } = require('child_process');
-    const lcJson = execSync('curl -s -u admin:adminpw http://localhost:5984/coffeechannel_coffee/LC_LC1789460822330', { encoding: 'utf8' });
-    const lcData = JSON.parse(lcJson);
+    const couchDBUrl = (process.env.COUCHDB_URL || 'http://localhost:5984').replace(/\/+$/, '');
+    const response = await axios.get(
+      `${couchDBUrl}/coffeechannel_coffee/LC_LC1789460822330`,
+      { auth: getCouchDBAuth() }
+    );
+    const lcData = response.data;
     
     console.log(`  LC ID: ${lcData.lcId}`);
     console.log(`  Status: ${lcData.status}`);

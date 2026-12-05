@@ -5,6 +5,8 @@
  */
 
 const http = require('http');
+const { getCouchDBAuth } = require('../../scripts/couchdb-auth');
+const couchDBAuth = getCouchDBAuth();
 let Pool;
 try {
   Pool = require('pg').Pool;
@@ -59,7 +61,7 @@ async function testCouchDB() {
 // Query CouchDB
 function queryCouchDB(port, path) {
   return new Promise((resolve, reject) => {
-    const auth = Buffer.from('admin:adminpw').toString('base64');
+    const auth = Buffer.from(`${couchDBAuth.username}:${couchDBAuth.password}`).toString('base64');
     const options = {
       hostname: 'localhost',
       port: port,

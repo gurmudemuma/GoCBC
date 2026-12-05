@@ -9,6 +9,7 @@ import { validateRequest } from '../middleware/validation';
 import { authMiddleware, requireRole } from '../middleware/auth';
 import { body, param } from 'express-validator';
 import { BIC_RE } from '../utils/fieldValidation';
+import { requireServiceCharge } from '../services/serviceChargeService';
 import {
     acknowledgeAllianceCloudDistribution,
     fetchTransmissionReport,
@@ -36,6 +37,40 @@ const unwrapChaincodeData = (result) => {
     }
     return raw;
 };
+
+async function getSwiftServiceChargePayerId(messageID: string): Promise<string> {
+    const messageResult = await fabricService.queryChaincode('ReadSWIFTMessage', [messageID]);
+    if (!messageResult.success) {
+        throw new Error(messageResult.error || `Could not read SWIFT message ${messageID}`);
+    }
+
+    const message = unwrapChaincodeData(messageResult);
+    const paymentID = String(message?.linkedPaymentId || message?.LinkedPaymentID || message?.linkedPaymentID || '').trim();
+    const lcID = String(message?.linkedLcId || message?.LinkedLCID || message?.linkedLCID || '').trim();
+
+    if (paymentID) {
+        const paymentResult = await fabricService.queryChaincode('ReadPayment', [paymentID]);
+        if (!paymentResult.success) {
+            throw new Error(paymentResult.error || `Could not read linked payment ${paymentID}`);
+        }
+        const payment = unwrapChaincodeData(paymentResult);
+        const exporterID = String(payment?.exporterId || payment?.ExporterID || payment?.exporterID || '').trim();
+        if (exporterID) return exporterID;
+    }
+
+    if (lcID) {
+        const lcResult = await fabricService.queryChaincode('ReadLC', [lcID]);
+        if (!lcResult.success) {
+            throw new Error(lcResult.error || `Could not read linked letter of credit ${lcID}`);
+        }
+        const lc = unwrapChaincodeData(lcResult);
+        const exporterID = String(lc?.exporterId || lc?.ExporterID || lc?.exporterID || '').trim();
+        if (exporterID) return exporterID;
+    }
+
+    return '';
+}
+
 // BIC format (ISO 9362): 6 letters (bank + country) + 2 alphanumerics
 // (location) + optional 3 alphanumerics (branch). The chaincode's
 // ValidateBIC is only called by some paths, and CreateSWIFTMessage /
@@ -858,7 +893,11 @@ router.get('/messages/:messageID/transport', authMiddleware, requireRole('BANKS'
  * POST /api/v1/swift/messages/:messageID/send
  * Use the configured manual, mock, or real Alliance Cloud transport.
  */
-router.post('/messages/:messageID/send', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
+router.post('/messages/:messageID/send', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [param('messageID').notEmpty()], validateRequest, requireServiceCharge(async (req) => ({
+    serviceCode: 'BANK_SWIFT_PROCESSING',
+    referenceId: String(req.params.messageID),
+    payerId: await getSwiftServiceChargePayerId(String(req.params.messageID)),
+})), async (req, res) => {
     try {
         const { messageID } = req.params;
         const user = req.user;

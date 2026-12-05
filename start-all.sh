@@ -302,6 +302,21 @@ api_health_response() {
     curl --noproxy '*' -sS --max-time 3 "http://${API_HOST}:${API_PORT}/health" 2>/dev/null
 }
 
+api_health_is_ready() {
+    local body="${1:-}"
+    [ -n "$body" ] || return 1
+    printf '%s' "$body" | node -e '
+        const fs = require("fs");
+        try {
+            const health = JSON.parse(fs.readFileSync(0, "utf8"));
+            process.exitCode = health.status === "healthy" &&
+                health.services?.database === true ? 0 : 1;
+        } catch {
+            process.exitCode = 1;
+        }
+    '
+}
+
 # Is the live API healthy? True only when /health reports a healthy status
 # and its database dependency is connected. Used by cleanup_ports, the
 # conditional IPFS reconfiguration, and Phase 7 (NBE initialization).
@@ -310,7 +325,7 @@ api_health_response() {
 is_api_healthy() {
     local body
     body=$(api_health_response) || return 1
-    printf '%s' "$body" | jq -e '.status == "healthy" and .services.database == true' >/dev/null 2>&1
+    api_health_is_ready "$body"
 }
 
 # Is the current host API process using the persistent IPFS configuration?
@@ -2204,7 +2219,7 @@ initialize_nbe_data() {
     
     write_step "Checking if API is available..."
     api_health=$(api_health_response)
-    if ! printf '%s' "$api_health" | jq -e '.status == "healthy" and .services.database == true' >/dev/null 2>&1; then
+    if ! api_health_is_ready "$api_health"; then
         if [ -n "$api_health" ]; then
             NBE_STATUS="api-not-healthy"
             write_warning "API is responding at http://${API_HOST}:${API_PORT}, but its health check is not ready: $api_health"

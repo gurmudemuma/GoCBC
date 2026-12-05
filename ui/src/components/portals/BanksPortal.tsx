@@ -4932,7 +4932,7 @@ const BanksPortal: React.FC = () => {
                 setSearchTerm(e.target.value);
                 setCurrentPage(0);
               }}
-              sx={{ minWidth: 300 }}
+              sx={{ minWidth: { xs: '100%', sm: 300 }, flex: { xs: '1 1 100%', sm: '0 1 auto' } }}
               InputProps={{
                 startAdornment: <CommentIcon sx={{ mr: 1, color: 'black' }} />,
               }}

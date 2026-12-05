@@ -997,8 +997,11 @@ const UserManagement: React.FC = () => {
           severity={snackbar.severity} 
           variant="filled"
           sx={{ 
-            minWidth: 400, 
-            fontSize: '1rem',
+            width: '100%',
+            minWidth: { xs: 0, sm: 320 },
+            maxWidth: 'calc(100vw - 32px)',
+            boxSizing: 'border-box',
+            fontSize: { xs: '0.875rem', sm: '1rem' },
             boxShadow: 6,
             '& .MuiAlert-icon': {
               fontSize: '1.5rem'

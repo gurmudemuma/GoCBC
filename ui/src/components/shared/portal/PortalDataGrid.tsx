@@ -21,6 +21,8 @@ export const PortalDataGrid: React.FC<PortalDataGridProps> = (props) => {
       pageSizeOptions={pageSizeOptions ?? [10, 25, 50]}
       {...rest}
       sx={{
+        width: '100%',
+        minWidth: 0,
         border: '1px solid #e0e0e0',
         '& .MuiDataGrid-columnHeaders': {
           backgroundColor: alpha(b.primary, 0.08),

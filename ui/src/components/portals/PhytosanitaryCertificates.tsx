@@ -52,6 +52,7 @@ export const PhytosanitaryCertificates: React.FC = () => {
     type: 'success' | 'error' | 'info';
     message: string;
   }>({ open: false, type: 'info', message: '' });
+  const [pendingCertificateIds, setPendingCertificateIds] = useState<Record<string, string>>({});
 
   // Form state
   const [formData, setFormData] = useState({
@@ -120,8 +121,11 @@ export const PhytosanitaryCertificates: React.FC = () => {
       }
       const validityDays = Number(formData.validityPeriod) || 14;
 
-      // Generate certificate ID
-      const certificateID = `PHYTO-${Date.now()}`;
+      const requestKey = `${formData.exporterID}:${formData.shipmentID}`;
+      const certificateID = pendingCertificateIds[requestKey] || `PHYTO-${Date.now()}`;
+      if (!pendingCertificateIds[requestKey]) {
+        setPendingCertificateIds((current) => ({ ...current, [requestKey]: certificateID }));
+      }
       const certificateNumber = `CERT-${Date.now()}`;
       const inspectionDate = new Date().toISOString().split('T')[0];
       const validUntil = new Date(Date.now() + validityDays * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
@@ -192,6 +196,11 @@ export const PhytosanitaryCertificates: React.FC = () => {
           message: `Phytosanitary certificate ${response.data.data?.certificateNumber || certificateNumber} issued successfully!`
         });
         setIssueDialogOpen(false);
+        setPendingCertificateIds((current) => {
+          const next = { ...current };
+          delete next[requestKey];
+          return next;
+        });
         resetForm();
         loadCertificates();
       } else {

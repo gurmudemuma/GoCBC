@@ -188,7 +188,7 @@ router.get('/exporter/:exporterId',
 });
 
 // Query all advance payments
-router.get('/', async (req, res) => {
+router.get('/', authMiddleware, async (req, res) => {
   try {
     const result = await fabricService.evaluateTransaction('QueryAllAdvancePayments');
     res.json(JSON.parse(result.toString()));

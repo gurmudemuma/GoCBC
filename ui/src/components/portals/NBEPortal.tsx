@@ -2594,7 +2594,7 @@ const NBEPortal: React.FC = () => {
         <Alert
           severity={approvalNotification.success ? 'success' : 'error'}
           onClose={() => setApprovalNotification(prev => ({ ...prev, open: false }))}
-          sx={{ width: '100%', minWidth: 360 }}
+          sx={{ width: '100%', minWidth: { xs: 0, sm: 360 }, maxWidth: 'calc(100vw - 32px)', boxSizing: 'border-box' }}
           variant="filled"
         >
           {approvalNotification.message}

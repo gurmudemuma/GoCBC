@@ -100,7 +100,7 @@ const ProfessionalLoginPage: React.FC = () => {
       sx={{
         minHeight: '100vh',
         display: 'flex',
-        background: 'linear-gradient(135deg, #f5f5f5 0%, #e8e8e8 100%)',
+        background: '#f7f3eb',
         position: 'relative',
         overflow: 'hidden',
       }}
@@ -112,7 +112,7 @@ const ProfessionalLoginPage: React.FC = () => {
           left: 0,
           right: 0,
           bottom: 0,
-          opacity: 0.03,
+          opacity: 0.025,
           backgroundImage: `repeating-linear-gradient(45deg, #000 0, #000 1px, transparent 0, transparent 50%)`,
           backgroundSize: '10px 10px',
         }}
@@ -143,70 +143,80 @@ const ProfessionalLoginPage: React.FC = () => {
         }}
       />
 
-      <Container 
-        maxWidth="xl" 
-        sx={{ 
-          position: 'relative', 
-          zIndex: 1, 
-          py: { xs: 2, md: 4 },
-          px: { xs: 1, sm: 2, md: 3 }, // Responsive horizontal padding
-          overflow: 'hidden', // Prevent horizontal scroll
+      <Container
+        maxWidth="xl"
+        sx={{
+          position: 'relative',
+          zIndex: 1,
+          py: { xs: 0, lg: 2 },
+          px: { xs: 0, sm: 1, md: 2, lg: 3 },
+          overflow: 'hidden',
           width: '100%',
-          maxWidth: { xs: '100vw', sm: '100%' } // Prevent overflow on mobile
+          maxWidth: { xs: '100vw', sm: '100%' },
         }}
       >
-        <Grid container spacing={0} alignItems="stretch" sx={{ minHeight: '100vh', width: '100%', margin: 0 }}>
+        <Grid
+          container
+          spacing={0}
+          alignItems="stretch"
+          sx={{ minHeight: { xs: '100vh', lg: 'calc(100vh - 32px)' }, width: '100%', margin: 0 }}
+        >
           
           {/* Left Side - Hero Section */}
           <Grid 
             item 
-            xs={12} 
-            md={7} 
+            xs={12}
+            lg={8}
             sx={{ 
-              display: 'flex',
+              display: { xs: 'none', lg: 'flex' },
               alignItems: 'center', 
-              py: { xs: 2, md: 3 },
-              px: { xs: 1, sm: 2 } // Responsive padding
+              py: { lg: 8, xl: 10 },
+              px: { lg: 7, xl: 10 },
+              position: 'relative',
+              overflow: 'hidden',
+              borderRadius: { lg: 4 },
+              background: 'linear-gradient(135deg, #24132f 0%, #3b1e4b 52%, #592b65 100%)',
+              boxShadow: '0 24px 70px rgba(37, 19, 47, 0.2)',
             }}
           >
             <Fade in={mounted} timeout={1000}>
-              <Box sx={{ width: '100%', px: { xs: 2, sm: 3, md: 6 } }}>
+              <Box sx={{ width: '100%', maxWidth: 1000, position: 'relative', zIndex: 1 }}>
                 
-                <Stack direction="row" alignItems="center" spacing={{ xs: 1.5, sm: 2 }} mb={{ xs: 1.5, md: 2 }}>
+                <Stack direction="row" alignItems="center" spacing={2.5} mb={{ lg: 4, xl: 5 }}>
                   <Box
                     sx={{
-                      width: { xs: 48, md: 56 },
-                      height: { xs: 48, md: 56 },
-                      borderRadius: 2,
+                      width: { lg: 68, xl: 76 },
+                      height: { lg: 68, xl: 76 },
+                      borderRadius: 3,
                       background: 'linear-gradient(135deg, #9b30b7 0%, #7a2596 100%)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      boxShadow: '0 8px 24px rgba(155, 48, 183, 0.3)',
+                      boxShadow: '0 12px 30px rgba(9, 4, 12, 0.3)',
                     }}
                   >
-                    <Coffee sx={{ fontSize: { xs: 28, md: 32 }, color: '#FFD700' }} />
+                    <Coffee sx={{ fontSize: { lg: 38, xl: 42 }, color: '#FFD700' }} />
                   </Box>
                   <Box>
                     <Typography 
-                      variant="h6" 
+                      variant="h5"
                       fontWeight="700" 
                       sx={{ 
-                        color: '#1a1a1a',
-                        letterSpacing: '-0.5px',
-                        lineHeight: 1.2,
-                        fontSize: { xs: '0.95rem', sm: '1.1rem', md: '1.25rem' }
+                        color: '#fff',
+                        letterSpacing: '-0.6px',
+                        lineHeight: 1.12,
+                        fontSize: { lg: '1.5rem', xl: '1.8rem' },
                       }}
                     >
                       Ethiopian Coffee Export
                     </Typography>
                     <Typography 
-                      variant="h6" 
+                      variant="h5"
                       fontWeight="700" 
                       sx={{ 
-                        color: '#9b30b7',
+                        color: '#f4c95d',
                         letterSpacing: '-0.5px',
-                        fontSize: { xs: '0.95rem', sm: '1.1rem', md: '1.25rem' }
+                        fontSize: { lg: '1.35rem', xl: '1.6rem' },
                       }}
                     >
                       Consortium Blockchain
@@ -215,35 +225,37 @@ const ProfessionalLoginPage: React.FC = () => {
                 </Stack>
 
                 <Typography 
-                  variant="h4" 
+                  variant="h2"
                   fontWeight="700" 
                   sx={{ 
-                    mb: { xs: 1.5, md: 2 },
-                    color: '#1a1a1a',
-                    letterSpacing: '-1px',
-                    lineHeight: 1.2,
-                    fontSize: { xs: '1.5rem', sm: '1.75rem', md: '2.125rem' }
+                    mb: { lg: 2.5, xl: 3 },
+                    color: '#fff',
+                    letterSpacing: '-2.2px',
+                    lineHeight: 1.04,
+                    fontSize: { lg: '3.1rem', xl: '3.8rem' },
+                    maxWidth: 1000,
                   }}
                 >
                   Transforming Coffee Export
                   <br />
-                  <span style={{ color: '#9b30b7' }}>Through Blockchain</span>
+                  <span style={{ color: '#f4c95d' }}>Through Blockchain</span>
                 </Typography>
 
                 <Typography 
-                  variant="body1" 
+                  variant="h6"
                   sx={{ 
-                    mb: { xs: 2, md: 3 },
-                    color: '#616161',
+                    color: 'rgba(255,255,255,0.78)',
                     fontWeight: 400,
-                    lineHeight: 1.5,
-                    maxWidth: '600px',
-                    fontSize: { xs: '0.875rem', sm: '0.95rem', md: '1rem' }
+                    lineHeight: 1.65,
+                    maxWidth: 720,
+                    fontSize: { lg: '1.15rem', xl: '1.3rem' },
                   }}
                 >
                   A unified digital ecosystem connecting all stakeholders with transparent, 
                   compliant, and efficient coffee trade operations.
                 </Typography>
+
+                <Box sx={{ mt: { lg: 5, xl: 7 }, width: 76, height: 4, borderRadius: 4, background: '#f4c95d' }} />
 
               </Box>
             </Fade>
@@ -252,33 +264,46 @@ const ProfessionalLoginPage: React.FC = () => {
           {/* Right Side - Login Form */}
           <Grid 
             item 
-            xs={12} 
-            lg={5} 
+            xs={12}
+            lg={4}
             sx={{ 
               display: 'flex', 
               alignItems: 'center',
               justifyContent: 'center',
-              background: 'white',
-              py: { xs: 4, md: 3 },
-              minHeight: { xs: '100vh', lg: 'auto' }, // Full height on mobile
+              background: { xs: '#fff', lg: 'transparent' },
+              py: { xs: 3, sm: 4, lg: 3 },
+              px: { xs: 1.5, sm: 2, lg: 3 },
+              minHeight: { xs: '100vh', lg: 'auto' },
             }}
           >
             <Zoom in={mounted} timeout={1000}>
-              <Box sx={{ width: '100%', maxWidth: '480px', px: { xs: 3, sm: 4, md: 5 } }}>
+              <Paper
+                elevation={0}
+                sx={{
+                  width: '100%',
+                  maxWidth: 390,
+                  px: { xs: 2.5, sm: 3.5 },
+                  py: { xs: 2.5, sm: 3.5 },
+                  borderRadius: 4,
+                  border: '1px solid rgba(75, 43, 87, 0.09)',
+                  boxShadow: { xs: 'none', lg: '0 22px 65px rgba(42, 24, 50, 0.09)' },
+                  backgroundColor: '#fff',
+                }}
+              >
                 
                 {/* Mobile Logo Header - Only visible on small screens */}
                 <Box 
                   sx={{ 
                     display: { xs: 'block', lg: 'none' }, 
-                    mb: 4,
+                    mb: 2.5,
                     textAlign: 'center'
                   }}
                 >
-                  <Stack direction="row" alignItems="center" justifyContent="center" spacing={2} mb={2}>
+                  <Stack direction="row" alignItems="center" justifyContent="center" spacing={1.5} mb={1.5}>
                     <Box
                       sx={{
-                        width: 48,
-                        height: 48,
+                        width: 44,
+                        height: 44,
                         borderRadius: 2,
                         background: 'linear-gradient(135deg, #9b30b7 0%, #7a2596 100%)',
                         display: 'flex',
@@ -291,22 +316,25 @@ const ProfessionalLoginPage: React.FC = () => {
                     </Box>
                     <Box sx={{ textAlign: 'left' }}>
                       <Typography 
-                        variant="body1" 
+                        variant="subtitle1"
                         fontWeight="700" 
                         sx={{ 
                           color: '#1a1a1a',
                           letterSpacing: '-0.3px',
-                          lineHeight: 1.2
+                          lineHeight: 1.15,
+                          fontSize: '1rem',
                         }}
                       >
                         Ethiopian Coffee Export
                       </Typography>
                       <Typography 
-                        variant="body1" 
+                        variant="subtitle1"
                         fontWeight="700" 
                         sx={{ 
                           color: '#9b30b7',
-                          letterSpacing: '-0.3px' 
+                          letterSpacing: '-0.3px',
+                          lineHeight: 1.15,
+                          fontSize: '0.95rem',
                         }}
                       >
                         Consortium Blockchain
@@ -325,34 +353,34 @@ const ProfessionalLoginPage: React.FC = () => {
                   </Typography>
                 </Box>
                 
-                <Box mb={3} textAlign="center">
+                <Box mb={2.25} textAlign="center">
                   <Box
                     sx={{
-                      width: 48,
-                      height: 48,
+                      width: 42,
+                      height: 42,
                       borderRadius: 2,
                       background: 'linear-gradient(135deg, #9b30b7 0%, #7a2596 100%)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      mb: 2,
+                      mb: 1.25,
                       boxShadow: '0 8px 16px rgba(155, 48, 183, 0.25)',
                       margin: '0 auto',
                     }}
                   >
-                    <Lock sx={{ color: '#FFD700', fontSize: 24 }} />
+                    <Lock sx={{ color: '#FFD700', fontSize: 21 }} />
                   </Box>
                   <Typography 
-                    variant="h5" 
+                    variant="h6"
                     fontWeight="700" 
                     gutterBottom
-                    sx={{ color: '#1a1a1a' }}
+                    sx={{ color: '#1a1a1a', mb: 0.5 }}
                   >
                     Login
                   </Typography>
                   <Typography 
                     variant="body2" 
-                    sx={{ color: '#616161' }}
+                    sx={{ color: '#616161', fontSize: '0.84rem' }}
                   >
                     Sign in to access your organization portal
                   </Typography>
@@ -375,14 +403,14 @@ const ProfessionalLoginPage: React.FC = () => {
                 )}
 
                 <form onSubmit={handleSubmit}>
-                  <Stack spacing={{ xs: 2, sm: 2.5 }}>
+                  <Stack spacing={1.5}>
                     
                     <Box>
                       <Typography 
                         variant="body2" 
                         fontWeight="600" 
                         gutterBottom
-                        sx={{ color: '#1a1a1a', mb: 1 }}
+                        sx={{ color: '#1a1a1a', mb: 0.5, fontSize: '0.84rem' }}
                       >
                         Username
                       </Typography>
@@ -393,7 +421,7 @@ const ProfessionalLoginPage: React.FC = () => {
                         required
                         autoFocus
                         placeholder="Enter your username"
-                        size="medium"
+                        size="small"
                         InputProps={{
                           startAdornment: (
                             <InputAdornment position="start">
@@ -406,7 +434,7 @@ const ProfessionalLoginPage: React.FC = () => {
                             borderRadius: 2,
                             backgroundColor: '#f5f5f5',
                             transition: 'all 0.2s ease',
-                            fontSize: { xs: '16px', sm: '1rem' }, // Prevent zoom on iOS
+                            fontSize: { xs: '16px', sm: '0.9rem' },
                             '& fieldset': {
                               borderColor: 'transparent',
                             },
@@ -434,7 +462,7 @@ const ProfessionalLoginPage: React.FC = () => {
                         variant="body2" 
                         fontWeight="600" 
                         gutterBottom
-                        sx={{ color: '#1a1a1a', mb: 1 }}
+                        sx={{ color: '#1a1a1a', mb: 0.5, fontSize: '0.84rem' }}
                       >
                         Password
                       </Typography>
@@ -444,7 +472,7 @@ const ProfessionalLoginPage: React.FC = () => {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         required
-                        size="medium"
+                        size="small"
                         placeholder="Enter your password"
                         InputProps={{
                           startAdornment: (
@@ -470,7 +498,7 @@ const ProfessionalLoginPage: React.FC = () => {
                             borderRadius: 2,
                             backgroundColor: '#f5f5f5',
                             transition: 'all 0.2s ease',
-                            fontSize: { xs: '16px', sm: '1rem' }, // Prevent zoom on iOS
+                            fontSize: { xs: '16px', sm: '0.9rem' },
                             '& fieldset': {
                               borderColor: 'transparent',
                             },
@@ -494,6 +522,7 @@ const ProfessionalLoginPage: React.FC = () => {
                     </Box>
 
                     <FormControlLabel
+                      sx={{ my: -0.5, ml: -0.75 }}
                       control={
                         <Checkbox
                           checked={rememberMe}
@@ -517,13 +546,13 @@ const ProfessionalLoginPage: React.FC = () => {
                       fullWidth
                       type="submit"
                       variant="contained"
-                      size="large"
+                      size="medium"
                       disabled={loading}
                       sx={{
-                        py: { xs: 1.5, sm: 1.75 },
+                        py: 1.25,
                         borderRadius: 2,
                         textTransform: 'none',
-                        fontSize: { xs: '0.95rem', sm: '1rem' },
+                        fontSize: '0.95rem',
                         fontWeight: 600,
                         background: 'linear-gradient(135deg, #9b30b7 0%, #7a2596 100%)',
                         boxShadow: '0 4px 12px rgba(155, 48, 183, 0.3)',
@@ -551,7 +580,7 @@ const ProfessionalLoginPage: React.FC = () => {
                   </Stack>
                 </form>
 
-                <Divider sx={{ my: { xs: 2.5, sm: 3 } }}>
+                <Divider sx={{ my: 2 }}>
                   <Chip
                     label="New Exporter"
                     size="small"
@@ -568,14 +597,14 @@ const ProfessionalLoginPage: React.FC = () => {
                 <Button
                   fullWidth
                   variant="outlined"
-                  size="large"
+                  size="medium"
                   onClick={() => router.push('/register-exporter')}
                   startIcon={<Coffee />}
                   sx={{
-                    py: { xs: 1.5, sm: 1.75 },
+                    py: 1.15,
                     borderRadius: 2,
                     textTransform: 'none',
-                    fontSize: { xs: '0.95rem', sm: '1rem' },
+                    fontSize: '0.9rem',
                     fontWeight: 600,
                     borderColor: '#FFD700',
                     color: '#9b30b7',
@@ -596,12 +625,12 @@ const ProfessionalLoginPage: React.FC = () => {
                   variant="caption"
                   display="block"
                   textAlign="center"
-                  sx={{ color: '#9e9e9e', mt: { xs: 2.5, sm: 3 }, fontSize: { xs: '0.7rem', sm: '0.75rem' } }}
+                  sx={{ color: '#9e9e9e', mt: 2, fontSize: '0.7rem' }}
                 >
                   © 2026 Ethiopian Coffee Export Consortium
                 </Typography>
 
-              </Box>
+              </Paper>
             </Zoom>
           </Grid>
 

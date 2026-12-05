@@ -123,7 +123,10 @@ export const PaymentMethodTab: React.FC<PaymentMethodTabProps> = ({
         }}
         PaperProps={{
           sx: {
-            minWidth: 380,
+            width: { xs: 'calc(100vw - 32px)', sm: 380 },
+            minWidth: { xs: 0, sm: 380 },
+            maxWidth: 'calc(100vw - 32px)',
+            boxSizing: 'border-box',
             mt: 0.5,
             boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
           },

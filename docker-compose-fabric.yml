@@ -88,7 +88,7 @@ services:
       - CORE_LEDGER_STATE_STATEDATABASE=CouchDB
       - CORE_LEDGER_STATE_COUCHDBCONFIG_COUCHDBADDRESS=couchdb.ecta:5984
       - CORE_LEDGER_STATE_COUCHDBCONFIG_USERNAME=admin
-      - CORE_LEDGER_STATE_COUCHDBCONFIG_PASSWORD=adminpw
+      - CORE_LEDGER_STATE_COUCHDBCONFIG_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD_required}
       - CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG={"peername":"peer0ecta"}
       - CORE_CHAINCODE_EXECUTETIMEOUT=300s
       - CORE_CHAINCODE_EXTERNALBUILDERS_0_NAME=ccaas_builder
@@ -119,7 +119,7 @@ services:
     image: couchdb:3.3
     environment:
       - COUCHDB_USER=admin
-      - COUCHDB_PASSWORD=adminpw
+      - COUCHDB_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD_required}
     volumes:
       - couchdb.ecta-data:/opt/couchdb/data
     ports:
@@ -154,7 +154,7 @@ services:
       - CORE_LEDGER_STATE_STATEDATABASE=CouchDB
       - CORE_LEDGER_STATE_COUCHDBCONFIG_COUCHDBADDRESS=couchdb.ecx:5984
       - CORE_LEDGER_STATE_COUCHDBCONFIG_USERNAME=admin
-      - CORE_LEDGER_STATE_COUCHDBCONFIG_PASSWORD=adminpw
+      - CORE_LEDGER_STATE_COUCHDBCONFIG_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD_required}
       - CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG={"peername":"peer0ecx"}
       - CORE_CHAINCODE_EXECUTETIMEOUT=300s
       - CORE_CHAINCODE_EXTERNALBUILDERS_0_NAME=ccaas_builder
@@ -184,7 +184,7 @@ services:
     image: couchdb:3.3
     environment:
       - COUCHDB_USER=admin
-      - COUCHDB_PASSWORD=adminpw
+      - COUCHDB_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD_required}
     volumes:
       - couchdb.ecx-data:/opt/couchdb/data
     ports:
@@ -219,7 +219,7 @@ services:
       - CORE_LEDGER_STATE_STATEDATABASE=CouchDB
       - CORE_LEDGER_STATE_COUCHDBCONFIG_COUCHDBADDRESS=couchdb.banks:5984
       - CORE_LEDGER_STATE_COUCHDBCONFIG_USERNAME=admin
-      - CORE_LEDGER_STATE_COUCHDBCONFIG_PASSWORD=adminpw
+      - CORE_LEDGER_STATE_COUCHDBCONFIG_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD_required}
       - CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG={"peername":"peer0banks"}
       - CORE_CHAINCODE_EXECUTETIMEOUT=300s
       - CORE_CHAINCODE_EXTERNALBUILDERS_0_NAME=ccaas_builder
@@ -249,7 +249,7 @@ services:
     image: couchdb:3.3
     environment:
       - COUCHDB_USER=admin
-      - COUCHDB_PASSWORD=adminpw
+      - COUCHDB_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD_required}
     volumes:
       - couchdb.banks-data:/opt/couchdb/data
     ports:
@@ -284,7 +284,7 @@ services:
       - CORE_LEDGER_STATE_STATEDATABASE=CouchDB
       - CORE_LEDGER_STATE_COUCHDBCONFIG_COUCHDBADDRESS=couchdb.nbe:5984
       - CORE_LEDGER_STATE_COUCHDBCONFIG_USERNAME=admin
-      - CORE_LEDGER_STATE_COUCHDBCONFIG_PASSWORD=adminpw
+      - CORE_LEDGER_STATE_COUCHDBCONFIG_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD_required}
       - CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG={"peername":"peer0nbe"}
       - CORE_CHAINCODE_EXECUTETIMEOUT=300s
       - CORE_CHAINCODE_EXTERNALBUILDERS_0_NAME=ccaas_builder
@@ -314,7 +314,7 @@ services:
     image: couchdb:3.3
     environment:
       - COUCHDB_USER=admin
-      - COUCHDB_PASSWORD=adminpw
+      - COUCHDB_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD_required}
     volumes:
       - couchdb.nbe-data:/opt/couchdb/data
     ports:
@@ -348,7 +348,7 @@ services:
       - CORE_LEDGER_STATE_STATEDATABASE=CouchDB
       - CORE_LEDGER_STATE_COUCHDBCONFIG_COUCHDBADDRESS=couchdb.customs:5984
       - CORE_LEDGER_STATE_COUCHDBCONFIG_USERNAME=admin
-      - CORE_LEDGER_STATE_COUCHDBCONFIG_PASSWORD=adminpw
+      - CORE_LEDGER_STATE_COUCHDBCONFIG_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD_required}
       - CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG={"peername":"peer0customs"}
       - CORE_CHAINCODE_EXECUTETIMEOUT=300s
       - CORE_CHAINCODE_EXTERNALBUILDERS_0_NAME=ccaas_builder
@@ -378,7 +378,7 @@ services:
     image: couchdb:3.3
     environment:
       - COUCHDB_USER=admin
-      - COUCHDB_PASSWORD=adminpw
+      - COUCHDB_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD_required}
     volumes:
       - couchdb.customs-data:/opt/couchdb/data
     ports:
@@ -413,7 +413,7 @@ services:
       - CORE_LEDGER_STATE_STATEDATABASE=CouchDB
       - CORE_LEDGER_STATE_COUCHDBCONFIG_COUCHDBADDRESS=couchdb.shipping:5984
       - CORE_LEDGER_STATE_COUCHDBCONFIG_USERNAME=admin
-      - CORE_LEDGER_STATE_COUCHDBCONFIG_PASSWORD=adminpw
+      - CORE_LEDGER_STATE_COUCHDBCONFIG_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD_required}
       - CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG={"peername":"peer0shipping"}
       - CORE_CHAINCODE_EXECUTETIMEOUT=300s
       - CORE_CHAINCODE_EXTERNALBUILDERS_0_NAME=ccaas_builder
@@ -443,7 +443,7 @@ services:
     image: couchdb:3.3
     environment:
       - COUCHDB_USER=admin
-      - COUCHDB_PASSWORD=adminpw
+      - COUCHDB_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD_required}
     volumes:
       - couchdb.shipping-data:/opt/couchdb/data
     ports:
@@ -462,7 +462,7 @@ services:
     image: coffee-chaincode:1
     environment:
       - CHAINCODE_SERVER_ADDRESS=0.0.0.0:9999
-      - CORE_CHAINCODE_ID_NAME=coffee:5c3385ba8eaa2066e710618dfd9f00b81258ccdd67b86ccfaedd24703392a1b3
+      - CORE_CHAINCODE_ID_NAME=coffee:6cc36833fd21035c9bb180fc37f9c6b30f16350cf477d84deda825e623e29a6c
       - CHAINCODE_TLS_DISABLED=true
       - CHAINCODE_TLS_CERT_FILE=/certs/tls/server.crt
       - CHAINCODE_TLS_KEY_FILE=/certs/tls/server.key
@@ -570,7 +570,7 @@ services:
       - DATABASE_URL=postgresql://cecbs:cecbs123@cecbs-postgres:5432/cecbs
       - COUCHDB_URL=http://couchdb.ecta:5984
       - COUCHDB_USERNAME=admin
-      - COUCHDB_PASSWORD=adminpw
+      - COUCHDB_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD_required}
       - USE_IPFS=true
       - IPFS_HOST=ipfs
       - IPFS_PORT=5001

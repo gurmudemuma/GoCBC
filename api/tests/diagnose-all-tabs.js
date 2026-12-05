@@ -7,8 +7,11 @@
 
 const axios = require('axios');
 const jwt = require('jsonwebtoken');
+const { getCouchDBAuth } = require('../../scripts/couchdb-auth');
+require('dotenv').config();
 
 const API_BASE = 'http://localhost:3001/api/v1';
+const COUCHDB_URL = (process.env.COUCHDB_URL || 'http://localhost:5984').replace(/\/+$/, '');
 const JWT_SECRET = process.env.JWT_SECRET || 'cecbs-secret-key-change-in-production-use-at-least-32-characters';
 
 // Generate a valid token
@@ -96,12 +99,14 @@ async function checkDatabases() {
   
   // Check CouchDB
   try {
-    const couchResponse = await axios.get('http://admin:adminpw@localhost:5984/_all_dbs');
+    const auth = getCouchDBAuth();
+    const couchResponse = await axios.get(`${COUCHDB_URL}/_all_dbs`, { auth });
     console.log('✅ CouchDB: RUNNING');
     console.log(`   Databases: ${couchResponse.data.length}`);
     
     // Check SWIFT messages in CouchDB
-    const swiftResponse = await axios.get('http://admin:adminpw@localhost:5984/coffeechannel_coffee/_all_docs', {
+    const swiftResponse = await axios.get(`${COUCHDB_URL}/coffeechannel_coffee/_all_docs`, {
+      auth,
       params: { startkey: '"SWIFT_"', endkey: '"SWIFT_\ufff0"', limit: 1 }
     });
     console.log(`   SWIFT messages: ${swiftResponse.data.total_rows}`);
@@ -211,7 +216,7 @@ async function runDiagnostics() {
   if (withData.length === 0) {
     console.log('5. Start blockchain network: cd blockchain && docker-compose up -d');
     console.log('6. Sync data: cd api && node sync-all-data-to-postgres.js');
-    console.log('7. Check CouchDB has data: curl http://admin:adminpw@localhost:5984/coffeechannel_coffee/_all_docs?limit=10');
+    console.log('7. Check CouchDB has data with COUCHDB_USERNAME and COUCHDB_PASSWORD configured.');
   }
   
   console.log('\n✅ Diagnostics complete!\n');

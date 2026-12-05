@@ -7,6 +7,8 @@
 require('dotenv').config();
 const { Pool } = require('pg');
 const http = require('http');
+const { getCouchDBAuth } = require('../../scripts/couchdb-auth');
+const couchDBAuth = getCouchDBAuth();
 
 console.log('\n═══════════════════════════════════════════════════════════');
 console.log('   COMPREHENSIVE DUAL DATABASE TEST');
@@ -58,7 +60,7 @@ async function testCouchDB() {
 
 function queryCouchDB(port, path) {
   return new Promise((resolve, reject) => {
-    const auth = Buffer.from('admin:adminpw').toString('base64');
+    const auth = Buffer.from(`${couchDBAuth.username}:${couchDBAuth.password}`).toString('base64');
     const req = http.request({
       hostname: 'localhost',
       port,

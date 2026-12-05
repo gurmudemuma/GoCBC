@@ -54,7 +54,8 @@ export const PortalKpiCard: React.FC<PortalKpiCardProps> = ({
     <Card
       onClick={handleClick}
       sx={{
-        height: cardHeight,
+        height: '100%',
+        minHeight: { xs: compact ? 92 : 124, sm: cardHeight },
         borderRadius: 3,
         textAlign: 'center',
         cursor: clickable ? 'pointer' : 'default',
@@ -91,7 +92,7 @@ export const PortalKpiCard: React.FC<PortalKpiCardProps> = ({
       <CardContent
         sx={{
           py: contentPaddingY,
-          px: 2,
+          px: { xs: 1, sm: 2 },
           height: '100%',
           display: 'flex',
           flexDirection: 'column',
@@ -141,7 +142,7 @@ export const PortalKpiCard: React.FC<PortalKpiCardProps> = ({
             color: accent, 
             lineHeight: 1, 
             mt: valueMarginTop,
-            fontSize: valueSize,
+            fontSize: { xs: compact ? '1.35rem' : '2rem', sm: valueSize },
             textShadow: `0 2px 8px ${accent}25`,
           }}
         >

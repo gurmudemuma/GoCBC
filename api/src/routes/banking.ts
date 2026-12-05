@@ -3159,7 +3159,7 @@ router.get('/lcs',
  *     summary: Get all payments
  *     tags: [Banking]
  */
-router.get('/payments', async (req, res) => {
+router.get('/payments', authMiddleware, async (req, res) => {
   try {
     // Get exporterId from query params or user context if needed
     const exporterId = req.query.exporterId as string;
@@ -3687,7 +3687,7 @@ router.get('/lc/:lcID',
  *     summary: Get all forex allocations
  *     tags: [Forex]
  */
-router.get('/forex', async (req, res) => {
+router.get('/forex', authMiddleware, async (req, res) => {
   try {
     const result = await fabricService.queryAllForex();
 

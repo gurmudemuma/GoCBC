@@ -14,44 +14,45 @@ async function testBlockchainDataFetch() {
   console.log('🧪 Testing Blockchain Data Fetch');
   console.log('='.repeat(80));
   
-  // Test 1: Direct CouchDB access
-  console.log('\n📊 Test 1: Direct CouchDB Query');
+  // Test 1: Authenticated API access
+  console.log('\n📊 Test 1: Authenticated Forex API Query');
   console.log('-'.repeat(80));
   
   try {
-    const auth = btoa('admin:adminpw');
-    const response = await fetch('http://localhost:5984/coffeechannel_coffee/_all_docs?startkey="FOREX_"&endkey="FOREX_\\ufff0"&include_docs=true', {
+    const token = localStorage.getItem('authToken');
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const response = await fetch('http://localhost:3001/api/v1/banking/forex', {
       method: 'GET',
-      headers: {
-        'Authorization': `Basic ${auth}`,
-        'Content-Type': 'application/json'
-      }
+      credentials: 'include',
+      headers
     });
     
     if (!response.ok) {
-      console.error('❌ CouchDB query failed:', response.status, response.statusText);
+      console.error('❌ API query failed:', response.status, response.statusText);
       const text = await response.text();
       console.error('Response:', text);
       return;
     }
     
-    const data = await response.json();
-    console.log(`✅ CouchDB query successful`);
-    console.log(`   Total rows in database: ${data.total_rows}`);
-    console.log(`   FOREX records found: ${data.rows.length}`);
+    const result = await response.json();
+    if (!result.success || !Array.isArray(result.data)) {
+      throw new Error(result.error?.message || 'Invalid forex API response');
+    }
+    const forex = result.data;
+    console.log(`✅ Authenticated API query successful`);
+    console.log(`   FOREX records found: ${forex.length}`);
     console.log('');
     
-    if (data.rows.length === 0) {
+    if (forex.length === 0) {
       console.warn('⚠️  No forex records found in blockchain');
       return;
     }
     
     // Display forex records
-    console.log('📋 Forex Records from Blockchain:');
+    console.log('📋 Forex Records:');
     console.log('');
     
-    data.rows.forEach((row, index) => {
-      const doc = row.doc;
+    forex.forEach((doc, index) => {
       console.log(`${index + 1}. Forex ID: ${doc.forexId}`);
       console.log(`   Status: ${doc.status}`);
       console.log(`   Exporter: ${doc.exporterId}`);
@@ -83,8 +84,8 @@ async function testBlockchainDataFetch() {
     console.log('='.repeat(80));
     console.log('');
     console.log('📋 Summary:');
-    console.log(`   - CouchDB accessible: YES`);
-    console.log(`   - Forex records in blockchain: ${data.rows.length}`);
+    console.log(`   - Authenticated API accessible: YES`);
+    console.log(`   - Forex records in blockchain: ${forex.length}`);
     console.log(`   - Data structure valid: YES`);
     console.log('');
     console.log('🔍 Next Steps:');
@@ -97,17 +98,14 @@ async function testBlockchainDataFetch() {
     
     return {
       success: true,
-      forexCount: data.rows.length,
-      forex: data.rows.map(r => r.doc)
+      forexCount: forex.length,
+      forex
     };
     
   } catch (error) {
     console.error('❌ Test failed:', error.message);
     console.error('');
-    console.error('Possible causes:');
-    console.error('  1. CouchDB not running on port 5984');
-    console.error('  2. CORS not enabled on CouchDB');
-    console.error('  3. Wrong credentials (admin/adminpw)');
+    console.error('Check that the API is running and you are signed in to the UI.');
     console.error('');
     console.error('Full error:', error);
     return {

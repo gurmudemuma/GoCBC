@@ -12,15 +12,8 @@
  */
 
 const COUCHDB_CONFIG = {
-  host: 'localhost',
-  port: 5984, // peer0.ecta CouchDB
-  database: 'coffeechannel_coffee', // Chaincode state database
-  username: 'admin',
-  password: 'adminpw'
+  database: 'coffeechannel_coffee'
 };
-
-// 🔇 Direct CouchDB calls are DISABLED to prevent CORS errors
-const DIRECT_COUCHDB_ENABLED = false;
 
 // 🔇 Logging Control - Set to true to enable verbose logs
 const DEV_LOGGING = false;
@@ -86,15 +79,6 @@ interface CouchDBResponse {
 }
 
 class CouchDBService {
-  private baseUrl: string;
-  private auth: string;
-
-  constructor() {
-    const { host, port, username, password } = COUCHDB_CONFIG;
-    this.baseUrl = `http://${host}:${port}`;
-    this.auth = btoa(`${username}:${password}`);
-  }
-
   /**
    * Generic CouchDB query (exposed for direct queries)
    */
@@ -105,34 +89,8 @@ class CouchDBService {
   /**
    * Private query method - DISABLED to prevent CORS errors
    */
-  private async _query(path: string): Promise<any> {
-    if (!DIRECT_COUCHDB_ENABLED) {
-      // Silent return - no CORS errors
-      return { rows: [], total_rows: 0 };
-    }
-    
-    try {
-      const response = await fetch(`${this.baseUrl}${path}`, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Basic ${this.auth}`,
-          'Content-Type': 'application/json'
-        }
-      });
-
-      if (!response.ok) {
-        throw new Error(`CouchDB error: ${response.status} ${response.statusText}`);
-      }
-
-      return await response.json();
-    } catch (error) {
-      // Silently fail when direct access is disabled
-      if (!DIRECT_COUCHDB_ENABLED) {
-        return { rows: [], total_rows: 0 };
-      }
-      devLog('[CouchDB] Query failed:', error);
-      throw error;
-    }
+  private async _query(_path: string): Promise<any> {
+    return { rows: [], total_rows: 0 };
   }
 
   /**

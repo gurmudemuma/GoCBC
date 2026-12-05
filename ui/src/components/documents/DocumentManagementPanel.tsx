@@ -556,10 +556,15 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
         )}
 
         {/* Upload Dialog */}
-        <Dialog open={uploadDialogOpen} onClose={() => !uploading && setUploadDialogOpen(false)}>
+        <Dialog
+          open={uploadDialogOpen}
+          onClose={() => !uploading && setUploadDialogOpen(false)}
+          fullWidth
+          maxWidth="xs"
+        >
           <DialogTitle>Upload Document</DialogTitle>
           <DialogContent>
-            <Stack spacing={2} sx={{ minWidth: 400, mt: 1 }}>
+            <Stack spacing={2} sx={{ width: '100%', minWidth: 0, mt: 1 }}>
               <Typography variant="body2">
                 File: <strong>{selectedFile?.name}</strong>
               </Typography>

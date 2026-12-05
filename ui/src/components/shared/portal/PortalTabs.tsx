@@ -8,12 +8,10 @@
 // Panels use the same helper every portal already had locally:
 // a hidden <div> wrapping <Box sx={{ p: 3 }}>.
 //
-// Layout rule (2026-11-16): a bar with more than 6 tabs never squeezes
-// (fullWidth) — it scrolls with auto scroll buttons, and labels never
-// wrap: a wrapped 3-line label was the most visible "unprofessional"
-// defect on the 11-tab bars. Short bars keep the old fullWidth stretch.
+// Long tab bars scroll instead of squeezing, and bars with more than three
+// tabs also scroll on narrow screens. Labels stay on one line at every width.
 import React from 'react';
-import { Box, Tab, Tabs, alpha } from '@mui/material';
+import { Box, Tab, Tabs, alpha, useMediaQuery, useTheme } from '@mui/material';
 import { getPortalBrand, PortalOrgKey } from './PortalBrand';
 
 export interface PortalTabDef {
@@ -46,40 +44,45 @@ export const PortalTabBar: React.FC<PortalTabBarProps> = ({
   fullWidth = false,
 }) => {
   const b = getPortalBrand(brand);
+  const theme = useTheme();
+  const compactScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const isParent = variant === 'parent';
   const isChild = variant === 'child';
   // Long bars scroll instead of squeezing: fullWidth with 9–11 tabs
   // crushed every label to 2–3 wrapped lines. Parents keep fullWidth
   // (4 items); the child bar was already scrollable.
   const longBar = !isParent && tabs.length > 6;
-  const useScrollable = scrollable || longBar;
+  const compactBar = compactScreen && tabs.length > 3;
+  const useScrollable = scrollable || longBar || compactBar;
+  const useFullWidth = !compactBar && (isParent || (fullWidth && !longBar));
   return (
     <Tabs
       value={value}
       onChange={onChange}
       variant={
-        isParent || (fullWidth && !longBar)
+        useFullWidth
           ? 'fullWidth'
           : useScrollable
             ? 'scrollable'
             : 'standard'
       }
-      scrollButtons={useScrollable && !isParent ? 'auto' : undefined}
+      scrollButtons={useScrollable ? 'auto' : undefined}
+      allowScrollButtonsMobile={useScrollable}
       sx={{
         borderBottom: 2,
         borderColor: 'divider',
         ...(isParent ? { bgcolor: '#f5f5f5' } : {}),
         '& .MuiTab-root': {
-          minHeight: isParent ? 70 : isChild ? 56 : 48,
+          minHeight: { xs: isParent ? 56 : isChild ? 48 : 44, sm: isParent ? 70 : isChild ? 56 : 48 },
           textTransform: 'none',
-          fontSize: isParent ? '1rem' : isChild ? '0.875rem' : '0.95rem',
+          fontSize: { xs: isParent ? '0.85rem' : isChild ? '0.8rem' : '0.85rem', sm: isParent ? '1rem' : isChild ? '0.875rem' : '0.95rem' },
           fontWeight: 600,
           color: isParent ? '#444' : '#666',
           // One line, always: wrapped tab labels were the clearest
           // unprofessional defect on the crowded bars.
           whiteSpace: 'nowrap',
           transition: 'background-color 150ms ease, color 150ms ease',
-          ...(isParent ? { px: 3 } : {}),
+          ...(isParent ? { px: { xs: 1.5, sm: 3 } } : {}),
           '&.Mui-selected': {
             color: b.primary,
             fontWeight: 700,
@@ -121,7 +124,7 @@ export interface PortalTabPanelProps {
 
 export const PortalTabPanel: React.FC<PortalTabPanelProps> = ({ children, value, index }) => (
   <div role="tabpanel" hidden={value !== index}>
-    {value === index && <Box sx={{ p: 3 }}>{children}</Box>}
+    {value === index && <Box sx={{ p: { xs: 1.5, sm: 2, md: 3 }, minWidth: 0 }}>{children}</Box>}
   </div>
 );
 

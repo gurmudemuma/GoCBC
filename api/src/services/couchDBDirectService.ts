@@ -8,8 +8,8 @@ import axios from 'axios';
 import logger from '../utils/logger';
 
 const COUCHDB_URL = process.env.COUCHDB_URL || 'http://couchdb.ecta:5984';
-const COUCHDB_USERNAME = process.env.COUCHDB_USERNAME || 'admin';
-const COUCHDB_PASSWORD = process.env.COUCHDB_PASSWORD || 'adminpw';
+const COUCHDB_USERNAME = process.env.COUCHDB_USERNAME;
+const COUCHDB_PASSWORD = process.env.COUCHDB_PASSWORD;
 const CHANNEL_NAME = process.env.FABRIC_CHANNEL || 'coffeechannel';
 const CHAINCODE_NAME = process.env.FABRIC_CHAINCODE || 'coffee';
 const DB_NAME = `${CHANNEL_NAME}_${CHAINCODE_NAME}`;
@@ -48,6 +48,9 @@ export class CouchDBDirectService {
 
   constructor() {
     const { baseUrl, auth } = getCouchDBAuth(COUCHDB_URL, COUCHDB_USERNAME, COUCHDB_PASSWORD);
+    if (!auth) {
+      throw new Error('CouchDB credentials are required; configure COUCHDB_USERNAME and COUCHDB_PASSWORD or credentials in COUCHDB_URL');
+    }
     this.baseUrl = baseUrl;
     this.dbName = DB_NAME;
     this.auth = auth;

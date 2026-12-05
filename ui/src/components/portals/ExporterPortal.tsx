@@ -142,6 +142,23 @@ interface ExporterProfile {
   laboratoryCertified: boolean;
 }
 
+interface ServiceChargeInvoiceDetails {
+  invoiceId: string;
+  serviceCode: string;
+  title?: string;
+  referenceId: string;
+  amount: number;
+  currency: string;
+  status: string;
+  paymentReference?: string | null;
+  paymentDate?: string | null;
+  payeeName?: string | null;
+  bankName?: string | null;
+  bankAccount?: string | null;
+  bankBranch?: string | null;
+  paymentInstructions?: string | null;
+}
+
 interface ExportContract {
   contractId: string;
   buyerId?: string;
@@ -626,6 +643,13 @@ const ExporterPortal: React.FC = () => {
   const [contractDocuments, setContractDocuments] = useState<any[]>([]);
   const [customsDocuments, setCustomsDocuments] = useState<any[]>([]);
   const [draftContractId, setDraftContractId] = useState('');
+  const [serviceChargeInvoice, setServiceChargeInvoice] = useState<ServiceChargeInvoiceDetails | null>(null);
+  const [serviceChargePaymentReference, setServiceChargePaymentReference] = useState('');
+  const [serviceChargePaymentDate, setServiceChargePaymentDate] = useState('');
+  const [serviceChargeReceipt, setServiceChargeReceipt] = useState<File | null>(null);
+  const [serviceChargePaymentError, setServiceChargePaymentError] = useState('');
+  const [serviceChargePaymentMessage, setServiceChargePaymentMessage] = useState('');
+  const [isSubmittingServiceChargePayment, setIsSubmittingServiceChargePayment] = useState(false);
   // LEG 1 (F3): the buyerID captured when edit mode opened, so an edit
   // never re-derives (and changes) the buyer identity from the company
   // name field.
@@ -1665,6 +1689,7 @@ const ExporterPortal: React.FC = () => {
       }
       
       const contractId = draftContractId || `CONTRACT${Date.now()}`;
+      if (!isEditMode && !draftContractId) setDraftContractId(contractId);
 
       if (isEditMode) {
         if (!editingOriginalContract) {
@@ -1886,6 +1911,47 @@ const ExporterPortal: React.FC = () => {
         ...(correctingRejectedContractId ? { supersedesContractID: correctingRejectedContractId } : {}),
       };
 
+      if (!isUpdate) {
+        try {
+          if (serviceChargeInvoice?.referenceId === contractId) {
+            const invoiceResponse = await api.get(
+              `/service-charges/invoices/${encodeURIComponent(serviceChargeInvoice.invoiceId)}`
+            );
+            const invoice = invoiceResponse.data.data as ServiceChargeInvoiceDetails;
+            setServiceChargeInvoice(invoice);
+            if (!['PAID', 'PAYMENT_SUBMITTED'].includes(invoice.status)) return;
+          } else {
+            const catalogResponse = await api.get('/service-charges/catalog?portal=ECTA');
+            const registrationFee = (catalogResponse.data?.data || []).find(
+              (item: any) => item.serviceCode === 'ECTA_SALES_CONTRACT_REGISTRATION'
+            );
+            if (registrationFee?.enabled) {
+              const invoiceResponse = await api.post('/service-charges/invoices', {
+                serviceCode: 'ECTA_SALES_CONTRACT_REGISTRATION',
+                referenceId: contractId,
+              });
+              const invoice = invoiceResponse.data.data as ServiceChargeInvoiceDetails;
+              if (!['PAID', 'PAYMENT_SUBMITTED'].includes(invoice.status)) {
+                setServiceChargeInvoice(invoice);
+                setServiceChargePaymentReference(invoice.paymentReference || '');
+                setServiceChargePaymentDate(invoice.paymentDate || '');
+                setServiceChargeReceipt(null);
+                setServiceChargePaymentError('');
+                setServiceChargePaymentMessage('');
+                return;
+              }
+            }
+          }
+        } catch (error: any) {
+          showError(
+            'Service Charge Check Failed',
+            error.response?.data?.error?.message || error.message || 'Could not check the contract registration fee',
+            'Please try again. If the fee is not configured, ask an ECTA administrator to configure it in Service Charges.'
+          );
+          return;
+        }
+      }
+
       console.log('🔍 DEBUG INFO:');
       console.log('  - Is Update Mode?', isUpdate);
       console.log('  - Draft Contract ID:', draftContractId);
@@ -1912,6 +1978,23 @@ const ExporterPortal: React.FC = () => {
       const result = await response.json();
       console.log('📥 Response data:', result);
       
+      if (
+        (!response.ok || !result.success) &&
+        !isUpdate &&
+        response.status === 402 &&
+        result.data?.invoice?.serviceCode === 'ECTA_SALES_CONTRACT_REGISTRATION' &&
+        result.data.invoice.invoiceId
+      ) {
+        const invoice = result.data.invoice as ServiceChargeInvoiceDetails;
+        setServiceChargeInvoice(invoice);
+        setServiceChargePaymentReference(invoice.paymentReference || '');
+        setServiceChargePaymentDate(invoice.paymentDate || '');
+        setServiceChargeReceipt(null);
+        setServiceChargePaymentError('');
+        setServiceChargePaymentMessage('');
+        return;
+      }
+
       if (result.success) {
         showSuccess(
           isUpdate ? 'Contract Updated Successfully' : (correctingRejectedContractId ? 'Corrected Contract Registered' : 'Contract Registered Successfully'),
@@ -1951,6 +2034,7 @@ const ExporterPortal: React.FC = () => {
         setContractDocuments([]); // Clear uploaded documents
         setExistingContractDocuments([]);
         setDraftContractId('');
+        setServiceChargeInvoice(null);
         setEditingBuyerId('');
         setIsEditMode(false); // Reset edit mode
         setEditingOriginalContract(null);
@@ -1974,6 +2058,47 @@ const ExporterPortal: React.FC = () => {
       );
     } finally {
       setIsCreatingContract(false);
+    }
+  };
+
+  const submitContractServiceChargePayment = async () => {
+    if (!serviceChargeInvoice) return;
+    const paymentReference = serviceChargePaymentReference.trim();
+    if (paymentReference.length < 4 || !serviceChargePaymentDate) {
+      setServiceChargePaymentError('Enter the bank transfer reference and transfer date.');
+      return;
+    }
+    if (serviceChargeReceipt && serviceChargeReceipt.size > 5 * 1024 * 1024) {
+      setServiceChargePaymentError('The receipt must be 5 MB or smaller.');
+      return;
+    }
+
+    setIsSubmittingServiceChargePayment(true);
+    setServiceChargePaymentError('');
+    setServiceChargePaymentMessage('');
+    try {
+      const formData = new FormData();
+      formData.append('paymentMethod', 'BANK_TRANSFER');
+      formData.append('paymentReference', paymentReference);
+      formData.append('paymentDate', serviceChargePaymentDate);
+      if (serviceChargeReceipt) formData.append('receipt', serviceChargeReceipt);
+      await api.post(
+        `/service-charges/invoices/${encodeURIComponent(serviceChargeInvoice.invoiceId)}/payment-reference`,
+        formData,
+        { headers: { 'Content-Type': 'multipart/form-data' } }
+      );
+      setServiceChargeInvoice((current) => current ? {
+        ...current,
+        status: 'PAYMENT_SUBMITTED',
+        paymentReference,
+        paymentDate: serviceChargePaymentDate,
+      } : current);
+      setServiceChargeReceipt(null);
+      setServiceChargePaymentMessage('Transfer details submitted. After ECTA verifies the payment, return to the contract form and click Register Contract again.');
+    } catch (error: any) {
+      setServiceChargePaymentError(error.response?.data?.error?.message || error.message || 'Could not submit the transfer details.');
+    } finally {
+      setIsSubmittingServiceChargePayment(false);
     }
   };
 
@@ -4419,8 +4544,8 @@ const ExporterPortal: React.FC = () => {
           maxWidth="lg"
         
   icon={<Description />}
-  title={draftContractId && !correctingRejectedContractId ? 'Edit Contract' : correctingRejectedContractId ? 'Register Corrected Contract' : 'Register New Sales Contract'}
-  subtitle={draftContractId && !correctingRejectedContractId
+  title={isEditMode ? 'Edit Contract' : correctingRejectedContractId ? 'Register Corrected Contract' : 'Register New Sales Contract'}
+  subtitle={isEditMode
                     ? `Editing Contract ${draftContractId} - Update buyer details, shipping preferences, or additional notes`
                     : correctingRejectedContractId
                     ? `Correct the rejected details below. This creates a new contract linked to ${correctingRejectedContractId}.`
@@ -6381,6 +6506,108 @@ const ExporterPortal: React.FC = () => {
           </PortalField>
         </Grid>
       </Grid>
+    </PortalDialog>
+
+    <PortalDialog
+      brand="EXPORTER"
+      open={Boolean(serviceChargeInvoice)}
+      onClose={() => !isSubmittingServiceChargePayment && setServiceChargeInvoice(null)}
+      maxWidth="sm"
+      icon={<AccountBalance />}
+      title="Sales Contract Registration Fee"
+      subtitle="Pay the fee and submit your transfer details here. Your contract form will remain open."
+      actions={<>
+        <GhostButton
+          brand="EXPORTER"
+          onClick={() => setServiceChargeInvoice(null)}
+          disabled={isSubmittingServiceChargePayment}
+        >
+          Return to Contract
+        </GhostButton>
+        <PrimaryButton
+          brand="EXPORTER"
+          onClick={submitContractServiceChargePayment}
+          loading={isSubmittingServiceChargePayment}
+          loadingLabel="Submitting…"
+          disabled={!serviceChargeInvoice || serviceChargeInvoice.status === 'PAID'}
+        >
+          {serviceChargeInvoice?.status === 'PAYMENT_SUBMITTED' ? 'Update Transfer Details' : 'Submit Transfer Details'}
+        </PrimaryButton>
+      </>}
+    >
+      {serviceChargeInvoice && (
+        <Stack spacing={2}>
+          {serviceChargePaymentError && <Alert severity="error">{serviceChargePaymentError}</Alert>}
+          {serviceChargePaymentMessage && <Alert severity="success">{serviceChargePaymentMessage}</Alert>}
+          {serviceChargeInvoice.status === 'PAYMENT_SUBMITTED' && (
+            <Alert severity="info">
+              Transfer reference {serviceChargeInvoice.paymentReference || 'submitted'} is awaiting ECTA verification. You can return to the contract form and click Register Contract now; ECTA will review the payment separately.
+            </Alert>
+          )}
+          <Box>
+            <Typography variant="subtitle1" fontWeight={700}>
+              {serviceChargeInvoice.title || serviceChargeInvoice.serviceCode}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Invoice {serviceChargeInvoice.invoiceId} · Contract {serviceChargeInvoice.referenceId}
+            </Typography>
+            <Typography variant="h6" sx={{ mt: 1 }}>
+              {new Intl.NumberFormat('en-ET', {
+                style: 'currency',
+                currency: serviceChargeInvoice.currency,
+              }).format(serviceChargeInvoice.amount)}
+            </Typography>
+          </Box>
+          <Alert severity="info">
+            <Typography variant="subtitle2" fontWeight={700}>Bank transfer details</Typography>
+            <Typography variant="body2">
+              {serviceChargeInvoice.payeeName ? `${serviceChargeInvoice.payeeName} · ` : ''}
+              {serviceChargeInvoice.bankName || 'Receiving bank'}
+            </Typography>
+            {serviceChargeInvoice.bankAccount && (
+              <Typography variant="body2">
+                Account: {serviceChargeInvoice.bankAccount}
+                {serviceChargeInvoice.bankBranch ? ` · ${serviceChargeInvoice.bankBranch}` : ''}
+              </Typography>
+            )}
+            {serviceChargeInvoice.paymentInstructions && (
+              <Typography variant="body2" sx={{ mt: 0.5 }}>{serviceChargeInvoice.paymentInstructions}</Typography>
+            )}
+          </Alert>
+          <TextField
+            fullWidth
+            required
+            label="Bank transfer reference"
+            value={serviceChargePaymentReference}
+            onChange={(event) => setServiceChargePaymentReference(event.target.value)}
+            helperText="Enter the reference shown on your bank transfer."
+          />
+          <TextField
+            fullWidth
+            required
+            type="date"
+            label="Date of transfer"
+            InputLabelProps={{ shrink: true }}
+            value={serviceChargePaymentDate}
+            onChange={(event) => setServiceChargePaymentDate(event.target.value)}
+          />
+          <Button component="label" variant="outlined" size="small" sx={{ alignSelf: 'flex-start' }}>
+            {serviceChargeReceipt?.name || 'Attach optional payment receipt'}
+            <input
+              hidden
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+              onChange={(event) => {
+                setServiceChargeReceipt(event.target.files?.[0] || null);
+                event.target.value = '';
+              }}
+            />
+          </Button>
+          <Typography variant="caption" color="text.secondary">
+            Receipt is optional (PDF, JPG, or PNG up to 5 MB). ECTA verifies the transfer against its bank statement after you submit the details; registration can proceed while verification is pending.
+          </Typography>
+        </Stack>
+      )}
     </PortalDialog>
 
     {/* Contract Detail Dialog */}

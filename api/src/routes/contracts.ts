@@ -1,7 +1,7 @@
 // Ethiopian Coffee Export Consortium Blockchain System (CECBS)
 // Sales Contracts API Routes
 
-import express, { Request, Response } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import { FabricService } from '../services/fabricService';
 import { ContractService, classifyChaincodeError } from '../services/contractService';
 import { logger } from '../utils/logger';
@@ -14,6 +14,7 @@ import { dedupeById, hasText, isValidContract } from '../utils/dataFilters';
 import { statusManager } from '../utils/statusManager';
 import { resolveDocumentPath } from '../utils/fileUtils';
 import { validatePhoneNumber } from '../utils/fieldValidation';
+import { requireServiceCharge } from '../services/serviceChargeService';
 
 /** Field validation 2026-11-16: buyer phone must be valid E.164. */
 const phoneValidator = (value: unknown) => {
@@ -31,6 +32,50 @@ const phoneSanitizer = (value: unknown) => {
 const router = express.Router();
 const fabricService = FabricService.getInstance();
 const contractService = ContractService.getInstance();
+
+const authorizeContractRegistration = (req: Request, res: Response, next: NextFunction): void => {
+  const { exporterID } = req.body;
+  const user = (req as any).user || {};
+  const userExporterId = user.exporterId || user.exporter_id || user.username;
+  const normalizedUserExporterId = String(userExporterId || '').toLowerCase().trim();
+  const normalizedRequestExporterId = String(exporterID || '').toLowerCase().trim();
+  const normalizedUsername = String(user.username || '').toLowerCase().trim();
+  const isAuthorizedUser = user.role === 'ADMIN' ||
+    user.role === 'ECTA' ||
+    user.role === 'ECTA_ADMIN' ||
+    user.role === 'SUPER_ADMIN';
+
+  if (!isAuthorizedUser) {
+    const isOwnContract = normalizedUserExporterId === normalizedRequestExporterId ||
+      normalizedUsername === normalizedRequestExporterId;
+
+    if (!isOwnContract) {
+      logger.warn(`Unauthorized contract creation attempt: ${userExporterId} (username: ${user.username}, role: ${user.role}) tried to create contract for ${exporterID}`);
+      logger.info(`Authorization check: userExporterId=${normalizedUserExporterId}, requestExporterId=${normalizedRequestExporterId}, username=${user.username}, role=${user.role}`);
+      res.status(403).json({
+        success: false,
+        error: {
+          code: 'UNAUTHORIZED',
+          message: 'You can only register contracts for your own organization',
+          debug: {
+            yourExporterId: userExporterId,
+            yourUsername: user.username,
+            yourRole: user.role,
+            requestedExporterId: exporterID,
+            hint: 'Your exporter_id must match the exporterID in the contract'
+          }
+        },
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+  } else {
+    logger.info(`✅ Authorized user (${user.role}) registering contract for ${exporterID}`);
+  }
+
+  (req as any).isAuthorizedContractRegistrar = isAuthorizedUser;
+  next();
+};
 
 /**
  * @swagger
@@ -76,8 +121,12 @@ const contractService = ContractService.getInstance();
  *     responses:
  *       201:
  *         description: Sales contract registered successfully
+ *       402:
+ *         description: Submit the bank transfer details before contract registration; verification may still be pending
  *       400:
  *         description: Invalid input data
+ *       503:
+ *         description: Sales contract registration fee is not configured
  *       500:
  *         description: Internal server error
  */
@@ -482,6 +531,12 @@ router.post('/',
     body('documents').optional().isArray(),
   ],
   validateRequest,
+  authorizeContractRegistration,
+  requireServiceCharge((req) => ({
+    serviceCode: 'ECTA_SALES_CONTRACT_REGISTRATION',
+    referenceId: String(req.body.contractID || ''),
+    payerId: String(req.body.exporterID || ''),
+  }), { allowPaymentSubmitted: true }),
   async (req, res) => {
     try {
       const {
@@ -511,47 +566,8 @@ router.post('/',
         specialInstructions,
       } = req.body;
 
-      // ✅ FIX: Authorization check - handle both field names (exporterId and exporter_id)
       const user = (req as any).user;
-      const userExporterId = user.exporterId || user.exporter_id || user.username;
-      
-      const normalizedUserExporterId = String(userExporterId || '').toLowerCase().trim();
-      const normalizedRequestExporterId = String(exporterID || '').toLowerCase().trim();
-      const normalizedUsername = String(user.username || '').toLowerCase().trim();
-
-      // ADMIN and ECTA users can register contracts for any exporter
-      const isAuthorizedUser = user.role === 'ADMIN' || 
-                               user.role === 'ECTA' || 
-                               user.role === 'ECTA_ADMIN' ||
-                               user.role === 'SUPER_ADMIN';
-
-      // For regular exporters, check if they're registering for themselves
-      if (!isAuthorizedUser) {
-        const isOwnContract = normalizedUserExporterId === normalizedRequestExporterId || 
-                             normalizedUsername === normalizedRequestExporterId;
-        
-        if (!isOwnContract) {
-          logger.warn(`Unauthorized contract creation attempt: ${userExporterId} (username: ${user.username}, role: ${user.role}) tried to create contract for ${exporterID}`);
-          logger.info(`Authorization check: userExporterId=${normalizedUserExporterId}, requestExporterId=${normalizedRequestExporterId}, username=${normalizedUsername}, role=${user.role}`);
-          return res.status(403).json({
-            success: false,
-            error: {
-              code: 'UNAUTHORIZED',
-              message: 'You can only register contracts for your own organization',
-              debug: {
-                yourExporterId: userExporterId,
-                yourUsername: user.username,
-                yourRole: user.role,
-                requestedExporterId: exporterID,
-                hint: 'Your exporter_id must match the exporterID in the contract'
-              }
-            },
-            timestamp: new Date().toISOString(),
-          });
-        }
-      } else {
-        logger.info(`✅ Authorized user (${user.role}) registering contract for ${exporterID}`);
-      }
+      const isAuthorizedUser = Boolean((req as any).isAuthorizedContractRegistrar);
 
       // A corrected rejected contract is registered with a new immutable
       // contract ID and linked to the rejected source record for traceability.
@@ -796,7 +812,7 @@ router.post('/',
  *       500:
  *         description: Internal server error
  */
-router.get('/', async (req, res) => {
+router.get('/', authMiddleware, async (req, res) => {
   try {
     // ⚡ FETCH PostgreSQL and Fabric together so contract status stays current.
     logger.info('⚡ Starting PostgreSQL + blockchain contract fetch...');

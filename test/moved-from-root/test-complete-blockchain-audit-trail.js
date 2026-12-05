@@ -4,6 +4,7 @@
  */
 
 const axios = require('axios');
+const { getCouchDBAuth } = require('../../scripts/couchdb-auth');
 
 const API_BASE = 'http://localhost:3001/api/v1';
 const TEST_TOKEN = process.env.TEST_TOKEN || '';
@@ -205,8 +206,8 @@ async function testBlockchainAuditTrail() {
     log('\n📋 Test 6: CouchDB State Database Verification', 'blue');
     try {
       const couchResp = await axios.get(
-        'http://localhost:5984/coffeechannel_coffee/_all_docs?limit=5',
-        { auth: { username: 'admin', password: 'adminpw' } }
+        `${(process.env.COUCHDB_URL || 'http://localhost:5984').replace(/\/+$/, '')}/coffeechannel_coffee/_all_docs?limit=5`,
+        { auth: getCouchDBAuth() }
       );
 
       if (couchResp.data.total_rows > 0) {

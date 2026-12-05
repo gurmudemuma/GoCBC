@@ -7,6 +7,8 @@
 
 const axios = require('axios');
 const { Pool } = require('pg');
+const { getCouchDBAuth } = require('../../../scripts/couchdb-auth');
+require('dotenv').config();
 
 const pool = new Pool({
   host: process.env.DB_HOST || 'localhost',
@@ -16,7 +18,8 @@ const pool = new Pool({
   password: process.env.DB_PASSWORD || 'cecbs123',
 });
 
-const COUCHDB_URL = 'http://admin:adminpw@localhost:5984';
+const COUCHDB_URL = (process.env.COUCHDB_URL || 'http://localhost:5984').replace(/\/+$/, '');
+const couchDBAuth = getCouchDBAuth();
 const DB_NAME = 'coffeechannel_coffee';
 
 async function syncAllContracts() {
@@ -26,6 +29,7 @@ async function syncAllContracts() {
     // Fetch ALL contracts from CouchDB
     console.log('1️⃣  Fetching contracts from blockchain (CouchDB)...');
     const response = await axios.get(`${COUCHDB_URL}/${DB_NAME}/_all_docs`, {
+      auth: couchDBAuth,
       params: {
         startkey: '"CONTRACT_"',
         endkey: '"CONTRACT_\ufff0"',

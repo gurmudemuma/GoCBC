@@ -69,7 +69,7 @@ export const PortalDialog: React.FC<PortalDialogProps> = ({
         }}
       >
         {icon}
-        <Box sx={{ flexGrow: 1 }}>
+        <Box sx={{ flexGrow: 1, minWidth: 0 }}>
           <Typography variant={compact ? 'subtitle1' : 'h6'} sx={{ fontWeight: 600, lineHeight: 1.25 }}>
             {title}
           </Typography>
@@ -115,6 +115,8 @@ export const PortalDialogActions: React.FC<{ children: React.ReactNode; compact?
       bgcolor: '#f5f5f5',
       borderTop: '1px solid #e0e0e0',
       gap: compact ? 0.75 : 1,
+      flexWrap: 'wrap',
+      justifyContent: 'flex-end',
       '& .MuiButton-root': {
         minHeight: compact ? 32 : 36,
         textTransform: 'none',

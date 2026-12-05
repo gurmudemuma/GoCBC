@@ -4456,7 +4456,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
           onClose={() => setSnackbar({ ...snackbar, open: false })}
           severity={snackbar.severity}
           variant="filled"
-          sx={{ width: '100%', minWidth: 400 }}
+          sx={{ width: '100%', minWidth: { xs: 0, sm: 320 }, maxWidth: 'calc(100vw - 32px)', boxSizing: 'border-box' }}
         >
           {snackbar.message}
         </Alert>

@@ -5334,9 +5334,10 @@ const ShippingPortal: React.FC = () => {
           variant="filled"
           sx={{ 
             width: '100%', 
-            minWidth: 500,
+            minWidth: { xs: 0, sm: 360 },
             maxWidth: 700,
-            fontSize: '1rem',
+            boxSizing: 'border-box',
+            fontSize: { xs: '0.875rem', sm: '1rem' },
             fontWeight: 500,
             boxShadow: '0 8px 32px rgba(0,0,0,0.2)',
             '& .MuiAlert-icon': {
