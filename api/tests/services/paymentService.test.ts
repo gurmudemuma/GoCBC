@@ -1,7 +1,8 @@
-// Test Suite for PaymentService - 40% NBE Retention Policy
-import { afterAll, describe, it, expect, beforeEach } from '@jest/globals';
+// Test Suite for PaymentService's ledger-backed payment behavior
+import { afterAll, afterEach, describe, it, expect, beforeEach, jest } from '@jest/globals';
 import { PaymentService } from '../../src/services/paymentService';
 import { DatabaseService } from '../../src/services/databaseService';
+import { FabricService } from '../../src/services/fabricService';
 
 afterAll(async () => {
   await DatabaseService.getInstance().close();
@@ -14,53 +15,68 @@ describe('PaymentService', () => {
     paymentService = PaymentService.getInstance();
   });
 
-  describe('40% NBE Retention Policy', () => {
-    it('should calculate 40% retention correctly', () => {
-      const totalAmount = 100000; // $100,000 USD
-      const expectedRetention = 40000; // 40%
-      const expectedRelease = 60000; // 60%
-
-      const retention = totalAmount * 0.4;
-      const release = totalAmount * 0.6;
-
-      expect(retention).toBe(expectedRetention);
-      expect(release).toBe(expectedRelease);
-    });
-
-    it('should split payment correctly for different amounts', () => {
-      const testCases = [
-        { amount: 50000, retention: 20000, release: 30000 },
-        { amount: 150000, retention: 60000, release: 90000 },
-        { amount: 75000, retention: 30000, release: 45000 },
-      ];
-
-      testCases.forEach(testCase => {
-        const retention = testCase.amount * 0.4;
-        const release = testCase.amount * 0.6;
-
-        expect(retention).toBe(testCase.retention);
-        expect(release).toBe(testCase.release);
-      });
-    });
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
-  describe('recordPayment', () => {
-    it('should record payment with automatic retention split', async () => {
-      const paymentData = {
-        paymentID: 'PAY-TEST-001',
-        contractID: 'CONTRACT-001',
-        shipmentID: 'SHIP-001',
-        exporterID: 'EXP001',
-        amountUSD: 100000,
-        currency: 'USD',
-        paymentDate: new Date().toISOString(),
-        payerName: 'International Buyer Corp',
-        userId: 'test-user',
-        userOrg: 'BanksMSP'
-      };
+  describe('allocated forex retention policy', () => {
+    it('uses the rate from the matching active allocation', async () => {
+      const query = jest.spyOn(FabricService.getInstance(), 'queryChaincode').mockResolvedValue({
+        success: true,
+        data: [
+          { lcId: 'LC-OTHER', contractId: 'CONTRACT-001', status: 'ALLOCATED', retentionRate: 25 },
+          { lcId: 'LC-001', contractId: 'CONTRACT-001', status: 'ALLOCATED', retentionRate: 40 },
+          { lcId: 'LC-001', contractId: 'CONTRACT-001', status: 'PENDING', retentionRate: 50 },
+        ],
+      });
 
-      expect(paymentService).toBeDefined();
-      expect(typeof paymentService.recordPayment).toBe('function');
+      await expect(paymentService.getRetentionRateForLC('LC-001', 'CONTRACT-001'))
+        .resolves.toBe(40);
+      expect(query).toHaveBeenCalledWith('QueryForexByContract', ['CONTRACT-001']);
+    });
+
+    it('reads an explicitly requested forex allocation', async () => {
+      const query = jest.spyOn(FabricService.getInstance(), 'queryChaincode').mockResolvedValue({
+        success: true,
+        data: { lcId: 'LC-001', contractId: 'CONTRACT-001', status: 'UTILIZED', retentionRate: 40 },
+      });
+
+      await expect(paymentService.getRetentionRateForLC('LC-001', 'CONTRACT-001', 'FOREX-001'))
+        .resolves.toBe(40);
+      expect(query).toHaveBeenCalledWith('ReadForex', ['FOREX-001']);
+    });
+
+    it('rejects when there is no active allocation for the LC', async () => {
+      jest.spyOn(FabricService.getInstance(), 'queryChaincode').mockResolvedValue({
+        success: true,
+        data: [{ lcId: 'LC-001', contractId: 'CONTRACT-001', status: 'PENDING', retentionRate: 40 }],
+      });
+
+      await expect(paymentService.getRetentionRateForLC('LC-001', 'CONTRACT-001'))
+        .rejects.toThrow('LC LC-001 has no active allocated forex record');
+    });
+
+    it('rejects ambiguous allocations instead of choosing one', async () => {
+      jest.spyOn(FabricService.getInstance(), 'queryChaincode').mockResolvedValue({
+        success: true,
+        data: [
+          { lcId: 'LC-001', contractId: 'CONTRACT-001', status: 'ALLOCATED', retentionRate: 40 },
+          { lcId: 'LC-001', contractId: 'CONTRACT-001', status: 'UTILIZED', retentionRate: 40 },
+        ],
+      });
+
+      await expect(paymentService.getRetentionRateForLC('LC-001', 'CONTRACT-001'))
+        .rejects.toThrow('LC LC-001 has multiple active forex allocations');
+    });
+
+    it('rejects an invalid rate recorded on the active allocation', async () => {
+      jest.spyOn(FabricService.getInstance(), 'queryChaincode').mockResolvedValue({
+        success: true,
+        data: [{ lcId: 'LC-001', contractId: 'CONTRACT-001', status: 'ALLOCATED', retentionRate: 101 }],
+      });
+
+      await expect(paymentService.getRetentionRateForLC('LC-001', 'CONTRACT-001'))
+        .rejects.toThrow('LC LC-001 has an invalid NBE retention rate');
     });
   });
 

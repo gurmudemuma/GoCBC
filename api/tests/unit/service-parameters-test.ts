@@ -191,38 +191,8 @@ describe('Service Parameter Signatures', () => {
       paymentService = PaymentService.getInstance();
     });
     
-    it('should accept complete payment data object for recordPayment', () => {
-      const paymentData = {
-        paymentID: 'PAY-001',
-        contractID: 'TEST-001',
-        shipmentID: 'SHIP-001',
-        exporterID: 'EXP001',
-        lcID: 'LC-001',
-        forexID: 'FOREX-001',
-        amountUSD: 10000,
-        currency: 'USD',
-        swiftReference: 'SWIFT-001',
-        paymentDate: '2024-12-01',
-        payerName: 'Test Buyer',
-        payerBank: 'Chase Bank',
-        userId: 'user001',
-        userOrg: 'BanksMSP',
-      };
-      
-      expect(() => {
-        // @ts-expect-error - We're testing the signature, not actually calling
-        paymentService.recordPayment(paymentData);
-      }).toBeDefined();
-    });
-    
-    it('should calculate 40% retention correctly', () => {
-      const amount = 10000;
-      const expectedRetention = amount * 0.4; // 4000
-      const expectedRelease = amount * 0.6; // 6000
-      
-      expect(expectedRetention).toBe(4000);
-      expect(expectedRelease).toBe(6000);
-      expect(expectedRetention + expectedRelease).toBe(amount);
+    it('exposes the allocation-backed retention rate resolver', () => {
+      expect(typeof paymentService.getRetentionRateForLC).toBe('function');
     });
   });
   
