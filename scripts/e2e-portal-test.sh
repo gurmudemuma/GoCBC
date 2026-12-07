@@ -372,7 +372,7 @@ create_test_data() {
         
         log_info "Reviewing customs declaration..."
         api_call PUT "/customs/declarations/$customs_id/review" '{"reviewNotes":"E2E review"}' > /dev/null
-        log_success "Customs under review (Status: INSPECTING → UNDER_REVIEW)")
+        log_success "Customs under review (Status: INSPECTING → UNDER_REVIEW)"
         
         log_info "Clearing customs..."
         api_call PUT "/customs/declarations/$customs_id/clear" '{"cleared":true}' > /dev/null

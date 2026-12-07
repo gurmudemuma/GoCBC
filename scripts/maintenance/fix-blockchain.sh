@@ -7,6 +7,10 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+. "$PROJECT_ROOT/scripts/lib/portable.sh"
+
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 RED='\033[0;31m'
@@ -22,7 +26,7 @@ echo -e "${CYAN}║                                                             
 echo -e "${CYAN}╚═══════════════════════════════════════════════════════════════════════╝${NC}"
 echo ""
 
-cd "$(dirname "$0")"
+cd "$PROJECT_ROOT"
 
 # Step 1: Ensure coffee-chaincode container is running
 echo -e "${BLUE}Step 1: Checking chaincode container...${NC}"
@@ -50,8 +54,8 @@ CHAINCODE_CHECK=$(docker exec peer0.ecta.cecbs.et peer lifecycle chaincode query
     --channelID coffeechannel --name coffee 2>/dev/null || echo "NOT_FOUND")
 
 if echo "$CHAINCODE_CHECK" | grep -q "Version:"; then
-    VERSION=$(echo "$CHAINCODE_CHECK" | grep -oP 'Version: \K[0-9.]+' || echo "unknown")
-    SEQUENCE=$(echo "$CHAINCODE_CHECK" | grep -oP 'Sequence: \K[0-9]+' || echo "unknown")
+    VERSION=$(portable_chaincode_field "$CHAINCODE_CHECK" Version || echo "unknown")
+    SEQUENCE=$(portable_chaincode_field "$CHAINCODE_CHECK" Sequence || echo "unknown")
     echo -e "${GREEN}✓ Chaincode is committed${NC}"
     echo "  • Version: $VERSION"
     echo "  • Sequence: $SEQUENCE"

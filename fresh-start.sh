@@ -156,7 +156,9 @@ PROJECT_NAME="${COMPOSE_PROJECT_NAME:-$(basename "$REPO_ROOT" | tr '[:upper:]' '
 PROJECT_LABEL="com.docker.compose.project=${PROJECT_NAME}"
 
 # Remove images built for this project (compose labels them at build time).
-docker images -q --filter "label=${PROJECT_LABEL}" 2>/dev/null | xargs -r docker rmi -f 2>/dev/null || true
+while IFS= read -r image_id; do
+    [ -z "$image_id" ] || docker rmi -f "$image_id" 2>/dev/null || true
+done < <(docker images -q --filter "label=${PROJECT_LABEL}" 2>/dev/null)
 # Safety net in case a built image lost its label (e.g. built outside compose):
 # the chaincode image name is read from the compose file, not hardcoded.
 CHAINCODE_IMAGE="$(awk '/^  coffee-chaincode:/{f=1} f && /^[[:space:]]+image:/{print $2; exit}' "$REPO_ROOT/docker-compose-fabric.yml")"

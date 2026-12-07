@@ -13,6 +13,7 @@ if [ -z "${GO_CBC_ROOT:-}" ]; then
   done
   [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
 fi
+. "$GO_CBC_ROOT/scripts/lib/portable.sh"
 echo "========================================"
 echo "BLOCKCHAIN DIAGNOSTIC"
 echo "========================================"
@@ -43,7 +44,7 @@ docker exec peer0.ecta.cecbs.et sh -c "cat /var/hyperledger/production/externalb
 echo ""
 
 echo "7. Quick Chaincode Test:"
-timeout 10 docker exec peer0.ecta.cecbs.et peer chaincode query -C coffeechannel -n coffee -c '{"Args":["GetAllExporters"]}' 2>&1 | head -5 || echo "TIMEOUT or ERROR"
+portable_run_timeout 10 docker exec peer0.ecta.cecbs.et peer chaincode query -C coffeechannel -n coffee -c '{"Args":["GetAllExporters"]}' 2>&1 | head -5 || echo "TIMEOUT or ERROR"
 echo ""
 
 echo "========================================"

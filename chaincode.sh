@@ -24,10 +24,15 @@ set -e
 # CONFIGURATION
 # ============================================================================
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$SCRIPT_DIR"
+. "$PROJECT_ROOT/scripts/lib/portable.sh"
+cd "$PROJECT_ROOT"
+
 CHAINCODE_NAME="coffee"
 CHANNEL_NAME="coffeechannel"
-CHAINCODE_DIR="chaincodes/coffee"
-DOCKER_COMPOSE_FILE="docker-compose-fabric.yml"
+CHAINCODE_DIR="$PROJECT_ROOT/chaincodes/coffee"
+DOCKER_COMPOSE_FILE="$PROJECT_ROOT/docker-compose-fabric.yml"
 
 # Colors
 RED='\033[0;31m'
@@ -149,12 +154,12 @@ cmd_install() {
     
     if echo "$OUTPUT" | grep -q "Installed remotely"; then
       if [ -z "$PACKAGE_ID" ]; then
-        PACKAGE_ID=$(echo "$OUTPUT" | grep -oP "${CHAINCODE_NAME}_${VERSION}:[a-f0-9]{64}")
+        PACKAGE_ID=$(portable_labeled_package_id "$OUTPUT" "${CHAINCODE_NAME}_${VERSION}")
       fi
       print_success "Installed on ${org}"
     elif echo "$OUTPUT" | grep -q "already installed"; then
       if [ -z "$PACKAGE_ID" ]; then
-        PACKAGE_ID=$(echo "$OUTPUT" | grep -oP "${CHAINCODE_NAME}_${VERSION}:[a-f0-9]{64}")
+        PACKAGE_ID=$(portable_labeled_package_id "$OUTPUT" "${CHAINCODE_NAME}_${VERSION}")
       fi
       print_warning "Already installed on ${org}"
     else
@@ -187,10 +192,11 @@ cmd_approve() {
   # If package ID not provided, try to get it from queryinstalled
   if [ -z "$PACKAGE_ID" ]; then
     print_info "Retrieving package ID..."
-    PACKAGE_ID=$(MSYS_NO_PATHCONV=1 docker exec \
+    QUERY_INSTALLED=$(MSYS_NO_PATHCONV=1 docker exec \
       -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
       peer0.ecta.cecbs.et \
-      peer lifecycle chaincode queryinstalled 2>&1 | grep "${CHAINCODE_NAME}_${VERSION}" | grep -oP "${CHAINCODE_NAME}_${VERSION}:[a-f0-9]{64}" | head -1)
+      peer lifecycle chaincode queryinstalled 2>&1)
+    PACKAGE_ID=$(portable_labeled_package_id "$QUERY_INSTALLED" "${CHAINCODE_NAME}_${VERSION}")
     
     if [ -z "$PACKAGE_ID" ]; then
       print_error "Could not find package ID. Please provide it as third argument."
@@ -323,10 +329,11 @@ cmd_upgrade() {
   cmd_install "$VERSION"
   
   # Get package ID
-  PACKAGE_ID=$(MSYS_NO_PATHCONV=1 docker exec \
+  QUERY_INSTALLED=$(MSYS_NO_PATHCONV=1 docker exec \
     -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
     peer0.ecta.cecbs.et \
-    peer lifecycle chaincode queryinstalled 2>&1 | grep "${CHAINCODE_NAME}_${VERSION}" | grep -oP "${CHAINCODE_NAME}_${VERSION}:[a-f0-9]{64}" | head -1)
+    peer lifecycle chaincode queryinstalled 2>&1)
+  PACKAGE_ID=$(portable_labeled_package_id "$QUERY_INSTALLED" "${CHAINCODE_NAME}_${VERSION}")
   
   # Step 3: Approve
   echo ""
@@ -342,7 +349,7 @@ cmd_upgrade() {
   echo ""
   echo -e "${CYAN}[5/6] Updating docker-compose...${NC}"
   cp "$DOCKER_COMPOSE_FILE" "${DOCKER_COMPOSE_FILE}.bak"
-  sed -i "s/CORE_CHAINCODE_ID_NAME=${CHAINCODE_NAME}_.*:.*/CORE_CHAINCODE_ID_NAME=${PACKAGE_ID}/" "$DOCKER_COMPOSE_FILE"
+  portable_sed_in_place "s/CORE_CHAINCODE_ID_NAME=${CHAINCODE_NAME}_.*:.*/CORE_CHAINCODE_ID_NAME=${PACKAGE_ID}/" "$DOCKER_COMPOSE_FILE"
   print_success "docker-compose.yml updated"
   
   # Step 6: Restart container
@@ -387,8 +394,8 @@ cmd_query() {
   
   # Extract and highlight key info
   if echo "$OUTPUT" | grep -q "Version:"; then
-    VERSION=$(echo "$OUTPUT" | grep -oP "Version: \K[^,]+")
-    SEQUENCE=$(echo "$OUTPUT" | grep -oP "Sequence: \K[^,]+")
+    VERSION=$(portable_chaincode_field "$OUTPUT" Version)
+    SEQUENCE=$(portable_chaincode_field "$OUTPUT" Sequence)
     echo ""
     print_success "Current: v${VERSION} (Sequence: ${SEQUENCE})"
   fi
@@ -482,10 +489,11 @@ cmd_container_restart() {
   print_header "Restarting Chaincode Container"
   
   # Get latest package ID
-  PACKAGE_ID=$(MSYS_NO_PATHCONV=1 docker exec \
+  QUERY_INSTALLED=$(MSYS_NO_PATHCONV=1 docker exec \
     -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
     peer0.ecta.cecbs.et \
-    peer lifecycle chaincode queryinstalled 2>&1 | grep "${CHAINCODE_NAME}_" | grep -oP "${CHAINCODE_NAME}_[^:]+:[a-f0-9]{64}" | head -1)
+    peer lifecycle chaincode queryinstalled 2>&1)
+  PACKAGE_ID=$(portable_labeled_package_id "$QUERY_INSTALLED" "${CHAINCODE_NAME}_[0-9.]+")
   
   if [ -z "$PACKAGE_ID" ]; then
     print_error "No installed chaincode found"
@@ -496,7 +504,7 @@ cmd_container_restart() {
   
   # Update docker-compose
   cp "$DOCKER_COMPOSE_FILE" "${DOCKER_COMPOSE_FILE}.bak"
-  sed -i "s/CORE_CHAINCODE_ID_NAME=${CHAINCODE_NAME}_.*:.*/CORE_CHAINCODE_ID_NAME=${PACKAGE_ID}/" "$DOCKER_COMPOSE_FILE"
+  portable_sed_in_place "s/CORE_CHAINCODE_ID_NAME=${CHAINCODE_NAME}_.*:.*/CORE_CHAINCODE_ID_NAME=${PACKAGE_ID}/" "$DOCKER_COMPOSE_FILE"
   print_success "docker-compose.yml updated"
   
   # Restart

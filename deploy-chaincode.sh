@@ -21,6 +21,7 @@ echo ""
 # Repo root is derived from this script's location, not hardcoded: the script
 # runs from the user's checkout wherever it lives.
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$REPO_ROOT/scripts/lib/portable.sh"
 CHAINCODE_DIR="$REPO_ROOT/chaincodes/coffee"
 COMPOSE_FILE="$REPO_ROOT/docker-compose-fabric.yml"
 
@@ -35,14 +36,17 @@ chaincode_source_hash() {
     (
         cd "$CHAINCODE_DIR" || return 1
         {
-            find . -type f \( \( -name "*.go" ! -name "*_test.go" \) -o -path "./META-INF/*" \) -print0 \
-                | sort -z | xargs -0 -r md5sum
-            md5sum Dockerfile .dockerignore go.mod go.sum connection.json metadata.json 2>/dev/null
+            find . -type f \( \( -name "*.go" ! -name "*_test.go" \) -o -path "./META-INF/*" \) -print \
+                | sort | while IFS= read -r file; do portable_md5_file "$file"; done
+            for file in Dockerfile .dockerignore go.mod go.sum connection.json metadata.json; do
+                [ ! -f "$file" ] || portable_md5_file "$file"
+            done
             (
                 cd "$REPO_ROOT" || return 1
-                find builders/ccaas/bin -type f -print0 | sort -z | xargs -0 -r md5sum
+                find builders/ccaas/bin -type f -print \
+                    | sort | while IFS= read -r file; do portable_md5_file "$file"; done
             )
-        } | sort | md5sum | awk '{print $1}'
+        } | sort | portable_md5_stream
     )
 }
 
@@ -51,10 +55,10 @@ chaincode_source_hash() {
 # read-back. This is the file deploy-chaincode.sh packages
 # (deploy-chaincode.sh:158 `cp connection.json code-temp/` after
 # cd $CHAINCODE_DIR) — NOT blockchain/channel-artifacts/connection.json.
-PKG_CONN_ADDR=$(grep -oP '"address":\s*"\K[^"]+' "$CHAINCODE_DIR/connection.json" 2>/dev/null || echo "")
+PKG_CONN_ADDR=$(portable_json_field "$CHAINCODE_DIR/connection.json" address 2>/dev/null || echo "")
 PKG_CONN_HOST="${PKG_CONN_ADDR%%:*}"
 PKG_CONN_PORT="${PKG_CONN_ADDR##*:}"
-PKG_CONN_TLS=$(grep -oP '"tls_required":\s*\K(true|false)' "$CHAINCODE_DIR/connection.json" 2>/dev/null || echo "unknown")
+PKG_CONN_TLS=$(portable_json_field "$CHAINCODE_DIR/connection.json" tls_required 2>/dev/null || echo "unknown")
 
 # Endorsement policy: NONE of approveformyorg, checkcommitreadiness or
 # commit passes --signature-policy in this script, so all three use the
@@ -128,22 +132,13 @@ run_chaincode_warmup() {
     fi
 
     for attempt in $(seq 1 6); do
-        if command -v timeout >/dev/null 2>&1; then
-            # timeout invokes docker directly, bypassing the path-conversion guard in docker().
-            warmup_output=$(MSYS_NO_PATHCONV=1 timeout "${query_timeout}s" docker exec \
-                -e CORE_PEER_LOCALMSPID=ECTAMSP \
-                -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
-                peer0.ecta.cecbs.et peer chaincode query \
-                -C coffeechannel -n coffee \
-                -c '{"Args":["QueryAllLCs"]}' 2>&1)
-        else
-            warmup_output=$(docker exec \
-                -e CORE_PEER_LOCALMSPID=ECTAMSP \
-                -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
-                peer0.ecta.cecbs.et peer chaincode query \
-                -C coffeechannel -n coffee \
-                -c '{"Args":["QueryAllLCs"]}' 2>&1)
-        fi
+        # Node's spawn timeout provides the same bounded wait on GNU and BSD hosts.
+        warmup_output=$(MSYS_NO_PATHCONV=1 portable_run_timeout "$query_timeout" docker exec \
+            -e CORE_PEER_LOCALMSPID=ECTAMSP \
+            -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
+            peer0.ecta.cecbs.et peer chaincode query \
+            -C coffeechannel -n coffee \
+            -c '{"Args":["QueryAllLCs"]}' 2>&1)
         query_status=$?
         if [ "$query_status" -eq 0 ]; then
             echo -e "${GREEN}Chaincode query readiness passed on peer0.ecta (attempt ${attempt}/6).${NC}"
@@ -232,8 +227,8 @@ fi
 
 if echo "$DEPLOYED_QUERY" | grep -q "Version:"; then
     CHAINCODE_INFO="$DEPLOYED_QUERY"
-    CURRENT_VERSION=$(echo "$CHAINCODE_INFO" | grep -oP 'Version: \K[0-9.]+' || echo "unknown")
-    CURRENT_SEQUENCE=$(echo "$CHAINCODE_INFO" | grep -oP 'Sequence: \K[0-9]+' || echo "unknown")
+    CURRENT_VERSION=$(portable_chaincode_field "$CHAINCODE_INFO" Version || echo "unknown")
+    CURRENT_SEQUENCE=$(portable_chaincode_field "$CHAINCODE_INFO" Sequence || echo "unknown")
     DEPLOYED_SOURCE_HASH=$(cat "$CHAINCODE_DIR/.last_deployed" 2>/dev/null || echo "")
     CURRENT_SOURCE_HASH=$(chaincode_source_hash)
 
@@ -448,7 +443,7 @@ QUERY_OUT=$(docker exec \
     peer0.ecta.cecbs.et peer lifecycle chaincode queryinstalled 2>&1)
 # Select the ID for the package just built, not an older package that shares
 # the "coffee" label. Fabric's package ID is label + SHA-256(package bytes).
-PACKAGE_HASH=$(sha256sum "$CHAINCODE_PACKAGE" | awk '{print $1}')
+PACKAGE_HASH=$(portable_sha256_file "$CHAINCODE_PACKAGE" | awk '{print $1}')
 PACKAGE_ID="coffee:${PACKAGE_HASH}"
 
 if [ -z "$PACKAGE_HASH" ] || ! echo "$QUERY_OUT" | grep -Fq "$PACKAGE_ID"; then
@@ -481,8 +476,8 @@ echo ""
 PKG_HASH="${PACKAGE_ID##*:}"
 PKG_BUILD_DIR="/var/hyperledger/production/externalbuilder/builds/coffee-${PKG_HASH}"
 INSTALLED_CONN=$(docker exec peer0.ecta.cecbs.et cat "$PKG_BUILD_DIR/bld/connection.json" 2>/dev/null || echo "")
-INSTALLED_ADDR=$(echo "$INSTALLED_CONN" | grep -oP '"address":\s*"\K[^"]+' || echo "")
-INSTALLED_TLS=$(echo "$INSTALLED_CONN" | grep -oP '"tls_required":\s*\K(true|false)' || echo "")
+INSTALLED_ADDR=$(portable_json_field_from_text "$INSTALLED_CONN" address 2>/dev/null || echo "")
+INSTALLED_TLS=$(portable_json_field_from_text "$INSTALLED_CONN" tls_required 2>/dev/null || echo "")
 if [ -z "$INSTALLED_CONN" ] || [ -z "$INSTALLED_ADDR" ]; then
     echo -e "${RED}✗ FAIL: could not read back the installed connection.json from $PKG_BUILD_DIR/bld/connection.json after a successful install${NC}"
     echo -e "${RED}  The peer dials the installed copy, not the repo file — without it the dial address is unknown. Do not approve/commit this package.${NC}"
@@ -514,8 +509,8 @@ echo ""
 # container) registers under the package ID. Update the compose file with
 # the package ID and rebuild the server image.
 echo -e "${YELLOW}Updating chaincode server to package ID ${PACKAGE_ID}...${NC}"
-sed -i "s|^\(\s*\)image: coffee-chaincode:.*|\1image: coffee-chaincode:1|" "$COMPOSE_FILE"
-sed -i "s|^\(\s*- \)CORE_CHAINCODE_ID_NAME=.*|\1CORE_CHAINCODE_ID_NAME=${PACKAGE_ID}|" "$COMPOSE_FILE"
+portable_sed_in_place "s|^\\([[:space:]]*\\)image: coffee-chaincode:.*|\\1image: coffee-chaincode:1|" "$COMPOSE_FILE"
+portable_sed_in_place "s|^\\([[:space:]]*- \\)CORE_CHAINCODE_ID_NAME=.*|\\1CORE_CHAINCODE_ID_NAME=${PACKAGE_ID}|" "$COMPOSE_FILE"
 echo -e "${GREEN}✓ Compose file updated: coffee-chaincode:1, ID ${PACKAGE_ID}${NC}"
 
 cd "$REPO_ROOT"
@@ -690,7 +685,8 @@ if [ -z "$SERVER_CCID_LINE" ]; then
     exit 1
 fi
 if ! echo "$SERVER_CCID_LINE" | grep -q "CCID=${PACKAGE_ID}"; then
-    SERVER_CCID=$(echo "$SERVER_CCID_LINE" | grep -oP 'CCID=\K[^,]+' || echo "unparseable")
+    SERVER_CCID=$(printf '%s\n' "$SERVER_CCID_LINE" | sed -nE 's/.*CCID=([^,]+).*/\1/p' | head -n 1)
+    [ -n "$SERVER_CCID" ] || SERVER_CCID="unparseable"
     echo -e "${RED}✗ FAIL: server started with CCID ${SERVER_CCID}, not this run's ${PACKAGE_ID} — a stale server is running; it will never serve the new definition${NC}"
     echo "$SERVER_BLOCK" | tail -30
     exit 1
@@ -925,8 +921,8 @@ if echo "$COMMITTED_INFO" | grep -q "Version: ${VERSION}" && echo "$COMMITTED_IN
         echo -e "${RED}  The CCAAS release postcondition was not verified; do not report this deployment as healthy.${NC}"
         exit 1
     fi
-        RELEASE_ADDR=$(echo "$RELEASE_CONN" | grep -oP '"address":\s*"\K[^"]+' || echo "")
-        RELEASE_TLS=$(echo "$RELEASE_CONN" | grep -oP '"tls_required":\s*\K(true|false)' || echo "")
+        RELEASE_ADDR=$(portable_json_field_from_text "$RELEASE_CONN" address 2>/dev/null || echo "")
+        RELEASE_TLS=$(portable_json_field_from_text "$RELEASE_CONN" tls_required 2>/dev/null || echo "")
         if [ "$RELEASE_ADDR" != "$PKG_CONN_ADDR" ]; then
             echo -e "${RED}✗ FAIL: release/chaincode/server/connection.json address (${RELEASE_ADDR}) != packaged address (${PKG_CONN_ADDR}) after launch${NC}"
             exit 1

@@ -17,6 +17,7 @@ if [ -z "${GO_CBC_ROOT:-}" ]; then
   done
   [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
 fi
+. "$GO_CBC_ROOT/scripts/lib/portable.sh"
 set -e
 
 RED='\033[0;31m'
@@ -85,7 +86,7 @@ COMMITTED=$(docker exec peer0.ecta.cecbs.et peer lifecycle chaincode querycommit
     --channelID coffeechannel --name coffee 2>/dev/null || echo "")
 
 if echo "$COMMITTED" | grep -q "Version:"; then
-    VERSION=$(echo "$COMMITTED" | grep -oP 'Version: \K[0-9.]+')
+    VERSION=$(portable_chaincode_field "$COMMITTED" Version)
     print_success "Chaincode already deployed (Version: $VERSION)"
 else
     print_info "Deploying chaincode..."

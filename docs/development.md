@@ -6,16 +6,25 @@
 - Node.js 20+ (`api/`, `ui/`)
 - Go (chaincode builds; bootstrap scripts install toolchain when needed)
 
-**Linux and Windows:** primary automation is bash (`start-all.sh`). See [linux.md](./linux.md) for distro notes, `GO_CBC_ROOT`, and Windows `.bat` wrappers.
+**Linux and macOS:** primary automation is Bash (`start-all.sh`); macOS users need Bash 4+ because several operational scripts use Bash 4 features. **Windows:** use Git Bash or WSL2 for Bash scripts, or launch them from PowerShell through the dispatcher. See [linux.md](./linux.md) for setup details.
 
 ## Start / stop
 
 ```bash
-./start-all.sh    # Fabric, deploy coffee, Postgres, API :3001, UI :3000
-./stop-all.sh
+node scripts/run-script.js start-all.sh    # Fabric, coffee chaincode, API :3001, UI :3000
+node scripts/run-script.js stop-all.sh
 ```
 
-Cloud agents: `.cursor/cloud-agent-bootstrap.sh` and `bash .cursor/verify-system-ready.sh`.
+The dispatcher resolves scripts from the checkout, selects Bash/PowerShell on the host, and uses Git Bash or WSL2 for Bash scripts on Windows. Bash launches receive `GO_CBC_ROOT` and the shared portability helpers. From native PowerShell:
+
+```powershell
+.\scripts\run-script.ps1 start-all.sh
+.\scripts\run-script.ps1 deploy-chaincode.sh --help
+```
+
+If PowerShell's execution policy blocks the wrapper, use `node scripts/run-script.js <script> [arguments...]` from PowerShell. On Windows Command Prompt, use `scripts\run-script.bat <script> [arguments...]`. Legacy `.bat` files remain Windows-specific; on Linux/macOS the dispatcher runs a same-name `.sh` or `.ps1` counterpart when present and reports an error when none exists. Script-specific prerequisites (Docker, Go, Node.js, and any service dependencies) still apply.
+
+This dispatcher does not emulate host services: nginx/systemd/apt maintenance scripts remain Linux-specific, and scripts that require a service or platform tool must be run only where that prerequisite exists.
 
 ## Environment
 
@@ -31,7 +40,7 @@ Cloud agents: `.cursor/cloud-agent-bootstrap.sh` and `bash .cursor/verify-system
 
 ## Operational scripts
 
-The `scripts/` directory contains many one-off shell and SQL utilities (deploy, diagnose, seed). **Script contents are unchanged** by the documentation refresh; only `scripts/README.md` indexes them. Do not treat old filenames as workflow truth — prefer `docs/workflows.md` and `test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh`.
+The `scripts/` directory contains one-off shell and SQL utilities (deploy, diagnose, seed). Do not treat old filenames as workflow truth — prefer `docs/workflows.md` and the maintained E2E scripts under `test/e2e/`.
 
 ## Contributing documentation
 

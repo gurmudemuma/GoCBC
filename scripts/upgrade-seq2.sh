@@ -16,6 +16,8 @@ done
 [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
 # shellcheck disable=SC1091
 . "$GO_CBC_ROOT/scripts/lib/gocbc-docker-path.sh"
+# shellcheck disable=SC1091
+. "$GO_CBC_ROOT/scripts/lib/portable.sh"
 
 CHANNEL="coffeechannel"
 CC_NAME="coffee"
@@ -107,7 +109,7 @@ px ecta peer lifecycle chaincode querycommitted --channelID "$CHANNEL" --name "$
 echo ""
 echo "=== Step 9: Update docker-compose and restart chaincode container ==="
 # Update CORE_CHAINCODE_ID_NAME in docker-compose-fabric.yml automatically
-sed -i "s|CORE_CHAINCODE_ID_NAME=.*|CORE_CHAINCODE_ID_NAME=${PKG_ID}|" "$GO_CBC_ROOT/docker-compose-fabric.yml"
+portable_sed_in_place "s|CORE_CHAINCODE_ID_NAME=.*|CORE_CHAINCODE_ID_NAME=${PKG_ID}|" "$GO_CBC_ROOT/docker-compose-fabric.yml"
 echo "Updated docker-compose-fabric.yml with new PKG_ID: $PKG_ID"
 
 docker rm -f coffee-chaincode 2>/dev/null || true

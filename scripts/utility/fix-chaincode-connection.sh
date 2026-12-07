@@ -4,6 +4,11 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+. "$PROJECT_ROOT/scripts/lib/portable.sh"
+cd "$PROJECT_ROOT"
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -51,7 +56,7 @@ echo "3. Updating docker-compose-fabric.yml..."
 cp docker-compose-fabric.yml docker-compose-fabric.yml.bak.$(date +%s)
 
 # Update the CORE_CHAINCODE_ID_NAME
-sed -i "s|CORE_CHAINCODE_ID_NAME=coffee_.*|CORE_CHAINCODE_ID_NAME=${COMMITTED_PKG_ID}|" docker-compose-fabric.yml
+portable_sed_in_place "s|CORE_CHAINCODE_ID_NAME=coffee_.*|CORE_CHAINCODE_ID_NAME=${COMMITTED_PKG_ID}|" docker-compose-fabric.yml
 
 echo -e "${GREEN}✓ Updated docker-compose-fabric.yml${NC}\n"
 

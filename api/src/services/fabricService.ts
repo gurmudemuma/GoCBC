@@ -2272,9 +2272,13 @@ export class FabricService {
     consenterCount: number | null;
     consenters: Array<{ host: string; port: number; certificateSubject: string | null }>;
   }> {
-    const chainInfo = await this.getBlockchainInfo();
-    if (chainInfo.height < 1) throw new Error('Channel has no committed blocks');
-    const latestBlock = await this.getRawBlockByNumber(chainInfo.height - 1);
+    const channelName = process.env.FABRIC_CHANNEL_NAME || 'coffeechannel';
+    // getBlockchainInfo scans the full ledger to count transactions; readiness only needs the height.
+    const rawChainInfo = await this.evaluateQscc('GetChainInfo', [channelName]);
+    const chainInfo = fabricProtos.common.BlockchainInfo.decode(rawChainInfo);
+    const height = Number(chainInfo.height?.toString?.() ?? chainInfo.height ?? 0);
+    if (height < 1) throw new Error('Channel has no committed blocks');
+    const latestBlock = await this.getRawBlockByNumber(height - 1);
     const lastConfigMetadataBytes = latestBlock.metadata?.metadata?.[fabricProtos.common.BlockMetadataIndex.LAST_CONFIG];
     if (!lastConfigMetadataBytes) throw new Error('Latest block is missing LAST_CONFIG metadata');
     const lastConfigMetadata = fabricProtos.common.Metadata.decode(lastConfigMetadataBytes);

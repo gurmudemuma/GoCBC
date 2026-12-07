@@ -69,9 +69,9 @@ echo ""
     echo "-------------------"
     
     # Search for axios.get, axios.post, axios.put, axios.delete calls
-    grep -oE "(axios\.(get|post|put|delete|patch)\(['\`\"][^'\`\"]+)" "$PORTAL_FILE" 2>/dev/null | \
-      sed 's/axios\.\(get\|post\|put\|delete\|patch\)(//' | \
-      sed "s/[\`'\"]//g" | \
+    grep -oE "axios\\.(get|post|put|delete|patch)\\(['\"][^'\"]+" "$PORTAL_FILE" 2>/dev/null | \
+      sed -E 's/axios\.(get|post|put|delete|patch)\(//' | \
+      sed "s/[\"']//g" | \
       sort -u || echo "No direct axios calls found"
     
     echo ""
@@ -79,9 +79,9 @@ echo ""
     # Search for API_BASE_URL concatenations
     echo "API_BASE_URL Concatenations:"
     echo "----------------------------"
-    grep -oE '\$\{API_BASE_URL\}[^'\`\"]+' "$PORTAL_FILE" 2>/dev/null | \
+    grep -oE '\$\{API_BASE_URL\}[^[:space:]"]+' "$PORTAL_FILE" 2>/dev/null | \
       sed 's/\${API_BASE_URL}//' | \
-      sed 's/[`'\''"{}]//g' | \
+      sed "s/[\"']//g" | \
       sort -u || echo "No API_BASE_URL concatenations found"
     
     echo ""
@@ -89,9 +89,9 @@ echo ""
     # Search for fetch() calls
     echo "Fetch API Calls:"
     echo "----------------"
-    grep -oE "fetch\(['\`\"][^'\`\"]+)" "$PORTAL_FILE" 2>/dev/null | \
+    grep -oE "fetch\\(['\"][^'\"]+" "$PORTAL_FILE" 2>/dev/null | \
       sed 's/fetch(//' | \
-      sed "s/[\`'\"]//g" | \
+      sed "s/[\"']//g" | \
       sort -u || echo "No fetch calls found"
     
     echo ""

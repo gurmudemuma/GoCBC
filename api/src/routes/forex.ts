@@ -14,6 +14,7 @@ import { logAuditBestEffort } from '../utils/auditBestEffort';
 import notificationService from '../services/notificationService';
 import { dedupeById, isValidForex } from '../utils/dataFilters';
 import { fetchLedgerForexMap, healForexRow, markForexSyntheticRepatriated } from '../utils/healLedger';
+import { isMissingActiveExchangeRate, isMissingActiveRetentionPolicy } from '../utils/forexLedgerErrors';
 import { BlockchainSignatureService } from '../services/blockchainSignatureService';
 import { blockchainCache, CacheKeys, CacheInvalidation } from '../services/blockchainCacheService';
 
@@ -484,12 +485,13 @@ router.get('/rates/:currency/current', authMiddleware, async (req, res) => {
       async () => {
         const result = await fabricService.queryChaincode('GetCurrentExchangeRate', [currency]);
         if (result.success && result.data) return result.data;
-        // The ledger reports "no active rate" as a failed evaluate, not
-        // as an empty success — keep the old 404 for that case, and
-        // only 500 genuine transport failures (thrown below).
-        const err: any = new Error(result.error || `No active ${currency} rate is recorded`);
-        err.code = 'ACTIVE_RATE_NOT_FOUND';
-        throw err;
+        const message = result.error || `Could not read the active ${currency} rate from the ledger`;
+        if (isMissingActiveExchangeRate(result.error, currency)) {
+          const err: any = new Error(message);
+          err.code = 'ACTIVE_RATE_NOT_FOUND';
+          throw err;
+        }
+        throw new Error(message);
       },
       60 * 1000
     );
@@ -514,9 +516,13 @@ router.get('/retention-policy/:commodityType', authMiddleware, async (req, res) 
       async () => {
         const result = await fabricService.queryChaincode('GetCurrentRetentionPolicy', [commodityType]);
         if (result.success && result.data) return result.data;
-        const err: any = new Error(result.error || `No active ${commodityType} policy is recorded`);
-        err.code = 'ACTIVE_POLICY_NOT_FOUND';
-        throw err;
+        const message = result.error || `Could not read the active ${commodityType} policy from the ledger`;
+        if (isMissingActiveRetentionPolicy(result.error, commodityType)) {
+          const err: any = new Error(message);
+          err.code = 'ACTIVE_POLICY_NOT_FOUND';
+          throw err;
+        }
+        throw new Error(message);
       },
       60 * 1000
     );

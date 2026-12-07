@@ -16,6 +16,7 @@ if [ -z "${GO_CBC_ROOT:-}" ]; then
   done
   [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
 fi
+. "$GO_CBC_ROOT/scripts/lib/portable.sh"
 set -e
 
 echo "================================================================"
@@ -45,7 +46,7 @@ CHAINCODE_CHECK=$(docker exec peer0.ecta.cecbs.et peer lifecycle chaincode query
   --channelID coffeechannel --name coffee 2>&1 || echo "NOT_DEPLOYED")
 
 if echo "$CHAINCODE_CHECK" | grep -q "Version:"; then
-  VERSION=$(echo "$CHAINCODE_CHECK" | grep -oP 'Version: \K[0-9.]+' || echo "unknown")
+  VERSION=$(portable_chaincode_field "$CHAINCODE_CHECK" Version || echo "unknown")
   echo "✓ Chaincode deployed: Version $VERSION"
 else
   echo "❌ Chaincode not deployed"

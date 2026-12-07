@@ -1,6 +1,6 @@
-# Linux development
+# Linux and macOS development
 
-GoCBC is developed and tested on **Linux** (Ubuntu/Debian cloud agents and bare metal). **Windows** workflows use Git Bash or WSL to run the same bash entry points.
+GoCBC's core startup, chaincode, and test workflows target **Linux and macOS**. Host-administration utilities that depend on nginx, systemd, apt, or Linux process tools remain Linux-specific. **Windows** workflows use Git Bash or WSL2 for Bash scripts; native PowerShell can use the repository dispatcher.
 
 ## Prerequisites
 
@@ -9,24 +9,25 @@ GoCBC is developed and tested on **Linux** (Ubuntu/Debian cloud agents and bare 
 | Docker + Compose | Fabric network (`docker-compose-fabric.yml`) |
 | Node.js 20+ | `api/` and `ui/` |
 | Go 1.21+ | `chaincodes/coffee/` builds |
+| Bash 4+ | macOS ships Bash 3.2; install a current Bash (for example with Homebrew) and ensure `bash` resolves to it |
 | `jq`, `curl`, `openssl` | E2E and readiness scripts |
 
 Optional: PostgreSQL and IPFS on the host if not using Docker-only mode (see `start-all.sh`).
 
 ## Start the stack
 
-From the **repository root** (any clone path):
+From any directory in the checkout, use the Node dispatcher:
 
 ```bash
-chmod +x start-all.sh start-system.sh
-./start-system.sh          # wrapper → start-all.sh
-# or
-./start-all.sh
-bash .cursor/verify-system-ready.sh
-bash test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh
+node scripts/run-script.js start-all.sh
+bash scripts/verify-cross-platform.sh
 ```
 
-Cloud agents: `bash .cursor/cloud-agent-install.sh` then `bash .cursor/cloud-agent-start.sh` (see [development.md](./development.md)).
+Direct Bash invocation also works for entry points that source their own helpers:
+
+```bash
+bash start-all.sh
+```
 
 ## Portable paths
 
@@ -46,15 +47,14 @@ Then use `"${GO_CBC_ROOT}/api"` etc.
 
 In Node, use `path.join(__dirname, …)` relative to the script file.
 
-## Windows parity
+## Windows and PowerShell
 
-| Linux / Git Bash | Windows (optional) |
-|------------------|-------------------|
-| `./start-system.sh` | `scripts\run-*.bat` wrappers calling Git Bash |
-| `bash scripts/upgrade-seq2.sh` | `scripts/run-upgrade-seq2.bat` |
-| `scripts/operations/start-system.sh` | Same as `./start-all.sh` |
+```powershell
+.\scripts\run-script.ps1 start-all.sh
+.\scripts\run-script.ps1 deploy-chaincode.sh
+```
 
-The application **API and UI** are platform-neutral; only shell automation differs.
+The PowerShell launcher uses Git Bash when installed and falls back to WSL2. Command Prompt can use `scripts\run-script.bat start-all.sh`. The application API and UI are platform-neutral; shell utilities still require their documented tools and Bash 4+.
 
 ## Docker group
 
@@ -65,28 +65,23 @@ sudo usermod -aG docker "$USER"
 # new login required
 ```
 
-Readiness uses `sg docker` when available (see `.cursor/verify-system-ready.sh`).
-
 ## Troubleshooting
 
 | Issue | Action |
 |-------|--------|
-| Port 3000/3001 in use | `./start-all.sh` cleans stale processes; or `stop-all.sh` |
+| Port 3000/3001 in use | `node scripts/run-script.js start-all.sh` cleans stale processes; or run `stop-all.sh` |
 | Fabric peers not up | `docker compose -f docker-compose-fabric.yml ps` |
 | Permission on chaincode package | `start-all.sh` fixes ownership where needed |
 | JWT missing | `api/.env` from `api/.env.example`; install script rotates weak secrets |
 
 See [deployment.md](./deployment.md) for nginx and production hosts.
 
-## Confirm both Linux and Windows (Git Bash)
+## Cross-platform checks
 
-After checkout, run:
+Run on Linux, macOS, or Windows with Git Bash/WSL:
 
 ```bash
 bash scripts/verify-cross-platform.sh
-bash .cursor/verify-system-ready.sh   # requires ./start-system.sh first
 ```
 
-**Linux:** `./start-system.sh` at the repo root.
-
-**Windows:** same commands in **Git Bash**, or double-click `scripts\run-*.bat` wrappers (they `cd` to the repo via `%~dp0` — any clone path). Chaincode scripts use `GO_CBC_ROOT` and `gocbc_docker_host_path` for `docker cp` on both platforms.
+The cross-platform verifier syntax-checks tracked Bash scripts and exercises the shared portable helpers and dispatcher. Runtime startup has not been validated on every Linux distribution or macOS release; run it in the target environment before deployment.

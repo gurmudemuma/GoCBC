@@ -4,6 +4,10 @@
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+. "$PROJECT_ROOT/scripts/lib/portable.sh"
+
 CC_NAME="coffee"
 CHANNEL="coffeechannel"
 
@@ -28,8 +32,8 @@ if [ -z "$CURRENT_INFO" ]; then
     info "New deployment: Version $CC_VERSION, Sequence $CC_SEQUENCE"
 else
     # Parse version and sequence from output like "Version: 1.58, Sequence: 4, Endorsement Plugin..."
-    CURRENT_VERSION=$(echo "$CURRENT_INFO" | grep -oP 'Version: \K[0-9.]+')
-    CURRENT_SEQUENCE=$(echo "$CURRENT_INFO" | grep -oP 'Sequence: \K[0-9]+')
+    CURRENT_VERSION=$(portable_chaincode_field "$CURRENT_INFO" Version)
+    CURRENT_SEQUENCE=$(portable_chaincode_field "$CURRENT_INFO" Sequence)
     
     info "Current deployed: Version $CURRENT_VERSION, Sequence $CURRENT_SEQUENCE"
     
@@ -56,8 +60,6 @@ echo ""
 
 # ── Step 1: Distribute Orderer TLS CA ──────────────────────────────
 info "[1/5] Distributing orderer TLS CA certificate..."
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 ORDERER_CA_HOST="$PROJECT_ROOT/blockchain/organizations/ordererOrganizations/cecbs.et/orderers/orderer.cecbs.et/msp/tlscacerts/tlsca.cecbs.et-cert.pem"
 for org in "${ORGS[@]}"; do
   docker exec "peer0.${org}.cecbs.et" mkdir -p /var/hyperledger/orderer-tls 2>/dev/null || true

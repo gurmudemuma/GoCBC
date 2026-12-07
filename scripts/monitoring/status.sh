@@ -7,7 +7,8 @@
 
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$SCRIPT_DIR"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+. "$PROJECT_ROOT/scripts/lib/portable.sh"
 API_DIR="$PROJECT_ROOT/api"
 
 # Ports
@@ -135,8 +136,8 @@ if docker ps 2>/dev/null | grep -q "coffee.*Up\|dev-peer.*coffee"; then
             --channelID coffeechannel --name coffee 2>/dev/null || echo "")
         
         if echo "$CHAINCODE_INFO" | grep -q "Version:"; then
-            VERSION=$(echo "$CHAINCODE_INFO" | grep -oP 'Version: \K[0-9.]+' || echo "unknown")
-            SEQUENCE=$(echo "$CHAINCODE_INFO" | grep -oP 'Sequence: \K[0-9]+' || echo "unknown")
+            VERSION=$(portable_chaincode_field "$CHAINCODE_INFO" Version || echo "unknown")
+            SEQUENCE=$(portable_chaincode_field "$CHAINCODE_INFO" Sequence || echo "unknown")
             printf "    └─ Version:                ${COLOR_GREEN}$VERSION (sequence: $SEQUENCE)${COLOR_RESET}\n"
         fi
     fi

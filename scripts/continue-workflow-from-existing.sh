@@ -5,6 +5,11 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+. "$PROJECT_ROOT/scripts/lib/portable.sh"
+cd "$PROJECT_ROOT"
+
 API_URL="http://localhost:3001/api/v1"
 
 # Color codes
@@ -273,8 +278,8 @@ cat > /tmp/contract-signed.html << 'HTMLEOF'
 HTMLEOF
 
 # Replace placeholders
-sed -i "s/CONTRACT_ID_PLACEHOLDER/$CONTRACT_ID/g" /tmp/contract-signed.html
-sed -i "s/EXPORTER_ID_PLACEHOLDER/$EXPORTER_ID/g" /tmp/contract-signed.html
+portable_sed_in_place "s|CONTRACT_ID_PLACEHOLDER|$CONTRACT_ID|g" /tmp/contract-signed.html
+portable_sed_in_place "s|EXPORTER_ID_PLACEHOLDER|$EXPORTER_ID|g" /tmp/contract-signed.html
 
 # Convert to PDF using wkhtmltopdf if available, otherwise use a simple text-based PDF
 if command -v wkhtmltopdf &> /dev/null; then
@@ -356,9 +361,9 @@ HTMLEOF
 
 # Replace placeholders
 TIMESTAMP=$(date +%s)
-sed -i "s/TIMESTAMP_PLACEHOLDER/$TIMESTAMP/g" /tmp/proforma-invoice.html
-sed -i "s/CONTRACT_ID_PLACEHOLDER/$CONTRACT_ID/g" /tmp/proforma-invoice.html
-sed -i "s/EXPORTER_ID_PLACEHOLDER/$EXPORTER_ID/g" /tmp/proforma-invoice.html
+portable_sed_in_place "s|TIMESTAMP_PLACEHOLDER|$TIMESTAMP|g" /tmp/proforma-invoice.html
+portable_sed_in_place "s|CONTRACT_ID_PLACEHOLDER|$CONTRACT_ID|g" /tmp/proforma-invoice.html
+portable_sed_in_place "s|EXPORTER_ID_PLACEHOLDER|$EXPORTER_ID|g" /tmp/proforma-invoice.html
 
 # Convert to PDF
 if command -v wkhtmltopdf &> /dev/null; then

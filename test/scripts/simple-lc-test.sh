@@ -1,5 +1,9 @@
 #!/bin/bash
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+. "$PROJECT_ROOT/scripts/lib/portable.sh"
+
 API_URL="http://localhost:3001/api/v1"
 
 echo "========================================="
@@ -30,7 +34,7 @@ echo "   Waiting for response (max 120s)..."
 START_TIME=$(date +%s)
 
 # Call approval endpoint
-RESPONSE=$(timeout 120 curl -s -X POST "${API_URL}/banking/lc/${LC_ID}/approve" \
+RESPONSE=$(portable_run_timeout 120 curl -s -X POST "${API_URL}/banking/lc/${LC_ID}/approve" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $BANK_TOKEN" \
   -d '{"notes": "LC approved by issuing bank"}')

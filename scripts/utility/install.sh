@@ -12,7 +12,8 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+. "$SCRIPT_DIR/scripts/lib/portable.sh"
 API_DIR="$SCRIPT_DIR/api"
 UI_DIR="$SCRIPT_DIR/ui"
 BLOCKCHAIN_DIR="$SCRIPT_DIR/blockchain"
@@ -347,7 +348,7 @@ fi
 info "[11] Enabling Fabric connectivity in api/.env..."
 if grep -q "FABRIC_ENABLED=false" "$API_DIR/.env"; then
   # Use sed to flip the flag
-  sed -i 's/FABRIC_ENABLED=false/FABRIC_ENABLED=true/' "$API_DIR/.env"
+  portable_sed_in_place 's/FABRIC_ENABLED=false/FABRIC_ENABLED=true/' "$API_DIR/.env"
   success "FABRIC_ENABLED set to true in api/.env"
 else
   warn "FABRIC_ENABLED was already true or not found — check api/.env manually"

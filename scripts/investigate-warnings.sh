@@ -1,5 +1,9 @@
 #!/bin/bash
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+. "$PROJECT_ROOT/scripts/lib/portable.sh"
+
 echo "=== Investigating LC Approval and Forex Warnings ===" > /tmp/investigate.txt
 echo "" >> /tmp/investigate.txt
 
@@ -26,7 +30,7 @@ echo "" >> /tmp/investigate.txt
 # Test 1: LC Creation
 echo "===== TEST 1: LC CREATION =====" >> /tmp/investigate.txt
 LC_ID="LC-INV-$(date +%s)"
-LC_RESP=$(timeout 15 curl -s -X POST http://localhost:3001/api/v1/banking/lc/request \
+LC_RESP=$(portable_run_timeout 15 curl -s -X POST http://localhost:3001/api/v1/banking/lc/request \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ECTA_TOKEN" \
   -d '{
@@ -36,7 +40,7 @@ LC_RESP=$(timeout 15 curl -s -X POST http://localhost:3001/api/v1/banking/lc/req
     "bankName": "Commercial Bank of Ethiopia",
     "amount": 4250,
     "currency": "USD",
-    "expiryDate": "'$(date -d '+90 days' +%Y-%m-%d)'"
+    "expiryDate": "'$(portable_date_after_days 90)'"
   }' 2>&1)
 
 if [ $? -eq 124 ]; then
@@ -54,7 +58,7 @@ else
     echo "===== TEST 2: LC APPROVAL =====" >> /tmp/investigate.txt
     echo "Approving LC: $LC_ID_RESULT" >> /tmp/investigate.txt
     
-    APPROVE_RESP=$(timeout 15 curl -s -X POST "http://localhost:3001/api/v1/banking/lc/$LC_ID_RESULT/approve" \
+    APPROVE_RESP=$(portable_run_timeout 15 curl -s -X POST "http://localhost:3001/api/v1/banking/lc/$LC_ID_RESULT/approve" \
       -H "Content-Type: application/json" \
       -H "Authorization: Bearer $BANK_TOKEN" \
       -d '{"notes": "LC approved by issuing bank"}' 2>&1)
@@ -82,7 +86,7 @@ echo "===== TEST 3: FOREX CREATION =====" >> /tmp/investigate.txt
 FOREX_ID="FOREX-INV-$(date +%s)"
 echo "Creating Forex: $FOREX_ID" >> /tmp/investigate.txt
 
-FOREX_RESP=$(timeout 15 curl -s -X POST http://localhost:3001/api/v1/forex \
+FOREX_RESP=$(portable_run_timeout 15 curl -s -X POST http://localhost:3001/api/v1/forex \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $BANK_TOKEN" \
   -d '{

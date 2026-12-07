@@ -70,6 +70,7 @@ UI_DIR="$PROJECT_ROOT/ui"
 BLOCKCHAIN_DIR="$PROJECT_ROOT/blockchain"
 CHAINCODE_DIR="$PROJECT_ROOT/chaincodes/coffee"
 SCRIPTS_DIR="$PROJECT_ROOT/scripts"
+. "$SCRIPTS_DIR/lib/portable.sh"
 
 # Port definitions
 API_PORT="${API_PORT:-3001}"
@@ -311,6 +312,27 @@ api_health_is_ready() {
             const health = JSON.parse(fs.readFileSync(0, "utf8"));
             process.exitCode = health.status === "healthy" &&
                 health.services?.database === true ? 0 : 1;
+        } catch {
+            process.exitCode = 1;
+        }
+    '
+}
+
+api_fabric_readiness_response() {
+    curl --noproxy '*' -sS --max-time 10 "http://${API_HOST}:${API_PORT}/ready" 2>/dev/null
+}
+
+api_fabric_is_ready() {
+    local body="${1:-}"
+    [ -n "$body" ] || return 1
+    printf '%s' "$body" | node -e '
+        const fs = require("fs");
+        try {
+            const readiness = JSON.parse(fs.readFileSync(0, "utf8"));
+            process.exitCode = readiness.status === "ready" &&
+                readiness.services?.database === true &&
+                readiness.services?.blockchain === true &&
+                readiness.services?.ordererConfiguration?.ready === true ? 0 : 1;
         } catch {
             process.exitCode = 1;
         }
@@ -647,7 +669,7 @@ check_prerequisites() {
                 NEW_JWT=$(openssl rand -base64 48 | tr -d '\n')
                 # Replace a weak/placeholder line, or append if absent
                 if grep -q "^JWT_SECRET=" "$API_DIR/.env"; then
-                    sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$NEW_JWT|" "$API_DIR/.env"
+                    portable_sed_in_place "s|^JWT_SECRET=.*|JWT_SECRET=$NEW_JWT|" "$API_DIR/.env"
                 else
                     echo "JWT_SECRET=$NEW_JWT" >> "$API_DIR/.env"
                 fi
@@ -690,7 +712,7 @@ check_prerequisites() {
             NEW_REDIS=$(openssl rand -base64 32 | tr -d '\n')
             # Replace a weak/placeholder line, or append if absent
             if grep -q "^REDIS_PASSWORD=" "$PROJECT_ROOT/.env" 2>/dev/null; then
-                sed -i "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$NEW_REDIS|" "$PROJECT_ROOT/.env"
+                portable_sed_in_place "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$NEW_REDIS|" "$PROJECT_ROOT/.env"
             else
                 echo "REDIS_PASSWORD=$NEW_REDIS" >> "$PROJECT_ROOT/.env"
             fi
@@ -703,6 +725,50 @@ check_prerequisites() {
         fi
     fi
     export REDIS_PASSWORD="$REDIS_VALUE"
+
+    # Fabric peers, CouchDB, and the Compose-managed API must share the same
+    # CouchDB admin password. Compose reads the root .env for interpolation,
+    # while existing installations may already have it in an API env file.
+    COUCHDB_VALUE="${COUCHDB_PASSWORD:-}"
+    COUCHDB_VALUE_FROM_API_ENV=false
+    if [ -z "$COUCHDB_VALUE" ] && [ -f "$PROJECT_ROOT/.env" ]; then
+        COUCHDB_VALUE=$(grep "^COUCHDB_PASSWORD=" "$PROJECT_ROOT/.env" 2>/dev/null | cut -d'=' -f2- | tr -d '"' | tr -d "'" | tr -d ' ')
+    fi
+    if [ -z "$COUCHDB_VALUE" ]; then
+        for _couchdb_file in "$API_DIR/.env.blockchain.fixed" "$API_DIR/.env.blockchain" "$API_DIR/.env"; do
+            if [ -f "$_couchdb_file" ]; then
+                COUCHDB_VALUE=$(grep "^COUCHDB_PASSWORD=" "$_couchdb_file" 2>/dev/null | cut -d'=' -f2- | tr -d '"' | tr -d "'" | tr -d ' ')
+                if [ -n "$COUCHDB_VALUE" ]; then
+                    COUCHDB_VALUE_FROM_API_ENV=true
+                    break
+                fi
+            fi
+        done
+    fi
+    if [ -z "$COUCHDB_VALUE" ]; then
+        if command -v openssl &> /dev/null; then
+            COUCHDB_VALUE=$(openssl rand -hex 32)
+            if grep -q "^COUCHDB_PASSWORD=" "$PROJECT_ROOT/.env" 2>/dev/null; then
+                portable_sed_in_place "s|^COUCHDB_PASSWORD=.*|COUCHDB_PASSWORD=$COUCHDB_VALUE|" "$PROJECT_ROOT/.env"
+            else
+                echo "COUCHDB_PASSWORD=$COUCHDB_VALUE" >> "$PROJECT_ROOT/.env"
+            fi
+            write_success "Generated a fresh COUCHDB_PASSWORD in .env (gitignored, never committed)"
+        else
+            write_error "COUCHDB_PASSWORD is missing and openssl is not available to generate one"
+            write_info "Set a random COUCHDB_PASSWORD in $PROJECT_ROOT/.env (openssl rand -hex 32)"
+            all_good=false
+        fi
+    elif [ "$COUCHDB_VALUE_FROM_API_ENV" = true ]; then
+        # Compose's .env lookup is needed for manual compose commands after
+        # this script exits; the exported variable only covers this process.
+        if grep -q "^COUCHDB_PASSWORD=" "$PROJECT_ROOT/.env" 2>/dev/null; then
+            portable_sed_in_place "/^COUCHDB_PASSWORD=/d" "$PROJECT_ROOT/.env"
+        fi
+        printf '%s\n' "COUCHDB_PASSWORD=$COUCHDB_VALUE" >> "$PROJECT_ROOT/.env"
+        write_info "Persisted the existing CouchDB password to the ignored root .env for Compose commands"
+    fi
+    export COUCHDB_PASSWORD="$COUCHDB_VALUE"
 
     # The compose API loads Fabric connection settings from this file.
     # It is gitignored (untracked since the secrets cleanup), so a pull /
@@ -1077,8 +1143,10 @@ start_blockchain_network() {
 
         # Host-managed API (Cloud Agent / local dev): do not keep the bind-mounted
         # cecbs-api container — it conflicts with host node_modules and breaks migrations.
-        if [ "${CECBS_PREFER_HOST_API:-}" = "1" ] || [ "${CECBS_PREFER_HOST_API:-}" = "true" ]; then
-            write_info "CECBS_PREFER_HOST_API enabled — using host API; stopping cecbs-api container"
+        if [ "${CECBS_PREFER_HOST_API:-}" = "1" ] || \
+            [ "${CECBS_PREFER_HOST_API:-}" = "true" ] || \
+            [ "$API_ALREADY_RUNNING" = true ]; then
+            write_info "Using the host API; stopping cecbs-api container"
             docker stop cecbs-api 2>/dev/null || true
             docker rm -f cecbs-api 2>/dev/null || true
         fi
@@ -1568,8 +1636,8 @@ initialize_chaincode() {
         --channelID coffeechannel --name coffee 2>/dev/null || echo "NOT_FOUND")
 
     if echo "$CHAINCODE_CHECK" | grep -q "Version:"; then
-        CURRENT_VERSION=$(echo "$CHAINCODE_CHECK" | grep -oP 'Version: \K[0-9.]+' || echo "unknown")
-        CURRENT_SEQUENCE=$(echo "$CHAINCODE_CHECK" | grep -oP 'Sequence: \K[0-9]+' || echo "unknown")
+        CURRENT_VERSION=$(portable_chaincode_field "$CHAINCODE_CHECK" Version || echo "unknown")
+        CURRENT_SEQUENCE=$(portable_chaincode_field "$CHAINCODE_CHECK" Sequence || echo "unknown")
         write_success "Chaincode committed on coffeechannel:"
         echo "  • Name: coffee"
         echo "  • Version: $CURRENT_VERSION"
@@ -1635,8 +1703,8 @@ test_chaincode_basic() {
     write_error "Chaincode query failed after $max_attempts attempts (~90s) — the chaincode server is not serving the committed version"
     log_verbose "Last error: $QUERY_RESULT"
     COMMITTED_INFO=$(docker exec peer0.ecta.cecbs.et peer lifecycle chaincode querycommitted --channelID coffeechannel --name coffee 2>&1 || echo "")
-    COMMITTED_VERSION=$(echo "$COMMITTED_INFO" | grep -oP 'Version: \K[0-9.]+' || echo "unknown")
-    COMMITTED_SEQUENCE=$(echo "$COMMITTED_INFO" | grep -oP 'Sequence: \K[0-9]+' || echo "unknown")
+    COMMITTED_VERSION=$(portable_chaincode_field "$COMMITTED_INFO" Version || echo "unknown")
+    COMMITTED_SEQUENCE=$(portable_chaincode_field "$COMMITTED_INFO" Sequence || echo "unknown")
     # Expected package ID: recompute it from the package tar the deploy
     # just built (newest coffee_*.tar.gz in chaincodes/coffee — the deploy
     # rewrites it on every run, so it is the current package). Do NOT grep
@@ -1649,7 +1717,7 @@ test_chaincode_basic() {
     EXPECTED_ID=""
     PKG_TAR=$(ls -t "$PROJECT_ROOT/chaincodes/coffee"/coffee_*.tar.gz 2>/dev/null | head -1)
     if [ -n "$PKG_TAR" ] && docker cp "$PKG_TAR" peer0.ecta.cecbs.et:/tmp/diag-package.tar.gz 2>/dev/null; then
-        EXPECTED_ID=$(docker exec peer0.ecta.cecbs.et peer lifecycle chaincode calculatepackageid /tmp/diag-package.tar.gz 2>/dev/null | grep -oP 'coffee_[^ ]+' | head -1)
+        EXPECTED_ID=$(docker exec peer0.ecta.cecbs.et peer lifecycle chaincode calculatepackageid /tmp/diag-package.tar.gz 2>/dev/null | portable_package_id)
     fi
     SERVER_ID=$(docker inspect coffee-chaincode --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep '^CORE_CHAINCODE_ID_NAME=' | cut -d= -f2-)
     [ -z "$SERVER_ID" ] && SERVER_ID=$(docker exec coffee-chaincode printenv CORE_CHAINCODE_ID_NAME 2>/dev/null || echo "unknown")
@@ -2045,7 +2113,7 @@ run_health_checks() {
     # body containing "status" as a success, so a degraded API passed.
     write_step "Testing API health endpoint..."
     API_HEALTH=$(api_health_response)
-    if echo "$API_HEALTH" | jq -e '.status == "healthy"' &>/dev/null 2>&1; then
+    if api_health_is_ready "$API_HEALTH"; then
         write_success "API is healthy"
     elif echo "$API_HEALTH" | grep -q '"status"'; then
         write_warning "API is responding but NOT healthy: $API_HEALTH"
@@ -2212,24 +2280,24 @@ EOF
 
 initialize_nbe_data() {
     write_header "Phase 7: Initializing NBE Exchange Rate & Retention Policy"
-    local api_health
+    local api_readiness
 
     # NBE data initialization requires the API to be running
     echo ""
     
-    write_step "Checking if API is available..."
-    api_health=$(api_health_response)
-    if ! api_health_is_ready "$api_health"; then
-        if [ -n "$api_health" ]; then
+    write_step "Checking if API and Fabric are ready..."
+    api_readiness=$(api_fabric_readiness_response)
+    if ! api_fabric_is_ready "$api_readiness"; then
+        if [ -n "$api_readiness" ]; then
             NBE_STATUS="api-not-healthy"
-            write_warning "API is responding at http://${API_HOST}:${API_PORT}, but its health check is not ready: $api_health"
-            write_info "NBE data initialization is skipped until the API and database are healthy"
+            write_warning "API is responding at http://${API_HOST}:${API_PORT}, but Fabric readiness is not ready: $api_readiness"
+            write_info "NBE data initialization is skipped until the ledger and orderer are ready"
         else
             NBE_STATUS="api-not-running"
-            write_warning "No API response at http://${API_HOST}:${API_PORT}/health"
-            write_info "NBE data initialization is skipped because the API endpoint is unreachable"
+            write_warning "No readiness response at http://${API_HOST}:${API_PORT}/ready"
+            write_info "NBE data initialization is skipped because the API readiness endpoint is unreachable"
         fi
-        write_info "Once the API is healthy, run: bash scripts/set-nbe-initial-data.sh"
+        write_info "Once API/Fabric readiness passes, run: bash scripts/set-nbe-initial-data.sh"
         return 0
     fi
 
@@ -2483,7 +2551,7 @@ show_manual_startup_instructions() {
 
     local current_api_health
     current_api_health=$(api_health_response)
-    if printf '%s' "$current_api_health" | jq -e '.status == "healthy" and .services.database == true' >/dev/null 2>&1; then
+    if api_health_is_ready "$current_api_health"; then
         API_STARTED=true
         API_RESPONDING=true
     elif [ -n "$current_api_health" ]; then
@@ -2600,10 +2668,10 @@ show_manual_startup_instructions() {
 
     # Show what version was deployed
     if [ "$SKIP_BLOCKCHAIN" = false ] && [ "$CHAINCODE_DEPLOYED" = true ]; then
-        DEPLOYED_VERSION=$(docker exec peer0.ecta.cecbs.et peer lifecycle chaincode querycommitted \
-            --channelID coffeechannel --name coffee 2>/dev/null | grep -oP 'Version: \K[0-9.]+' || echo "unknown")
-        DEPLOYED_SEQUENCE=$(docker exec peer0.ecta.cecbs.et peer lifecycle chaincode querycommitted \
-            --channelID coffeechannel --name coffee 2>/dev/null | grep -oP 'Sequence: \K[0-9]+' || echo "unknown")
+        DEPLOYED_QUERY=$(docker exec peer0.ecta.cecbs.et peer lifecycle chaincode querycommitted \
+            --channelID coffeechannel --name coffee 2>/dev/null || echo "")
+        DEPLOYED_VERSION=$(portable_chaincode_field "$DEPLOYED_QUERY" Version || echo "unknown")
+        DEPLOYED_SEQUENCE=$(portable_chaincode_field "$DEPLOYED_QUERY" Sequence || echo "unknown")
         write_info "📦 Chaincode deployed: coffee v${DEPLOYED_VERSION} (sequence ${DEPLOYED_SEQUENCE})"
         write_info "   └─ deploy-chaincode.sh checks the source marker before preserving the current definition"
         echo ""

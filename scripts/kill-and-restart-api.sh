@@ -13,11 +13,22 @@ if [ -z "${GO_CBC_ROOT:-}" ]; then
   done
   [ -n "${GO_CBC_ROOT:-}" ] || { echo "GoCBC: repository root not found" >&2; exit 1; }
 fi
+if ! command -v lsof >/dev/null 2>&1; then
+  echo "lsof is required to safely restart the API by port on this host." >&2
+  exit 1
+fi
 echo "=== Complete API Restart ===" > /tmp/api-complete-restart.txt
 
 # Kill by port
 echo "1. Killing process on port 3001..." >> /tmp/api-complete-restart.txt
-lsof -ti:3001 | xargs -r kill -9 2>&1 >> /tmp/api-complete-restart.txt
+PORT_PIDS=$(lsof -ti:3001 2>/dev/null || true)
+if [ -n "$PORT_PIDS" ]; then
+  while IFS= read -r pid; do
+    [ -z "$pid" ] || kill -9 "$pid" 2>&1 >> /tmp/api-complete-restart.txt || true
+  done <<EOF
+$PORT_PIDS
+EOF
+fi
 sleep 2
 
 # Kill by process name

@@ -1,18 +1,10 @@
 @echo off
-SETLOCAL
-SET "REPO=%~dp0.."
-cd /d "%REPO%"
-SET MSYS_NO_PATHCONV=1
-SET MSYS2_ARG_CONV_EXCL=*
-where bash >nul 2>&1
-if %ERRORLEVEL% NEQ 0 (
-  if exist "C:\Program Files\Git\bin\bash.exe" (
-    "C:\Program Files\Git\bin\bash.exe" -lc "bash scripts/upgrade-seq2.sh" > "%REPO%scripts\upgrade-seq2-out.txt" 2>&1
-  ) else (
-    echo Git Bash not found. Install Git for Windows or run: bash scripts/upgrade-seq2.sh
-    exit /b 1
-  )
+setlocal
+node "%~dp0run-script.js" "scripts\upgrade-seq2.sh" %* > "%~dp0upgrade-seq2-out.txt" 2>&1
+set "EXIT_CODE=%ERRORLEVEL%"
+if "%EXIT_CODE%"=="0" (
+  echo Done. Output in %~dp0upgrade-seq2-out.txt
 ) else (
-  bash -lc "bash scripts/upgrade-seq2.sh" > "%REPO%scripts\upgrade-seq2-out.txt" 2>&1
+  echo Upgrade script failed with exit code %EXIT_CODE%. See %~dp0upgrade-seq2-out.txt
 )
-echo Done. Output in %REPO%scripts\upgrade-seq2-out.txt
+exit /b %EXIT_CODE%

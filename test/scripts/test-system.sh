@@ -5,6 +5,11 @@
 # Comprehensive testing of all system components
 ################################################################################
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+. "$PROJECT_ROOT/scripts/lib/portable.sh"
+cd "$PROJECT_ROOT"
+
 # Colors
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -168,7 +173,7 @@ if command -v docker &> /dev/null; then
         --channelID coffeechannel --name coffee 2>&1 || echo "FAILED")
     
     if echo "$CHAINCODE_RESULT" | grep -q "Version:"; then
-        VERSION=$(echo "$CHAINCODE_RESULT" | grep -oP 'Version: \K[0-9.]+' || echo "unknown")
+        VERSION=$(portable_chaincode_field "$CHAINCODE_RESULT" Version || echo "unknown")
         echo -e "  ${GREEN}✓ PASSED${NC} (Version: $VERSION)"
         ((PASSED++))
     else

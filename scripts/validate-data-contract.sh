@@ -53,7 +53,7 @@ for field in "${!FIELD_CHECKS[@]}"; do
     fi
     
     # Extract expected API field name
-    api_field=$(echo "${FIELD_CHECKS[$field]}" | grep -oP 'API:\K[^|]+')
+    api_field=$(printf '%s\n' "${FIELD_CHECKS[$field]}" | sed -nE 's/.*API:([^|]+).*/\1/p')
     
     # Check if API uses this field (check in services)
     if grep -r "$api_field" "$PROJECT_ROOT/api/src/services" > /dev/null 2>&1; then
@@ -63,7 +63,7 @@ for field in "${!FIELD_CHECKS[@]}"; do
     fi
     
     # Extract expected Frontend field name
-    frontend_field=$(echo "${FIELD_CHECKS[$field]}" | grep -oP 'Frontend:\K[^|]+')
+    frontend_field=$(printf '%s\n' "${FIELD_CHECKS[$field]}" | sed -nE 's/.*Frontend:([^|]+).*/\1/p')
     
     # Check if Frontend uses this field
     if grep -r "$frontend_field" "$PROJECT_ROOT/ui/src/components/portals" > /dev/null 2>&1; then

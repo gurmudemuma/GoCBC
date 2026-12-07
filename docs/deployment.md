@@ -5,11 +5,12 @@ Production layout for CECBS: **Next.js UI (3000)**, **Node API (3001)**, **IPFS 
 ## Local and demo stack
 
 ```bash
-./start-all.sh
-bash .cursor/verify-system-ready.sh
+node scripts/run-script.js start-all.sh
+bash scripts/verify-cross-platform.sh
 ```
 
 `start-all.sh` brings up Fabric (when configured), database migrations, API, UI, and supporting services. Environment variables are documented in `api/.env.example` and `docs/development.md`.
+The dispatcher supports Linux/macOS Bash and Windows Git Bash/WSL2; native PowerShell can invoke it with `.\scripts\run-script.ps1 start-all.sh`.
 
 ## Docker / Fabric
 
@@ -94,5 +95,5 @@ curl -sS http://localhost/api/v1/health
 1. Secrets in `api/.env` only; rotate JWT and DB credentials.
 2. TLS on nginx for external users.
 3. Restrict IPFS admin API to localhost; expose only the gateway paths you need.
-4. Run `bash test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh` against the target environment after deploy.
+4. Run `bash test/e2e/complete-e2e-test.sh` against the target environment after deploy.
 5. Swagger at `/api-docs` should be disabled or protected if exposed publicly.
