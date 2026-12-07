@@ -1523,7 +1523,7 @@ router.post('/:contractID/approve',
       const userRole = String(user?.role || '').toUpperCase();
 
       // Only ECTA or ADMIN can approve sales contracts for export compliance
-      if (userOrg !== 'ECTAMSP' && userRole !== 'ECTA' && userRole !== 'ADMIN') {
+      if (userOrg !== 'ECTAMSP' && userRole !== 'ECTA' && userRole !== 'ECTA_APPROVER' && userRole !== 'ADMIN') {
         logger.warn(`Unauthorized sales contract approval attempt by ${user?.org || 'UNKNOWN'}/${userRole}: ${contractID}`);
         return res.status(403).json({
           success: false,
