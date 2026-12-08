@@ -6,13 +6,25 @@ import { authMiddleware } from '../middleware/auth';
 import { body, param, query } from 'express-validator';
 import { validateRequest } from '../middleware/validation';
 import { logger } from '../utils/logger';
-import CryptoUserService, { FabricCaUnavailableError } from '../services/cryptoUserService';
+import CryptoUserService, {
+  FabricCaConfigurationError,
+  FabricCaUnavailableError,
+} from '../services/cryptoUserService';
 import { DatabaseService } from '../services/databaseService';
 import FabricService from '../services/fabricService';
 
 const router = Router();
 const cryptoService = CryptoUserService.getInstance();
 const db = DatabaseService.getInstance();
+const getIdentityProvenance = (enrollmentId: string) => {
+  if (enrollmentId.startsWith('cecbs-user-')) {
+    return { credentialType: 'FABRIC_CA_X509', fabricMspMembership: 'CA_ISSUED' };
+  }
+  if (enrollmentId.startsWith('cecbs-local-user-')) {
+    return { credentialType: 'LOCAL_MSP_X509', fabricMspMembership: 'LOCAL_MSP_TRUSTED' };
+  }
+  return { credentialType: 'LEGACY_APPLICATION_SIGNING_KEY', fabricMspMembership: 'UNVERIFIED' };
+};
 
 // ============================================================================
 // APPLICATION SIGNING RECORDS AND FABRIC CA LIFECYCLE
@@ -133,7 +145,8 @@ router.post('/enroll',
 
     } catch (error) {
       logger.error('Error enrolling user:', error);
-      const caUnavailable = error instanceof FabricCaUnavailableError;
+      const caUnavailable = error instanceof FabricCaUnavailableError ||
+        error instanceof FabricCaConfigurationError;
       res.status(caUnavailable ? 503 : 500).json({
         success: false,
         error: {
@@ -203,8 +216,7 @@ router.get('/:userId/identity',
           createdAt: identity.createdAt,
           expiresAt: identity.expiresAt,
           status: identity.status,
-          credentialType: identity.enrollmentId.startsWith('cecbs-user-') ? 'FABRIC_CA_X509' : 'LEGACY_APPLICATION_SIGNING_KEY',
-          fabricMspMembership: identity.enrollmentId.startsWith('cecbs-user-') ? 'CA_ISSUED' : 'UNVERIFIED',
+          ...getIdentityProvenance(identity.enrollmentId),
           ledgerRecorded: false,
           revokedAt: identity.revokedAt,
           revocationStatus: identity.revocationStatus,
@@ -268,8 +280,7 @@ router.get('/identities',
         revocationStatus: id.revocationStatus,
         crlGeneratedAt: id.crlGeneratedAt,
         crlHash: id.crlHash,
-        credentialType: id.enrollmentId.startsWith('cecbs-user-') ? 'FABRIC_CA_X509' : 'LEGACY_APPLICATION_SIGNING_KEY',
-        fabricMspMembership: id.enrollmentId.startsWith('cecbs-user-') ? 'CA_ISSUED' : 'UNVERIFIED',
+        ...getIdentityProvenance(id.enrollmentId),
         ledgerRecorded: false,
       }));
 
@@ -381,7 +392,8 @@ router.post('/:userId/revoke',
 
     } catch (error) {
       logger.error('Error revoking blockchain identity:', error);
-      const caUnavailable = error instanceof FabricCaUnavailableError;
+      const caUnavailable = error instanceof FabricCaUnavailableError ||
+        error instanceof FabricCaConfigurationError;
       res.status(caUnavailable ? 503 : 500).json({
         success: false,
         error: {
@@ -478,7 +490,8 @@ router.post('/:userId/renew-certificate',
 
     } catch (error) {
       logger.error('Error renewing certificate:', error);
-      const caUnavailable = error instanceof FabricCaUnavailableError;
+      const caUnavailable = error instanceof FabricCaUnavailableError ||
+        error instanceof FabricCaConfigurationError;
       res.status(caUnavailable ? 503 : 500).json({
         success: false,
         error: {

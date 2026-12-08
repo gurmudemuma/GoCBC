@@ -8,6 +8,19 @@
 set -e
 
 API_BASE="http://localhost:3001/api/v1"
+COOKIE_DIR=$(mktemp -d)
+ADMIN_COOKIE_FILE="$COOKIE_DIR/admin.txt"
+ECTA_COOKIE_FILE="$COOKIE_DIR/ecta.txt"
+BANK_COOKIE_FILE="$COOKIE_DIR/bank.txt"
+NBE_COOKIE_FILE="$COOKIE_DIR/nbe.txt"
+APPLICANT_COOKIE_FILE="$COOKIE_DIR/applicant.txt"
+TEST_DOCUMENT_FILE="$COOKIE_DIR/workflow-document.txt"
+
+cleanup_test_cookies() {
+    rm -f "$ADMIN_COOKIE_FILE" "$ECTA_COOKIE_FILE" "$BANK_COOKIE_FILE" "$NBE_COOKIE_FILE" "$APPLICANT_COOKIE_FILE" "$TEST_DOCUMENT_FILE"
+    rmdir "$COOKIE_DIR"
+}
+trap cleanup_test_cookies EXIT
 
 # Colors
 RED='\033[0;31m'
@@ -81,13 +94,18 @@ fi
 print_header "TEST 2: Authentication Workflow"
 
 print_test "Admin user login"
-LOGIN_RESPONSE=$(curl -s -X POST "$API_BASE/auth/login" \
+LOGIN_RESPONSE=$(curl -s -c "$ADMIN_COOKIE_FILE" -X POST "$API_BASE/auth/login" \
   -H "Content-Type: application/json" \
   -d '{"username":"admin","password":"admin123"}' 2>/dev/null)
 
 if echo "$LOGIN_RESPONSE" | grep -q '"token"'; then
     ADMIN_TOKEN=$(echo "$LOGIN_RESPONSE" | grep -o '"token":"[^"]*' | cut -d'"' -f4)
     print_pass "Admin login successful (token received)"
+    AUTH_HEADER="-H \"Authorization: Bearer $ADMIN_TOKEN\""
+elif echo "$LOGIN_RESPONSE" | grep -q '"cookieAuth":true'; then
+    print_pass "Admin login successful (Cookie Auth enabled)"
+    AUTH_HEADER="-b cookies.txt"
+    ADMIN_TOKEN="COOKIE_AUTH"
 else
     print_fail "Admin login failed"
     echo "$LOGIN_RESPONSE" | head -5
@@ -96,20 +114,75 @@ else
     exit 1
 fi
 
+if [ "$ADMIN_TOKEN" != "COOKIE_AUTH" ]; then
+    AUTH_ARGS=(-H "Authorization: Bearer $ADMIN_TOKEN")
+else
+    AUTH_ARGS=(-b "$ADMIN_COOKIE_FILE")
+fi
+
 print_test "ECTA user login"
-ECTA_LOGIN_RESPONSE=$(curl -s -X POST "$API_BASE/auth/login" \
+ECTA_LOGIN_RESPONSE=$(curl -s -c "$ECTA_COOKIE_FILE" -X POST "$API_BASE/auth/login" \
   -H "Content-Type: application/json" \
   -d '{"username":"ecta_admin","password":"password123"}' 2>/dev/null)
 
-if echo "$ECTA_LOGIN_RESPONSE" | grep -q '"token"'; then
+if echo "$ECTA_LOGIN_RESPONSE" | grep -qE '"token"|"cookieAuth":true'; then
     ECTA_TOKEN=$(echo "$ECTA_LOGIN_RESPONSE" | grep -o '"token":"[^"]*' | cut -d'"' -f4)
-    print_pass "ECTA login successful (token received)"
+    print_pass "ECTA login successful"
+    if [ -n "$ECTA_TOKEN" ] && [ "$ECTA_TOKEN" != "null" ]; then
+        ECTA_AUTH_HEADER="-H \"Authorization: Bearer $ECTA_TOKEN\""
+    else
+        ECTA_AUTH_HEADER="-b ecta_cookies.txt"
+    fi
 else
     print_fail "ECTA login failed"
     echo "$ECTA_LOGIN_RESPONSE" | head -5
     echo ""
     echo "Warning: ECTA user not available - contract approval may fail"
-    ECTA_TOKEN="$ADMIN_TOKEN"
+    ECTA_AUTH_ARGS=("${AUTH_ARGS[@]}")
+fi
+
+# Ensure curl receives authentication as separate arguments; quotes stored in
+# a scalar header string are not interpreted during unquoted expansion.
+if [ -n "$ECTA_TOKEN" ] && [ "$ECTA_TOKEN" != "null" ]; then
+    ECTA_AUTH_ARGS=(-H "Authorization: Bearer $ECTA_TOKEN")
+else
+    ECTA_AUTH_ARGS=(-b "$ECTA_COOKIE_FILE")
+fi
+
+print_test "Bank approver login"
+BANK_LOGIN_RESPONSE=$(curl -s -c "$BANK_COOKIE_FILE" -X POST "$API_BASE/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"bank_admin","password":"password123"}' 2>/dev/null)
+if echo "$BANK_LOGIN_RESPONSE" | grep -qE '"token"|"cookieAuth":true'; then
+    BANK_TOKEN=$(echo "$BANK_LOGIN_RESPONSE" | grep -o '"token":"[^"]*' | cut -d'"' -f4)
+    if [ -n "$BANK_TOKEN" ] && [ "$BANK_TOKEN" != "null" ]; then
+        BANK_AUTH_ARGS=(-H "Authorization: Bearer $BANK_TOKEN")
+    else
+        BANK_AUTH_ARGS=(-b "$BANK_COOKIE_FILE")
+    fi
+    print_pass "Bank approver login successful"
+else
+    print_fail "Bank approver login failed"
+    echo "$BANK_LOGIN_RESPONSE" | head -5
+    BANK_AUTH_ARGS=()
+fi
+
+print_test "NBE approver login"
+NBE_LOGIN_RESPONSE=$(curl -s -c "$NBE_COOKIE_FILE" -X POST "$API_BASE/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"nbe_admin","password":"password123"}' 2>/dev/null)
+if echo "$NBE_LOGIN_RESPONSE" | grep -qE '"token"|"cookieAuth":true'; then
+    NBE_TOKEN=$(echo "$NBE_LOGIN_RESPONSE" | grep -o '"token":"[^"]*' | cut -d'"' -f4)
+    if [ -n "$NBE_TOKEN" ] && [ "$NBE_TOKEN" != "null" ]; then
+        NBE_AUTH_ARGS=(-H "Authorization: Bearer $NBE_TOKEN")
+    else
+        NBE_AUTH_ARGS=(-b "$NBE_COOKIE_FILE")
+    fi
+    print_pass "NBE approver login successful"
+else
+    print_fail "NBE approver login failed"
+    echo "$NBE_LOGIN_RESPONSE" | head -5
+    NBE_AUTH_ARGS=()
 fi
 
 # ============================================================================
@@ -118,6 +191,10 @@ fi
 print_header "TEST 3: Exporter Registration Workflow"
 
 TIMESTAMP=$(date +%s)
+# Use last 10 digits for TIN to comply with validation
+TIN_NUMBER=$(echo "$TIMESTAMP" | tail -c 11)
+# Use a shorter timestamp for phone to keep it within 15 digits
+PHONE_SUFFIX=$(echo "$TIMESTAMP" | tail -c 7)
 APP_ID="APP-TEST-$TIMESTAMP"
 EXPORTER_ID="EXP-TEST-$TIMESTAMP"
 
@@ -126,9 +203,9 @@ APP_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications" \
   -H "Content-Type: application/json" \
   -d "{
     \"companyName\": \"Test Exporter $TIMESTAMP\",
-    \"tinNumber\": \"TIN$TIMESTAMP\",
+    \"tinNumber\": \"$TIN_NUMBER\",
     \"email\": \"test$TIMESTAMP@example.com\",
-    \"phone\": \"+251911$TIMESTAMP\",
+    \"phone\": \"+251911$PHONE_SUFFIX\",
     \"address\": \"Addis Ababa\",
     \"city\": \"Addis Ababa\",
     \"businessType\": \"Coffee Exporter\",
@@ -136,7 +213,8 @@ APP_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications" \
     \"businessLicenseNumber\": \"BL$TIMESTAMP\",
     \"capitalRequirement\": \"25000000\",
     \"professionalTaster\": true,
-    \"contactPerson\": \"Test Manager\"
+    \"contactPerson\": \"Test Manager\",
+    \"bankAccountNumber\": \"1000123456789\"
   }" 2>/dev/null)
 
 if echo "$APP_RESPONSE" | grep -qE "applicationId|application_id|success.*true"; then
@@ -150,17 +228,38 @@ if echo "$APP_RESPONSE" | grep -qE "applicationId|application_id|success.*true";
     
     if [ -n "$APPLICATION_ID" ]; then
         print_info "Application ID: $APPLICATION_ID"
+
+        APPLICANT_USERNAME=$(echo "$APP_RESPONSE" | jq -r '.data.credentials.username // empty')
+        APPLICANT_PASSWORD=$(echo "$APP_RESPONSE" | jq -r '.data.credentials.tempPassword // empty')
+        APPLICANT_LOGIN_RESPONSE=$(curl -s -c "$APPLICANT_COOKIE_FILE" -X POST "$API_BASE/auth/login" \
+          -H "Content-Type: application/json" \
+          -d "$(jq -n --arg username "$APPLICANT_USERNAME" --arg password "$APPLICANT_PASSWORD" '{username:$username,password:$password}')" 2>/dev/null)
+        if echo "$APPLICANT_LOGIN_RESPONSE" | grep -qE '"token"|"cookieAuth":true'; then
+            APPLICANT_TOKEN=$(echo "$APPLICANT_LOGIN_RESPONSE" | grep -o '"token":"[^"]*' | cut -d'"' -f4)
+            if [ -n "$APPLICANT_TOKEN" ] && [ "$APPLICANT_TOKEN" != "null" ]; then
+                APPLICANT_AUTH_ARGS=(-H "Authorization: Bearer $APPLICANT_TOKEN")
+            else
+                APPLICANT_AUTH_ARGS=(-b "$APPLICANT_COOKIE_FILE")
+            fi
+            print_pass "Applicant document-submission login successful"
+        else
+            APPLICANT_AUTH_ARGS=()
+            print_fail "Applicant document-submission login failed"
+            echo "$APPLICANT_LOGIN_RESPONSE" | head -5
+        fi
         
         # Approve the application
         print_test "Approving exporter application"
         FUTURE_DATE=$(date -d "+1 year" +%Y-%m-%d 2>/dev/null || date -v +1y +%Y-%m-%d 2>/dev/null || echo "2027-12-31")
         APPROVE_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications/$APPLICATION_ID/approve" \
-          -H "Authorization: Bearer $ADMIN_TOKEN" \
+          "${AUTH_ARGS[@]}" \
           -H "Content-Type: application/json" \
           -d "{
             \"exporterId\": \"$EXPORTER_ID\",
             \"ectaLicenseNumber\": \"LIC_$TIMESTAMP\",
-            \"licenseExpiryDate\": \"$FUTURE_DATE\"
+            \"licenseExpiryDate\": \"$FUTURE_DATE\",
+            \"bankName\": \"Commercial Bank of Ethiopia\",
+            \"bankBranch\": \"Addis Ababa Branch\"
           }" 2>/dev/null)
         
         if echo "$APPROVE_RESPONSE" | grep -qE "success.*true|approved|exporterId"; then
@@ -185,7 +284,7 @@ CONTRACT_ID="CONTRACT-TEST-$TIMESTAMP"
 
 print_test "Create export contract"
 CONTRACT_RESPONSE=$(curl -s -X POST "$API_BASE/contracts" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  "${AUTH_ARGS[@]}" \
   -H "Content-Type: application/json" \
   -d "{
     \"contractID\": \"$CONTRACT_ID\",
@@ -202,16 +301,41 @@ CONTRACT_RESPONSE=$(curl -s -X POST "$API_BASE/contracts" \
     \"currency\": \"USD\",
     \"deliveryDate\": \"2026-12-31\",
     \"icoNumber\": \"ICO-$TIMESTAMP\",
-    \"eudrRequired\": false
+    \"eudrRequired\": false,
+    \"paymentMethod\": \"LC\"
   }" 2>/dev/null)
 
 if echo "$CONTRACT_RESPONSE" | grep -qE "contractID|contract_id|success.*true|CONTRACT-TEST"; then
     print_pass "Contract created"
+
+    print_test "Register LC approval and issuance documents"
+    DOCS_REGISTERED=0
+    for DOCUMENT_TYPE in CONTRACT_SIGNED PROFORMA_INVOICE CERTIFICATE_OF_ORIGIN PURCHASE_ORDER QUALITY_CERTIFICATE EXPORTER_LICENSE CONTRACT_APPROVAL; do
+        DOCUMENT_ID="DOC-TEST-$TIMESTAMP-$DOCUMENT_TYPE"
+        printf 'Workflow test document: %s (%s)\n' "$DOCUMENT_TYPE" "$TIMESTAMP" > "$TEST_DOCUMENT_FILE"
+        DOCUMENT_RESPONSE=$(curl -s -X POST "$API_BASE/documents/upload" \
+          "${APPLICANT_AUTH_ARGS[@]}" \
+          -F "file=@$TEST_DOCUMENT_FILE;filename=$DOCUMENT_ID.pdf" \
+          -F "entityType=CONTRACT" \
+          -F "entityId=$CONTRACT_ID" \
+          -F "documentType=$DOCUMENT_TYPE" \
+          -F "fileName=$DOCUMENT_ID.pdf" 2>/dev/null)
+        if echo "$DOCUMENT_RESPONSE" | grep -q '"success":true'; then
+            DOCS_REGISTERED=$((DOCS_REGISTERED + 1))
+        else
+            echo "$DOCUMENT_TYPE registration failed: $(echo "$DOCUMENT_RESPONSE" | head -1)"
+        fi
+    done
+    if [ "$DOCS_REGISTERED" -eq 7 ]; then
+        print_pass "LC approval and issuance documents registered"
+    else
+        print_fail "LC document registration incomplete ($DOCS_REGISTERED of 7)"
+    fi
     
-    # Approve the contract before LC request
+    # Approve the contract; this also creates the contract's LC.
     print_test "Approving contract"
     APPROVE_CONTRACT_RESPONSE=$(curl -s -X POST "$API_BASE/contracts/$CONTRACT_ID/approve" \
-      -H "Authorization: Bearer $ECTA_TOKEN" \
+      "${ECTA_AUTH_ARGS[@]}" \
       -H "Content-Type: application/json" \
       -d "{\"approvedBy\": \"ectaAdmin\", \"remarks\": \"Test approval\"}" 2>/dev/null)
     
@@ -232,30 +356,88 @@ fi
 # ============================================================================
 print_header "TEST 5: Letter of Credit Workflow"
 
-LC_NUMBER="LC-TEST-$TIMESTAMP"
+LC_NUMBER="LC-$CONTRACT_ID"
 
-print_test "Request Letter of Credit"
-LC_RESPONSE=$(curl -s -X POST "$API_BASE/banking/lc/request" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+print_test "Verify LC request was created by contract approval"
+LC_RESPONSE=$(curl -s -X GET "$API_BASE/banking/lc/$LC_NUMBER" \
+  "${AUTH_ARGS[@]}" 2>/dev/null)
+if echo "$LC_RESPONSE" | grep -qE '"success":true|"lcId"|"lcID"'; then
+    print_pass "LC request created during contract approval"
+else
+    print_fail "Contract approval did not create an LC request"
+    echo "$LC_RESPONSE" | head -10
+fi
+
+print_test "Approve LC as the bank"
+LC_APPROVE_RESPONSE=$(curl -s -X POST "$API_BASE/banking/lc/$LC_NUMBER/approve" \
+  "${BANK_AUTH_ARGS[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"beneficiary":"Test Exporter","advisingBank":"Commercial Bank of Ethiopia","terms":"Workflow test LC"}' 2>/dev/null)
+if echo "$LC_APPROVE_RESPONSE" | grep -q '"success":true'; then
+    print_pass "LC approved by bank"
+else
+    print_fail "Bank LC approval failed"
+    echo "$LC_APPROVE_RESPONSE" | head -10
+fi
+
+print_test "Issue LC as the bank"
+LC_ISSUE_RESPONSE=$(curl -s -X POST "$API_BASE/banking/lc/$LC_NUMBER/issue" \
+  "${BANK_AUTH_ARGS[@]}" \
   -H "Content-Type: application/json" \
   -d "{
-    \"lcID\": \"$LC_NUMBER\",
-    \"lcNumber\": \"$LC_NUMBER\",
+    \"terms\": \"Workflow test LC issuance\",
     \"contractID\": \"$CONTRACT_ID\",
     \"exporterID\": \"$EXPORTER_ID\",
     \"amount\": 5500,
-    \"currency\": \"USD\",
-    \"bankName\": \"Commercial Bank of Ethiopia\",
-    \"beneficiaryBank\": \"Commercial Bank of Ethiopia\",
-    \"issueDate\": \"2026-11-04\",
-    \"expiryDate\": \"2026-12-31\"
+    \"currency\": \"USD\"
   }" 2>/dev/null)
-
-if echo "$LC_RESPONSE" | grep -qE "lcNumber|lc_number|success.*true|LC-TEST"; then
-    print_pass "LC request created"
+if echo "$LC_ISSUE_RESPONSE" | grep -q '"success":true'; then
+    print_pass "LC issued by bank"
 else
-    print_fail "LC request failed"
-    echo "$LC_RESPONSE" | head -10
+    print_fail "Bank LC issuance failed"
+    echo "$LC_ISSUE_RESPONSE" | head -10
+fi
+
+FOREX_ID="FOREX_${LC_NUMBER}_REQUEST"
+print_test "Confirm forex request as NBE"
+FOREX_CONFIRM_RESPONSE=$(curl -s -X POST "$API_BASE/forex/$FOREX_ID/confirm" \
+  "${NBE_AUTH_ARGS[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"confirmedBy":"nbe_admin","comments":"Workflow test confirmation"}' 2>/dev/null)
+if echo "$FOREX_CONFIRM_RESPONSE" | grep -q '"success":true'; then
+    print_pass "Forex request confirmed by NBE"
+else
+    print_fail "NBE forex confirmation failed"
+    echo "$FOREX_CONFIRM_RESPONSE" | head -10
+fi
+
+print_test "Allocate forex to LC as NBE"
+RATE_RESPONSE=$(curl -s -X GET "$API_BASE/forex/rates/USD/current" \
+  "${NBE_AUTH_ARGS[@]}" 2>/dev/null)
+EXCHANGE_RATE=$(echo "$RATE_RESPONSE" | jq -r '.data.midRate // .data.MidRate // .data.rate // empty')
+if [ -z "$EXCHANGE_RATE" ] || [ "$EXCHANGE_RATE" = "null" ]; then
+    print_fail "Could not read the active NBE USD exchange rate"
+    echo "$RATE_RESPONSE" | head -5
+    EXCHANGE_RATE=0
+fi
+
+FOREX_ALLOCATE_RESPONSE=$(curl -s -X POST "$API_BASE/forex/allocate" \
+  "${NBE_AUTH_ARGS[@]}" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"forexId\": \"$FOREX_ID\",
+    \"lcId\": \"$LC_NUMBER\",
+    \"amount\": 5500,
+    \"exchangeRate\": $EXCHANGE_RATE,
+    \"retentionRate\": 40,
+    \"officer\": \"nbe_admin\",
+    \"approvalRef\": \"NBE-ALLOC-$TIMESTAMP\"
+  }" 2>/dev/null)
+if echo "$FOREX_ALLOCATE_RESPONSE" | grep -q '"success":true'; then
+    print_pass "Forex allocated to LC"
+else
+    print_fail "NBE forex allocation failed"
+    echo "$FOREX_ALLOCATE_RESPONSE" | head -10
 fi
 
 # ============================================================================
@@ -267,7 +449,7 @@ SHIPMENT_ID="SHIP-TEST-$TIMESTAMP"
 
 print_test "Create shipment"
 SHIPMENT_RESPONSE=$(curl -s -X POST "$API_BASE/shipments" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  "${AUTH_ARGS[@]}" \
   -H "Content-Type: application/json" \
   -d "{
     \"shipmentID\": \"$SHIPMENT_ID\",
@@ -278,7 +460,7 @@ SHIPMENT_RESPONSE=$(curl -s -X POST "$API_BASE/shipments" \
     \"grade\": \"Grade 1\",
     \"channel\": \"ECX\",
     \"ecxLotNumber\": \"LOT-$TIMESTAMP\",
-    \"origin\": \"Ethiopia\",
+    \"origin\": \"Yirgacheffe\",
     \"destination\": \"USA\",
     \"shippingLine\": \"Maersk\",
     \"containerNumber\": \"CONT$TIMESTAMP\",
@@ -304,7 +486,7 @@ INSPECTION_ID="INSP-TEST-$TIMESTAMP"
 
 print_test "Request quality inspection"
 INSPECTION_RESPONSE=$(curl -s -X POST "$API_BASE/inspection" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  "${AUTH_ARGS[@]}" \
   -H "Content-Type: application/json" \
   -d "{
     \"inspectionID\": \"$INSPECTION_ID\",
@@ -334,7 +516,7 @@ print_test "Check NBE forex policies"
 # returns data.retentionPercentage (default 40); the forex-side equivalent
 # is GET /forex/retention-policy/:commodityType (forex.ts:252).
 FOREX_RESPONSE=$(curl -s -X GET "$API_BASE/retention/policy/COFFEE" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" 2>/dev/null)
+  "${AUTH_ARGS[@]}" 2>/dev/null)
 
 if echo "$FOREX_RESPONSE" | grep -qE "retention|policies|COFFEE|success"; then
     print_pass "Forex policies accessible"

@@ -8,16 +8,7 @@ import { logger } from '../utils/logger';
 import { DocumentSignatureService } from './documentSignatureService';
 import { getFabricCertificateTrustStatus, normalizeFabricMspId } from '../utils/fabricCertificateTrust';
 
-// Try to import optional dependencies, fallback if not available
-let forge: any = null;
 let QRCode: any = null;
-
-try {
-  forge = require('node-forge');
-  logger.info('✅ node-forge loaded successfully');
-} catch (e) {
-  logger.warn('⚠️  node-forge not available, using fallback crypto methods');
-}
 
 try {
   QRCode = require('qrcode');
@@ -379,7 +370,6 @@ export class DigitalSignatureService {
     const currentHash = crypto.createHash('sha256').update(fileBytes).digest('hex');
     
     // Create hash chain entry
-    if (!forge) throw new Error('node-forge is required to create verifiable detached signatures');
     const hashChainPath = filePath + '.signature-chain.json';
     let hashChain: any[] = [];
     if (fs.existsSync(hashChainPath)) {
@@ -408,10 +398,7 @@ export class DigitalSignatureService {
     };
 
     const payloadBytes = JSON.stringify(signedPayload);
-    const privateKey = forge.pki.privateKeyFromPem(certificate.pemPrivateKey);
-    const digest = forge.md.sha256.create();
-    digest.update(payloadBytes, 'utf8');
-    const signature = forge.util.encode64(privateKey.sign(digest));
+    const signature = crypto.sign('sha256', Buffer.from(payloadBytes, 'utf8'), certificate.pemPrivateKey).toString('base64');
     const entryHash = crypto.createHash('sha256').update(`${payloadBytes}.${signature}`).digest('hex');
     hashChain.push({ signedPayload, signature, certificatePem: certificate.pemCertificate, entryHash });
     fs.writeFileSync(hashChainPath, JSON.stringify(hashChain, null, 2));
@@ -713,15 +700,18 @@ export class DigitalSignatureService {
         let certificateIssuer = 'Unavailable';
         let certificateTrustStatus = 'UNAVAILABLE';
         try {
-          if (!forge || !payload || !entry.signature || !entry.certificatePem) throw new Error('Detached signature proof is incomplete');
-          const certificate = forge.pki.certificateFromPem(entry.certificatePem);
-          const digest = forge.md.sha256.create();
-          digest.update(JSON.stringify(payload), 'utf8');
-          signatureValid = certificate.publicKey.verify(digest.digest().bytes(), forge.util.decode64(entry.signature));
+          if (!payload || !entry.signature || !entry.certificatePem) throw new Error('Detached signature proof is incomplete');
+          const certificate = new crypto.X509Certificate(entry.certificatePem);
+          signatureValid = crypto.verify(
+            'sha256',
+            Buffer.from(JSON.stringify(payload), 'utf8'),
+            certificate.publicKey,
+            Buffer.from(entry.signature, 'base64')
+          );
           const signedAt = new Date(payload.signatureTimestamp);
-          certificateValid = signedAt >= certificate.validity.notBefore && signedAt <= certificate.validity.notAfter;
-          certificateSubject = certificate.subject.attributes.map((attribute: any) => `${attribute.shortName || attribute.name}=${attribute.value}`).join(', ');
-          certificateIssuer = certificate.issuer.attributes.map((attribute: any) => `${attribute.shortName || attribute.name}=${attribute.value}`).join(', ');
+          certificateValid = signedAt >= new Date(certificate.validFrom) && signedAt <= new Date(certificate.validTo);
+          certificateSubject = certificate.subject;
+          certificateIssuer = certificate.issuer;
           certificateTrustStatus = getFabricCertificateTrustStatus(entry.certificatePem, payload.mspId || payload.organization || '');
         } catch (_) {
           signatureValid = false;

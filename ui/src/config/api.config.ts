@@ -23,6 +23,8 @@
 //     content-type) headers for callers that build their own fetch.
 //   - `API_ENDPOINTS` collects the endpoint paths the portals use.
 
+import { notifyServiceChargeRequired } from '@/utils/serviceChargePrompt';
+
 export const API_BASE_URL: string =
   process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3001/api/v1';
 
@@ -112,6 +114,28 @@ function handleUnauthorized(response: Response): void {
   }
 }
 
+async function handleServiceChargeRequired(response: Response): Promise<void> {
+  if (response.status !== 402 || typeof window === 'undefined') return;
+  try {
+    const payload = await response.clone().json();
+    const invoice = payload?.data?.invoice;
+    if (
+      payload?.error?.code === 'SERVICE_CHARGE_REQUIRED' &&
+      invoice?.invoiceId &&
+      // These fee pages have their own payment UI, so avoid opening a duplicate
+      // global prompt over it.
+      !['ECTA_SALES_CONTRACT_REGISTRATION', 'EXPORTER_APPLICATION'].includes(invoice.serviceCode)
+    ) {
+      notifyServiceChargeRequired({
+        invoice,
+        mockCbeBirrEnabled: payload.data.mockCbeBirrEnabled === true,
+      });
+    }
+  } catch (error) {
+    console.warn('Could not read service-charge details from the payment-required response.', error);
+  }
+}
+
 async function doFetch(
   path: string,
   options: RequestInit = {},
@@ -148,6 +172,7 @@ async function doFetch(
       () => inFlightMutations.delete(key)
     );
     const response = await p;
+    await handleServiceChargeRequired(response);
     if (withAuth) handleUnauthorized(response);
     return response.clone();
   }
@@ -158,6 +183,7 @@ async function doFetch(
     credentials: options.credentials ?? (withAuth ? 'include' : 'same-origin'),
   });
 
+  await handleServiceChargeRequired(response);
   if (withAuth) handleUnauthorized(response);
   return response;
 }

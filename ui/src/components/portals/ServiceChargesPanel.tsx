@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert, Box, Button, Card, CardContent, Checkbox, Chip, CircularProgress, Dialog,
   DialogActions, DialogContent, DialogTitle, Divider, Grid, MenuItem, Stack,
-  FormControlLabel, TextField, Typography,
+  FormControlLabel, Radio, RadioGroup, TextField, Typography,
 } from '@mui/material';
 import { AccountBalance, CheckCircle, Description, Refresh, Settings } from '@mui/icons-material';
 import { PortalCard } from '@/components/shared/portal';
@@ -24,6 +24,9 @@ type Invoice = {
   bankName?: string | null; bankAccount?: string | null; bankBranch?: string | null;
   payeeName?: string | null; paymentInstructions?: string | null;
   verificationNotes?: string | null;
+  mockPaymentAttemptId?: string | null; mockPaymentStatus?: string | null;
+  mockPaymentPhone?: string | null; mockPaymentExpiresAt?: string | null;
+  mockPaymentPinAttempts?: number;
 };
 
 type StatementMatches = { reference: boolean; amount: boolean; date: boolean };
@@ -35,7 +38,11 @@ export default function ServiceChargesPanel({ portal, active = true, onInvoiceRe
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState(true);
+  const [mockCbeBirrEnabled, setMockCbeBirrEnabled] = useState(false);
   const [error, setError] = useState('');
+  const [mockPhoneDrafts, setMockPhoneDrafts] = useState<Record<string, string>>({});
+  const [paymentMethodDrafts, setPaymentMethodDrafts] = useState<Record<string, 'BANK_TRANSFER' | 'CBE_BIRR_USSD'>>({});
+  const [mockBusyInvoiceId, setMockBusyInvoiceId] = useState('');
   const [referenceDrafts, setReferenceDrafts] = useState<Record<string, string>>({});
   const [paymentDateDrafts, setPaymentDateDrafts] = useState<Record<string, string>>({});
   const [receiptDrafts, setReceiptDrafts] = useState<Record<string, File | null>>({});
@@ -56,6 +63,7 @@ export default function ServiceChargesPanel({ portal, active = true, onInvoiceRe
         : api.get('/service-charges/invoices');
       const [catalogResponse, invoiceResponse] = await Promise.all([catalogRequest, invoicesRequest]);
       setCatalog(catalogResponse.data?.data || []);
+      setMockCbeBirrEnabled(catalogResponse.data?.mockCbeBirrEnabled === true);
       setInvoices(invoiceResponse.data?.data || []);
     } catch (err: any) {
       setError(err.response?.data?.error?.message || err.message || 'Could not load service charges.');
@@ -124,13 +132,68 @@ export default function ServiceChargesPanel({ portal, active = true, onInvoiceRe
     }
   };
 
+  const startMockCbeBirrPush = async (invoice: Invoice) => {
+    const phoneNumber = String(mockPhoneDrafts[invoice.invoiceId] || '').trim();
+    if (!phoneNumber) {
+      setError('Enter an Ethiopian mobile number to simulate the CBE Birr USSD push.');
+      return;
+    }
+    setError('');
+    setMockBusyInvoiceId(invoice.invoiceId);
+    try {
+      const response = await api.post(
+        `/service-charges/invoices/${encodeURIComponent(invoice.invoiceId)}/cbe-birr/mock-push`,
+        { phoneNumber, payerEmail: invoice.payerEmail || undefined },
+      );
+      setSuccess(`CBE Birr USSD payment request sent to ${response.data.data.phoneNumber}.`);
+      await load();
+    } catch (err: any) {
+      setError(err.response?.data?.error?.message || err.message || 'Could not start the simulated CBE Birr prompt.');
+    } finally {
+      setMockBusyInvoiceId('');
+    }
+  };
+
+  const completeMockCbeBirrPush = async (invoice: Invoice, outcome: 'ACCEPTED' | 'DECLINED' | 'PIN_SUCCESS' | 'PIN_FAILED') => {
+    if (!invoice.mockPaymentAttemptId) return;
+    setError('');
+    setMockBusyInvoiceId(invoice.invoiceId);
+    try {
+      const response = await api.post(
+        `/service-charges/invoices/${encodeURIComponent(invoice.invoiceId)}/cbe-birr/mock-confirm`,
+        {
+          attemptId: invoice.mockPaymentAttemptId,
+          outcome,
+          payerEmail: invoice.payerEmail || undefined,
+        },
+      );
+      const { attemptStatus, remainingPinAttempts, paymentReference } = response.data.data;
+      if (outcome === 'ACCEPTED') {
+        setSuccess('Prompt accepted. The customer would now enter the CBE Birr PIN on their phone; the mock never requests or stores a real PIN.');
+      } else if (outcome === 'PIN_FAILED') {
+        setSuccess(attemptStatus === 'DECLINED'
+          ? 'The simulated PIN was incorrect three times. The request was cancelled; the invoice is still unpaid.'
+          : `Simulated incorrect PIN. ${remainingPinAttempts} attempt${remainingPinAttempts === 1 ? '' : 's'} remaining.`);
+      } else if (outcome === 'PIN_SUCCESS') {
+        setSuccess(`Mock payment ${paymentReference} submitted for staff verification. It is not paid until staff approves it.`);
+      } else {
+        setSuccess('The USSD payment request was declined; the invoice is still awaiting payment.');
+      }
+      await load();
+    } catch (err: any) {
+      setError(err.response?.data?.error?.message || err.message || 'Could not complete the simulated CBE Birr prompt.');
+    } finally {
+      setMockBusyInvoiceId('');
+    }
+  };
+
   const verifyInvoice = async (invoice: Invoice, decision: 'PAID' | 'REJECTED') => {
     const matches = verificationChecks[invoice.invoiceId] || { reference: false, amount: false, date: false };
     if (decision === 'PAID' && (!invoice.paymentDate || !matches.reference || !matches.amount || !matches.date)) {
-      setError('Confirm the reference, amount and currency, and transfer date against the official bank statement first.');
+      setError('Confirm the reference, amount and currency, and payment date against the official payment statement first.');
       return;
     }
-    const notes = decision === 'PAID' ? '' : window.prompt('Reason for rejecting this transfer reference?') || '';
+    const notes = decision === 'PAID' ? '' : window.prompt('Reason for rejecting this payment?') || '';
     if (decision === 'REJECTED' && !notes.trim()) return;
     setError('');
     try {
@@ -180,7 +243,7 @@ export default function ServiceChargesPanel({ portal, active = true, onInvoiceRe
     <PortalCard
       brand={portal}
       title="Service Charges"
-      subtitle="Fees are set by the service owner. Pay by bank transfer and submit the reference for staff verification."
+      subtitle="Fees are set by the service owner. Bank transfers and simulated CBE Birr payments are submitted for staff verification."
       headerActions={<Button size="small" onClick={() => void load()} startIcon={<Refresh />} disabled={loading}>Refresh</Button>}
     >
 
@@ -211,8 +274,8 @@ export default function ServiceChargesPanel({ portal, active = true, onInvoiceRe
                 ))}
               </Grid>
               <Divider sx={{ my: 3 }} />
-              <Typography variant="h6" sx={{ mb: 1 }}>Transfer verification queue</Typography>
-              {invoices.length === 0 && <Alert severity="info" sx={{ mb: 2 }}>No submitted transfer references are waiting for review.</Alert>}
+              <Typography variant="h6" sx={{ mb: 1 }}>Payment verification queue</Typography>
+              {invoices.length === 0 && <Alert severity="info" sx={{ mb: 2 }}>No submitted payments are waiting for review.</Alert>}
             </>
           )}
 
@@ -229,7 +292,22 @@ export default function ServiceChargesPanel({ portal, active = true, onInvoiceRe
                     </Stack>
                     <Typography variant="body2" color="text.secondary">Invoice {invoice.invoiceId} · Reference {invoice.referenceId}{invoice.payerEmail ? ` · Payer ${invoice.payerEmail}` : ''}</Typography>
                     <Typography variant="h6" sx={{ my: 1 }}>{money(invoice.amount, invoice.currency)}</Typography>
-                    {invoice.status !== 'PAID' && (
+                    {!isStaff && ['PENDING_PAYMENT', 'REJECTED'].includes(invoice.status) && (
+                      <Box sx={{ mb: 1.5 }}>
+                        <Typography variant="subtitle2" fontWeight={700}>Choose a payment method</Typography>
+                        <RadioGroup
+                          value={paymentMethodDrafts[invoice.invoiceId] || invoice.paymentMethod || 'BANK_TRANSFER'}
+                          onChange={(event) => setPaymentMethodDrafts((current) => ({
+                            ...current,
+                            [invoice.invoiceId]: event.target.value as 'BANK_TRANSFER' | 'CBE_BIRR_USSD',
+                          }))}
+                        >
+                          <FormControlLabel value="BANK_TRANSFER" control={<Radio />} label="Bank transfer" />
+                          {mockCbeBirrEnabled && <FormControlLabel value="CBE_BIRR_USSD" control={<Radio />} label="CBE Birr USSD (simulation only)" />}
+                        </RadioGroup>
+                      </Box>
+                    )}
+                    {invoice.status !== 'PAID' && (isStaff || (paymentMethodDrafts[invoice.invoiceId] || invoice.paymentMethod || 'BANK_TRANSFER') === 'BANK_TRANSFER') && (
                       <Box sx={{ bgcolor: 'action.hover', p: 1.5, borderRadius: 1, mb: 1.5 }}>
                         <Stack direction="row" gap={1} alignItems="center"><AccountBalance fontSize="small" /><Typography variant="subtitle2">Bank transfer details</Typography></Stack>
                         <Typography variant="body2">{invoice.payeeName ? `${invoice.payeeName} · ` : ''}{invoice.bankName || 'Bank details pending'}</Typography>
@@ -239,12 +317,72 @@ export default function ServiceChargesPanel({ portal, active = true, onInvoiceRe
                     )}
                     {invoice.status === 'PAYMENT_SUBMITTED' && (
                       <Alert severity="info" sx={{ mb: 1 }}>
-                        Transfer reference {invoice.paymentReference || 'not recorded'} · Transfer date {invoice.paymentDate || 'not recorded'} is waiting for staff verification.
+                        {invoice.paymentMethod === 'CBE_BIRR_USSD' ? 'Simulated CBE Birr payment' : 'Transfer reference'} {invoice.paymentReference || 'not recorded'} · Payment date {invoice.paymentDate || 'not recorded'} is waiting for staff verification.
                       </Alert>
+                    )}
+                    {isStaff && invoice.paymentMethod === 'CBE_BIRR_USSD' && invoice.status === 'PAYMENT_SUBMITTED' && (
+                      <Alert severity="warning" sx={{ mb: 1 }}>
+                        This is a mock payment record, not a live CBE Birr transaction. Keep the existing staff approval step in this test flow.
+                      </Alert>
+                    )}
+                    {!isStaff && (paymentMethodDrafts[invoice.invoiceId] || invoice.paymentMethod || 'BANK_TRANSFER') === 'CBE_BIRR_USSD' && mockCbeBirrEnabled && ['PENDING_PAYMENT', 'REJECTED'].includes(invoice.status) && (
+                      <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.5, mb: 1.5 }}>
+                        <Typography variant="subtitle2" fontWeight={700}>CBE Birr USSD (simulation only)</Typography>
+                        <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
+                          This development mock does not connect to CBE Birr. A confirmed attempt is still reviewed by staff before the invoice is paid.
+                        </Typography>
+                        {['PUSH_SENT', 'PIN_REQUIRED'].includes(invoice.mockPaymentStatus || '') && invoice.mockPaymentAttemptId ? (
+                          <Stack spacing={1}>
+                            <Alert severity={invoice.mockPaymentStatus === 'PIN_REQUIRED' ? 'warning' : 'info'}>
+                              {invoice.mockPaymentStatus === 'PIN_REQUIRED'
+                                ? 'Prompt accepted. The customer would confirm the amount and enter their PIN on the phone. This mock does not collect a real PIN.'
+                                : `USSD prompt sent to ${invoice.mockPaymentPhone || 'your phone'}. Accept or decline within five minutes.`}
+                            </Alert>
+                            {invoice.mockPaymentStatus === 'PUSH_SENT' ? (
+                              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                                <Button variant="contained" disabled={mockBusyInvoiceId === invoice.invoiceId} onClick={() => void completeMockCbeBirrPush(invoice, 'ACCEPTED')}>
+                                  Accept USSD request
+                                </Button>
+                                <Button variant="outlined" disabled={mockBusyInvoiceId === invoice.invoiceId} onClick={() => void completeMockCbeBirrPush(invoice, 'DECLINED')}>
+                                  Decline request
+                                </Button>
+                              </Stack>
+                            ) : (
+                              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                                <Button variant="outlined" disabled={mockBusyInvoiceId === invoice.invoiceId} onClick={() => void completeMockCbeBirrPush(invoice, 'PIN_FAILED')}>
+                                  Simulate incorrect PIN
+                                </Button>
+                                <Button variant="contained" disabled={mockBusyInvoiceId === invoice.invoiceId} onClick={() => void completeMockCbeBirrPush(invoice, 'PIN_SUCCESS')}>
+                                  Simulate PIN verification
+                                </Button>
+                              </Stack>
+                            )}
+                          </Stack>
+                        ) : (
+                          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                            <TextField
+                              size="small"
+                              label="Ethiopian mobile number"
+                              placeholder="09XXXXXXXX"
+                              value={mockPhoneDrafts[invoice.invoiceId] || ''}
+                              onChange={(event) => setMockPhoneDrafts((current) => ({ ...current, [invoice.invoiceId]: event.target.value }))}
+                            />
+                            <Button
+                              variant="outlined"
+                              disabled={mockBusyInvoiceId === invoice.invoiceId}
+                              onClick={() => void startMockCbeBirrPush(invoice)}
+                            >
+                              {mockBusyInvoiceId === invoice.invoiceId ? 'Sending mock prompt…' : 'Send mock USSD prompt'}
+                            </Button>
+                          </Stack>
+                        )}
+                        {invoice.mockPaymentStatus === 'EXPIRED' && <Alert severity="warning" sx={{ mt: 1 }}>The previous simulated USSD prompt expired. You can request another one.</Alert>}
+                        {invoice.mockPaymentStatus === 'DECLINED' && <Alert severity="warning" sx={{ mt: 1 }}>The previous simulated USSD request was declined. You can request another one.</Alert>}
+                      </Box>
                     )}
                     {invoice.receiptAvailable && <Button size="small" startIcon={<Description />} onClick={() => void openReceipt(invoice)} sx={{ mb: 1 }}>View receipt{invoice.receiptFileName ? ` · ${invoice.receiptFileName}` : ''}</Button>}
                     {invoice.status === 'REJECTED' && invoice.verificationNotes && <Alert severity="error" sx={{ mb: 1 }}>{invoice.verificationNotes}</Alert>}
-                    {!isStaff && ['PENDING_PAYMENT', 'REJECTED', 'PAYMENT_SUBMITTED'].includes(invoice.status) && (
+                    {!isStaff && ['PENDING_PAYMENT', 'REJECTED', 'PAYMENT_SUBMITTED'].includes(invoice.status) && (paymentMethodDrafts[invoice.invoiceId] || invoice.paymentMethod || 'BANK_TRANSFER') === 'BANK_TRANSFER' && (
                       <Stack spacing={1}>
                         <TextField size="small" fullWidth label="Bank transfer reference" value={referenceDrafts[invoice.invoiceId] ?? invoice.paymentReference ?? ''} onChange={(event) => setReferenceDrafts((current) => ({ ...current, [invoice.invoiceId]: event.target.value }))} />
                         <TextField size="small" fullWidth type="date" label="Date of transfer" InputLabelProps={{ shrink: true }} value={paymentDateDrafts[invoice.invoiceId] ?? invoice.paymentDate ?? ''} onChange={(event) => setPaymentDateDrafts((current) => ({ ...current, [invoice.invoiceId]: event.target.value }))} />
@@ -260,13 +398,13 @@ export default function ServiceChargesPanel({ portal, active = true, onInvoiceRe
                     )}
                     {isStaff && invoice.status === 'PAYMENT_SUBMITTED' && (
                       <Box sx={{ mt: 1 }}>
-                        <Typography variant="subtitle2" fontWeight={700}>Match against the official bank statement</Typography>
+                        <Typography variant="subtitle2" fontWeight={700}>Match against the official payment statement</Typography>
                         <Stack>
                           <FormControlLabel control={<Checkbox checked={verificationChecks[invoice.invoiceId]?.reference || false} onChange={(event) => setStatementMatch(invoice.invoiceId, 'reference', event.target.checked)} />} label={`Reference matches: ${invoice.paymentReference || 'missing'}`} />
                           <FormControlLabel control={<Checkbox checked={verificationChecks[invoice.invoiceId]?.amount || false} onChange={(event) => setStatementMatch(invoice.invoiceId, 'amount', event.target.checked)} />} label={`Amount and currency match: ${money(invoice.amount, invoice.currency)}`} />
                           <FormControlLabel control={<Checkbox checked={verificationChecks[invoice.invoiceId]?.date || false} onChange={(event) => setStatementMatch(invoice.invoiceId, 'date', event.target.checked)} />} label={`Transfer date matches: ${invoice.paymentDate || 'missing'}`} />
                         </Stack>
-                        {!invoice.paymentDate && <Alert severity="warning" sx={{ my: 1 }}>The applicant must provide the transfer date before this payment can be verified.</Alert>}
+                        {!invoice.paymentDate && <Alert severity="warning" sx={{ my: 1 }}>The payer must provide the payment date before this payment can be verified.</Alert>}
                         <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
                           <Button variant="contained" color="success" startIcon={<CheckCircle />} disabled={!invoice.paymentDate || !Object.values(verificationChecks[invoice.invoiceId] || {}).every(Boolean)} onClick={() => void verifyInvoice(invoice, 'PAID')}>Verify paid</Button>
                           <Button variant="outlined" color="error" onClick={() => void verifyInvoice(invoice, 'REJECTED')}>Reject</Button>

@@ -2047,8 +2047,8 @@ router.post('/:contractID/reject',
       const userOrg = String(user?.org || '').toUpperCase();
       const userRole = String(user?.role || '').toUpperCase();
 
-      // Only ECTA can reject sales contracts
-      if (userOrg !== 'ECTAMSP' && userRole !== 'ECTA') {
+      // Only ECTA approvers can reject sales contracts
+      if (userOrg !== 'ECTAMSP' && userRole !== 'ECTA' && userRole !== 'ECTA_APPROVER' && userRole !== 'ADMIN') {
         logger.warn(`Unauthorized contract rejection attempt by ${user?.org || 'UNKNOWN'}: ${contractID}`);
         return res.status(403).json({
           success: false,

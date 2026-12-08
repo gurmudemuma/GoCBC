@@ -31,9 +31,31 @@ const MSP_CONFIG_KEY: Record<string, string> = {
 
 const trustMaterialCache = new Map<string, { roots: crypto.X509Certificate[]; issuers: crypto.X509Certificate[] }>();
 
+const SERVER_AUTH_USAGE = '1.3.6.1.5.5.7.3.1';
+const ANY_USAGE = '2.5.29.37.0';
+
+export function isCompatibleFabricExtendedKeyUsage(
+  extendedUsages: readonly string[] | undefined
+): boolean {
+  return !extendedUsages ||
+    extendedUsages.includes(SERVER_AUTH_USAGE) ||
+    extendedUsages.includes(ANY_USAGE);
+}
+
 export function normalizeFabricMspId(value: string): string {
   const normalized = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
   return ORGANIZATION_MSP[normalized] || (value.endsWith('MSP') ? value : `${value}MSP`);
+}
+
+/** Fabric peers validate signing identities as TLS server-auth-capable X.509 leaves. */
+export function hasCompatibleFabricSigningKeyUsage(pemCertificate: string): boolean {
+  try {
+    const certificate = new crypto.X509Certificate(pemCertificate);
+    const extendedUsages = certificate.toLegacyObject().ext_key_usage as string[] | undefined;
+    return isCompatibleFabricExtendedKeyUsage(extendedUsages);
+  } catch {
+    return false;
+  }
 }
 
 /** Validate a signing certificate against the CA roots in its Fabric MSP. */

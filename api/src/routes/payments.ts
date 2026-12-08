@@ -841,7 +841,7 @@ router.post('/initiate',
  *       500:
  *         description: Internal server error
  */
-router.post('/record', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), (_req: Request, res: Response) => {
+router.post('/record', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']), (_req: Request, res: Response) => {
   res.status(410).json({
     success: false,
     error: {
@@ -1169,7 +1169,7 @@ router.post('/:paymentID/documents',
  * only path that allows the exporter to correct files and resubmit.
  */
 router.post('/:paymentID/documents/reject',
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('reason').isString().trim().isLength({ min: 10, max: 2000 })
@@ -1285,7 +1285,7 @@ router.post('/:paymentID/documents/reject',
 // the actual checklist and reviewer comments here; no LC-only review route is
 // used for the canonical shipment payment.
 router.post('/:paymentID/verify',
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('verifiedBy').notEmpty().withMessage('Verified by is required'),
@@ -1416,7 +1416,7 @@ router.post('/:paymentID/verify',
  */
 router.post('/:paymentID/swift/initiate',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
   (_req: Request, res: Response) => res.status(410).json({
     success: false,
     error: {
@@ -1429,7 +1429,7 @@ router.post('/:paymentID/swift/initiate',
 
 router.post('/:paymentID/swift/confirm',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
   (_req: Request, res: Response) => res.status(410).json({
     success: false,
     error: {
@@ -1487,7 +1487,7 @@ router.post('/:paymentID/swift/confirm',
  *         description: Internal server error
  */
 router.post('/:paymentID/settle',
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('exchangeRate').isFloat({ gt: 0 }).withMessage('Exchange rate must be greater than 0'),
@@ -2711,7 +2711,7 @@ router.post('/:paymentID/forex-repatriation',
  *     tags: [Payments]
  */
 router.post('/:paymentID/advance',
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('advancePercentage').notEmpty().withMessage('Advance percentage is required'),
@@ -2785,7 +2785,7 @@ router.post('/:paymentID/advance',
  *     tags: [Payments]
  */
 router.post('/:paymentID/balance',
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('amountReceived').notEmpty().withMessage('Amount received is required'),
@@ -2855,7 +2855,7 @@ router.post('/:paymentID/balance',
  */
 router.post('/:paymentID/status',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('status').notEmpty().withMessage('Status is required'),
@@ -2952,7 +2952,7 @@ router.post('/:paymentID/status',
 // The legacy POST /payments duplicated payment creation with weaker
 // linkage and mirror behavior. Keep a clear migration response; callers
 // must use the exporter flow (/initiate) or bank receipt flow (/record).
-router.post('/', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN']), (_req: Request, res: Response) => {
+router.post('/', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']), (_req: Request, res: Response) => {
   res.status(410).json({
     success: false,
     error: {
@@ -3263,7 +3263,7 @@ export default router;
  */
 router.put('/:paymentID/tracking-status',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN']),
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
   (_req: Request, res: Response) => res.status(410).json({
     success: false,
     error: {

@@ -74,6 +74,11 @@ NBE_TOKEN=""
 CUSTOMS_TOKEN=""
 SHIPPING_TOKEN=""
 EXPORTER_TOKEN=""
+CUSTOMS_INSPECTOR_TOKEN=""
+CUSTOMS_INSPECTOR_USERNAME="customs_e2e_inspector"
+
+AUTH_COOKIE_DIR=$(mktemp -d)
+trap 'rm -rf "$AUTH_COOKIE_DIR"' EXIT
 
 # Utility functions
 print_header() {
@@ -103,6 +108,18 @@ print_data() {
 
 json_api_ok() {
     echo "$1" | jq -e '.success == true' > /dev/null 2>&1
+}
+
+access_token_from_login() {
+    local response="$1"
+    local cookie_file="$2"
+    local token
+
+    token=$(echo "$response" | jq -r '.token // .data.token // empty')
+    if [ -z "$token" ] && [ -f "$cookie_file" ]; then
+        token=$(awk -F '\t' '$6 == "cecbs_access_token" { print $7; exit }' "$cookie_file")
+    fi
+    printf '%s' "$token"
 }
 
 require_api_success() {
@@ -163,9 +180,10 @@ print_step "Authenticating portal users..."
 
 # ECTA Admin
 ECTA_RESPONSE=$(curl -s -X POST "$API_BASE/auth/login" \
+  -c "$AUTH_COOKIE_DIR/ecta.cookies" \
   -H "Content-Type: application/json" \
   -d '{"username":"ecta_admin","password":"password123"}')
-ECTA_TOKEN=$(echo $ECTA_RESPONSE | jq -r '.token // .data.token // empty')
+ECTA_TOKEN=$(access_token_from_login "$ECTA_RESPONSE" "$AUTH_COOKIE_DIR/ecta.cookies")
 if [ -n "$ECTA_TOKEN" ]; then
     print_success "ECTA Admin"
 else
@@ -175,9 +193,10 @@ fi
 
 # Bank Admin
 BANK_RESPONSE=$(curl -s -X POST "$API_BASE/auth/login" \
+  -c "$AUTH_COOKIE_DIR/bank.cookies" \
   -H "Content-Type: application/json" \
   -d '{"username":"bank_admin","password":"password123"}')
-BANK_TOKEN=$(echo $BANK_RESPONSE | jq -r '.token // .data.token // empty')
+BANK_TOKEN=$(access_token_from_login "$BANK_RESPONSE" "$AUTH_COOKIE_DIR/bank.cookies")
 if [ -n "$BANK_TOKEN" ]; then
     print_success "Bank Admin"
 else
@@ -187,9 +206,10 @@ fi
 
 # NBE Admin
 NBE_RESPONSE=$(curl -s -X POST "$API_BASE/auth/login" \
+  -c "$AUTH_COOKIE_DIR/nbe.cookies" \
   -H "Content-Type: application/json" \
   -d '{"username":"nbe_admin","password":"password123"}')
-NBE_TOKEN=$(echo $NBE_RESPONSE | jq -r '.token // .data.token // empty')
+NBE_TOKEN=$(access_token_from_login "$NBE_RESPONSE" "$AUTH_COOKIE_DIR/nbe.cookies")
 if [ -n "$NBE_TOKEN" ]; then
     print_success "NBE Admin"
 else
@@ -199,9 +219,10 @@ fi
 
 # Customs Admin
 CUSTOMS_RESPONSE=$(curl -s -X POST "$API_BASE/auth/login" \
+  -c "$AUTH_COOKIE_DIR/customs.cookies" \
   -H "Content-Type: application/json" \
   -d '{"username":"customs_admin","password":"password123"}')
-CUSTOMS_TOKEN=$(echo $CUSTOMS_RESPONSE | jq -r '.token // .data.token // empty')
+CUSTOMS_TOKEN=$(access_token_from_login "$CUSTOMS_RESPONSE" "$AUTH_COOKIE_DIR/customs.cookies")
 if [ -n "$CUSTOMS_TOKEN" ]; then
     print_success "Customs Admin"
 else
@@ -209,11 +230,35 @@ else
     exit 1
 fi
 
+# Keep inspection and customs-approval actions on their assigned roles.
+CUSTOMS_INSPECTOR_CREATE=$(curl -s -X POST "$API_BASE/users" \
+  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"customs_e2e_inspector","password":"password123","email":"customs.e2e.inspector@cecbs.et","fullName":"E2E Customs Inspector","role":"CUSTOMS_INSPECTOR","organization":"CUSTOMS"}')
+CUSTOMS_INSPECTOR_CREATE_CODE=$(echo "$CUSTOMS_INSPECTOR_CREATE" | jq -r '.error.code // empty')
+if ! echo "$CUSTOMS_INSPECTOR_CREATE" | jq -e '.success == true' > /dev/null 2>&1 && [ "$CUSTOMS_INSPECTOR_CREATE_CODE" != "USER_EXISTS" ]; then
+    echo "$CUSTOMS_INSPECTOR_CREATE" | jq '.'
+    print_error "Could not provision customs inspector test user"
+fi
+
+CUSTOMS_INSPECTOR_LOGIN=$(curl -s -X POST "$API_BASE/auth/login" \
+  -c "$AUTH_COOKIE_DIR/customs-inspector.cookies" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"customs_e2e_inspector","password":"password123"}')
+CUSTOMS_INSPECTOR_TOKEN=$(access_token_from_login "$CUSTOMS_INSPECTOR_LOGIN" "$AUTH_COOKIE_DIR/customs-inspector.cookies")
+CUSTOMS_INSPECTOR_ROLE=$(echo "$CUSTOMS_INSPECTOR_LOGIN" | jq -r '.user.role // .data.user.role // empty')
+if [ -z "$CUSTOMS_INSPECTOR_TOKEN" ] || [ "$CUSTOMS_INSPECTOR_ROLE" != "CUSTOMS_INSPECTOR" ]; then
+    echo "$CUSTOMS_INSPECTOR_LOGIN" | jq '.'
+    print_error "Customs inspector login failed or returned the wrong role"
+fi
+print_success "Customs Inspector"
+
 # Shipping Admin
 SHIPPING_RESPONSE=$(curl -s -X POST "$API_BASE/auth/login" \
+  -c "$AUTH_COOKIE_DIR/shipping.cookies" \
   -H "Content-Type: application/json" \
   -d '{"username":"shipping_admin","password":"password123"}')
-SHIPPING_TOKEN=$(echo $SHIPPING_RESPONSE | jq -r '.token // .data.token // empty')
+SHIPPING_TOKEN=$(access_token_from_login "$SHIPPING_RESPONSE" "$AUTH_COOKIE_DIR/shipping.cookies")
 if [ -n "$SHIPPING_TOKEN" ]; then
     print_success "Shipping Admin"
 else
@@ -302,9 +347,10 @@ fi
 
 print_step "1c. Applicant login (temporary credentials)..."
 APPLICANT_LOGIN=$(curl -s -X POST "$API_BASE/auth/applicant/login" \
+  -c "$AUTH_COOKIE_DIR/applicant.cookies" \
   -H "Content-Type: application/json" \
   -d "{\"username\":\"$APPLICANT_USERNAME\",\"password\":\"$APPLICANT_TEMP_PASSWORD\"}")
-APPLICANT_TOKEN=$(echo "$APPLICANT_LOGIN" | jq -r '.data.token // empty')
+APPLICANT_TOKEN=$(access_token_from_login "$APPLICANT_LOGIN" "$AUTH_COOKIE_DIR/applicant.cookies")
 if [ -n "$APPLICANT_TOKEN" ]; then
     print_success "Applicant authenticated for document upload"
 else
@@ -373,9 +419,10 @@ if [ -z "$EXPORTER_PASSWORD" ] || [ "$EXPORTER_PASSWORD" = "null" ]; then
     exit 1
 fi
 EXPORTER_LOGIN=$(curl -s -X POST "$API_BASE/auth/login" \
+  -c "$AUTH_COOKIE_DIR/exporter.cookies" \
   -H "Content-Type: application/json" \
   -d "{\"username\":\"$EXPORTER_USERNAME\",\"password\":\"$EXPORTER_PASSWORD\"}")
-EXPORTER_TOKEN=$(echo "$EXPORTER_LOGIN" | jq -r '.token // .data.token // empty')
+EXPORTER_TOKEN=$(access_token_from_login "$EXPORTER_LOGIN" "$AUTH_COOKIE_DIR/exporter.cookies")
 if [ -z "$EXPORTER_TOKEN" ]; then
     print_error "Exporter login failed after approval"
     echo "$EXPORTER_LOGIN" | jq '.'
@@ -446,9 +493,10 @@ if [ -n "$APP2_ID" ]; then
 
     print_step "3. Applicant login + status after rejection..."
     APP2_LOGIN=$(curl -s -X POST "$API_BASE/auth/applicant/login" \
+      -c "$AUTH_COOKIE_DIR/applicant-reject.cookies" \
       -H "Content-Type: application/json" \
       -d "{\"username\":\"$APP2_USERNAME\",\"password\":\"$APP2_TEMP_PASSWORD\"}")
-    APP2_TOKEN=$(echo "$APP2_LOGIN" | jq -r '.data.token // empty')
+    APP2_TOKEN=$(access_token_from_login "$APP2_LOGIN" "$AUTH_COOKIE_DIR/applicant-reject.cookies")
     if [ -z "$APP2_TOKEN" ]; then
         print_error "Applicant login failed after rejection"
         echo "$APP2_LOGIN" | jq '.'
@@ -536,7 +584,7 @@ print_header "STAGE 3: CONTRACT LIFECYCLE WITH MULTIPLE BUYERS"
 
 print_step "1. Creating first contract..."
 CONTRACT_RESPONSE=$(curl -s -X POST "$API_BASE/contracts" \
-  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"contractID\": \"$CONTRACT_ID\",
@@ -595,7 +643,7 @@ fi
 
 print_step "3. Creating second contract (different buyer)..."
 CONTRACT2_RESPONSE=$(curl -s -X POST "$API_BASE/contracts" \
-  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"contractID\": \"CONTRACT-E2E-${TIMESTAMP}-002\",
@@ -696,7 +744,7 @@ upload_lc_approval_documents() {
   fi
   for doc_type in $types; do
     UP=$(curl -s -X POST "$API_BASE/documents/upload" \
-      -H "Authorization: Bearer $ECTA_TOKEN" \
+      -H "Authorization: Bearer $EXPORTER_TOKEN" \
       -F "file=@/tmp/business_license.png" \
       -F "documentType=$doc_type" \
       -F "entityType=CONTRACT" \
@@ -801,7 +849,7 @@ if [ -z "$LC_AMEND_TARGET" ]; then
 fi
 for doc_type in CONTRACT_SIGNED PROFORMA_INVOICE CERTIFICATE_OF_ORIGIN PURCHASE_ORDER QUALITY_CERTIFICATE; do
     UP2=$(curl -s -X POST "$API_BASE/documents/upload" \
-      -H "Authorization: Bearer $ECTA_TOKEN" \
+      -H "Authorization: Bearer $EXPORTER_TOKEN" \
       -F "file=@/tmp/business_license.png" \
       -F "documentType=$doc_type" \
       -F "entityType=CONTRACT" \
@@ -912,7 +960,7 @@ print_header "STAGE 7: SHIPMENT WITH DOCUMENT MANAGEMENT"
 
 print_step "1. Creating shipment..."
 SHIPMENT_RESPONSE=$(curl -s -X POST "$API_BASE/shipments" \
-  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"shipmentID\": \"$SHIPMENT_ID\",
@@ -940,7 +988,7 @@ fi
 
 print_step "1b. Auxiliary shipment for customs rejection test..."
 SHIP_REJECT_RESP=$(curl -s -X POST "$API_BASE/shipments" \
-  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"shipmentID\": \"$SHIPMENT_REJECT_ID\",
@@ -964,7 +1012,7 @@ print_step "2. Uploading Bill of Lading..."
 # Create PNG file for Bill of Lading
 echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/bill_of_lading.png
 BL_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
-  -H "Authorization: Bearer $SHIPPING_TOKEN" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -F "file=@/tmp/bill_of_lading.png" \
   -F "documentType=BILL_OF_LADING" \
   -F "entityType=SHIPMENT" \
@@ -977,7 +1025,7 @@ print_step "3. Uploading Commercial Invoice..."
 # Create PNG file for Commercial Invoice
 echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/invoice.png
 INV_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
-  -H "Authorization: Bearer $SHIPPING_TOKEN" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -F "file=@/tmp/invoice.png" \
   -F "documentType=COMMERCIAL_INVOICE" \
   -F "entityType=SHIPMENT" \
@@ -990,7 +1038,7 @@ print_step "4. Uploading Certificate of Origin..."
 # Create PNG file for Certificate of Origin
 echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/coo.png
 COO_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
-  -H "Authorization: Bearer $SHIPPING_TOKEN" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -F "file=@/tmp/coo.png" \
   -F "documentType=CERTIFICATE_OF_ORIGIN" \
   -F "entityType=SHIPMENT" \
@@ -1002,7 +1050,7 @@ print_success "Certificate of Origin uploaded: $COO_DOC_ID"
 print_step "4a. Uploading Insurance Certificate..."
 echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/insurance.png
 INS_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
-  -H "Authorization: Bearer $SHIPPING_TOKEN" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -F "file=@/tmp/insurance.png" \
   -F "documentType=INSURANCE_CERTIFICATE" \
   -F "entityType=SHIPMENT" \
@@ -1014,7 +1062,7 @@ print_success "Insurance Certificate uploaded: $INS_DOC_ID"
 print_step "4b. Uploading Phytosanitary Certificate..."
 echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/phyto.png
 PHYTO_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
-  -H "Authorization: Bearer $SHIPPING_TOKEN" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -F "file=@/tmp/phyto.png" \
   -F "documentType=PHYTOSANITARY_CERTIFICATE" \
   -F "entityType=SHIPMENT" \
@@ -1026,7 +1074,7 @@ print_success "Phytosanitary Certificate uploaded: $PHYTO_DOC_ID"
 print_step "4c. Uploading Packing List..."
 echo "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | base64 -d > /tmp/packing_list.png
 PACK_DOC=$(curl -s -X POST "$API_BASE/documents/upload" \
-  -H "Authorization: Bearer $SHIPPING_TOKEN" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
   -F "file=@/tmp/packing_list.png" \
   -F "documentType=PACKING_LIST" \
   -F "entityType=SHIPMENT" \
@@ -1214,7 +1262,7 @@ CUSTOMS_REVIEW=$(curl -s -X POST "$API_BASE/customs/declaration/$CUSTOMS_ID/revi
   -H "Authorization: Bearer $CUSTOMS_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
-    \"assignedInspector\": \"customs_admin\",
+    \"assignedInspector\": \"$CUSTOMS_INSPECTOR_USERNAME\",
     \"scheduledDate\": \"2026-11-04T10:00:00.000Z\",
     \"inspectionType\": \"STANDARD\",
     \"inspectorNotes\": \"E2E scheduled inspection\"
@@ -1227,7 +1275,7 @@ print_success "Customs review recorded on ledger"
 
 print_step "2a. Completing customs inspection (UNDER_REVIEW)..."
 CUSTOMS_COMPLETE_INSP=$(curl -s -X POST "$API_BASE/customs/declaration/$CUSTOMS_ID/complete-inspection" \
-  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Authorization: Bearer $CUSTOMS_INSPECTOR_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{\"inspectionResult\":\"PASSED\",\"inspectorComments\":\"E2E physical inspection passed\",\"completedDate\":\"2026-11-04T12:00:00.000Z\"}")
 if ! echo "$CUSTOMS_COMPLETE_INSP" | jq -e '.success // .data.success' > /dev/null 2>&1; then

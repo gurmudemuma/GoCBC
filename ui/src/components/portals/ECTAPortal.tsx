@@ -1090,25 +1090,17 @@ The exporter account is now active and can start using the system.`,
       }
     } catch (error: any) {
       console.error('Failed to approve application:', error);
+      const errorCode = error?.response?.data?.error?.code;
       const errorMessage = error?.response?.data?.error?.message || error?.message || 'Unknown error';
-      
+      const message = errorCode === 'OFFICER_CA_IDENTITY_REQUIRED'
+        ? errorMessage
+        : `Failed to approve the application.
+
+Error: ${errorMessage}`;
+
       setNotificationContent({
         title: '❌ Approval Failed',
-        message: `Failed to approve the application.
-
-Error: ${errorMessage}
-
-This may be due to:
-• Blockchain endorsement policy requirements
-• Network connectivity issues
-• Chaincode configuration
-
-Please check:
-1. All required Fabric peers are running
-2. Chaincode container is healthy
-3. Network configuration is correct
-
-Contact system administrator if the issue persists.`,
+        message,
         type: 'error'
       });
       setNotificationDialogOpen(true);

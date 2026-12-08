@@ -1894,7 +1894,7 @@ router.delete('/declaration/:declarationId/cancel',
  */
 router.post('/declaration/:declarationId/calculate-duty',
   authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'),
+  requireRole('CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER'),
   [
     param('declarationId').notEmpty().withMessage('Declaration ID is required'),
   ],
@@ -2301,7 +2301,7 @@ export default router;
  */
 router.post('/declaration/:declarationId/review',
   authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'),
+  requireRole('CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER'),
   [
     param('declarationId').notEmpty(),
     // The inspection dialog offers exactly these types, and sends the

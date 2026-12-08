@@ -33,6 +33,7 @@ Beyond the core export–LC–shipment–payment path (`docs/workflows.md`), the
 
 - Prefix: `/service-charges`
 - Fee catalog, invoices, reconciliation (often bank/exporter facing)
+- CBE Birr USSD push simulation is enabled by default outside production (`CBE_BIRR_MOCK_ENABLED=false` disables it). It follows push → accept/decline → simulated PIN verification → payment submission → staff reconciliation. The mock never requests/stores an actual PIN, connects to CBE Birr, or marks an invoice paid automatically.
 
 ## SWIFT
 

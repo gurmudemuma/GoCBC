@@ -1,5 +1,5 @@
 import express, { NextFunction, Request, Response } from 'express';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { body, param } from 'express-validator';
 import multer from 'multer';
 import { authMiddleware, requireRole } from '../middleware/auth';
@@ -8,10 +8,12 @@ import { validateRequest } from '../middleware/validation';
 import { DatabaseService } from '../services/databaseService';
 import { createOrGetServiceChargeInvoice, publicInvoice } from '../services/serviceChargeService';
 import { logAuditBestEffort } from '../utils/auditBestEffort';
+import { logger } from '../utils/logger';
+import { canVerifyServiceChargePayment, canViewServiceChargeReviewQueue } from '../utils/serviceChargePermissions';
 
 const router = express.Router();
 const db = DatabaseService.getInstance();
-const staffRoles = ['ADMIN', 'BANKS', 'BANK_ADMIN', 'ECTA', 'ECTA_ADMIN', 'ECX', 'ECX_ADMIN'];
+const staffRoles = ['ADMIN', 'BANKS', 'BANK_ADMIN', 'ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER', 'ECX', 'ECX_ADMIN'];
 const receiptUploadMiddleware = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
@@ -37,6 +39,36 @@ const optionalAuth = (req: Request, res: Response, next: NextFunction) => {
 
 function userOf(req: Request) {
   return (req as AuthenticatedRequest).user;
+}
+
+function cbeBirrMockEnabled(): boolean {
+  return process.env.NODE_ENV !== 'production' && process.env.CBE_BIRR_MOCK_ENABLED !== 'false';
+}
+
+function normalizeEthiopianMobile(value: unknown): string | null {
+  const phone = String(value || '').replace(/[\s()-]/g, '');
+  if (/^09\d{8}$/.test(phone)) return `+251${phone.slice(1)}`;
+  if (/^(?:\+251|251)9\d{8}$/.test(phone)) return phone.startsWith('+') ? phone : `+${phone}`;
+  return null;
+}
+
+function maskPhone(phone: string): string {
+  return `${phone.slice(0, 6)}****${phone.slice(-2)}`;
+}
+
+function invoiceCanBeAccessedByPayer(req: Request, invoice: any, email: string | null): boolean {
+  const user = userOf(req);
+  const ownsInvoice = Boolean(user?.exporterId && invoice.payer_id === user.exporterId);
+  const applicantOwnsInvoice = Boolean(
+    user?.applicationId && email && invoice.payer_email &&
+    email === String(invoice.payer_email).toLowerCase()
+  );
+  const publicApplicant = Boolean(
+    invoice.service_code === 'EXPORTER_APPLICATION' && email &&
+    email === String(invoice.payer_email || '').toLowerCase()
+  );
+  const publicInvoiceHolder = !user && invoice.service_code !== 'EXPORTER_APPLICATION';
+  return ownsInvoice || applicantOwnsInvoice || publicApplicant || publicInvoiceHolder;
 }
 
 function roleCanManagePortal(role: string, portal: string): boolean {
@@ -94,6 +126,11 @@ function safeInvoiceRow(row: any) {
     verificationNotes: row.verification_notes || null,
     verifiedBy: row.verified_by || null,
     verifiedAt: row.verified_at || null,
+    mockPaymentAttemptId: row.mock_attempt_id || null,
+    mockPaymentStatus: row.mock_attempt_status || null,
+    mockPaymentPhone: row.mock_phone_number_masked || null,
+    mockPaymentExpiresAt: row.mock_attempt_expires_at || null,
+    mockPaymentPinAttempts: Number(row.mock_attempt_pin_attempts || 0),
   };
 }
 
@@ -113,7 +150,12 @@ router.get('/catalog', optionalAuth, async (req: Request, res: Response) => {
         return Boolean(row.enabled);
       })
       .map((row: any) => safeCatalogRow(row, Boolean(user && roleCanManagePortal(user.role, row.portal))));
-    return res.json({ success: true, data: result, timestamp: new Date().toISOString() });
+    return res.json({
+      success: true,
+      data: result,
+      mockCbeBirrEnabled: cbeBirrMockEnabled(),
+      timestamp: new Date().toISOString(),
+    });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: { code: 'SERVICE_CHARGE_CATALOG_FAILED', message: error.message }, timestamp: new Date().toISOString() });
   }
@@ -205,28 +247,58 @@ router.get('/invoices', authMiddleware, async (req: Request, res: Response) => {
     const reviewQueue = req.query.review === 'true';
     let rows: any[];
     if (reviewQueue) {
-      if (!['ADMIN', 'BANKS', 'BANK_ADMIN', 'ECTA', 'ECTA_ADMIN', 'ECX', 'ECX_ADMIN'].includes(role)) {
+      if (!canViewServiceChargeReviewQueue(role)) {
         return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Portal staff access is required to review service charges' } });
       }
       const portal = role.startsWith('ECTA') ? 'ECTA' : role.startsWith('ECX') ? 'ECX' : null;
       rows = await db.all(
-        `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions
+        `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions,
+                mock_attempt.mock_attempt_id, mock_attempt.mock_phone_number_masked,
+                mock_attempt.mock_attempt_status, mock_attempt.mock_attempt_expires_at,
+                mock_attempt.mock_attempt_pin_attempts
          FROM service_charge_invoices i JOIN service_charge_catalog c USING (service_code)
+         LEFT JOIN LATERAL (
+           SELECT attempt_id AS mock_attempt_id, phone_number_masked AS mock_phone_number_masked,
+                  status AS mock_attempt_status, expires_at AS mock_attempt_expires_at,
+                  pin_attempts AS mock_attempt_pin_attempts
+           FROM service_charge_cbe_birr_attempts a WHERE a.invoice_id = i.invoice_id
+           ORDER BY created_at DESC LIMIT 1
+         ) mock_attempt ON TRUE
          WHERE ($1::text IS NULL OR c.portal = $1) AND ($2::boolean = FALSE OR i.status = 'PAYMENT_SUBMITTED')
          ORDER BY i.created_at DESC LIMIT 500`,
         [role === 'ADMIN' || role.startsWith('BANK') ? null : portal, true]
       );
     } else if (user.exporterId) {
       rows = await db.all(
-        `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions
+        `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions,
+                mock_attempt.mock_attempt_id, mock_attempt.mock_phone_number_masked,
+                mock_attempt.mock_attempt_status, mock_attempt.mock_attempt_expires_at,
+                mock_attempt.mock_attempt_pin_attempts
          FROM service_charge_invoices i JOIN service_charge_catalog c USING (service_code)
+         LEFT JOIN LATERAL (
+           SELECT attempt_id AS mock_attempt_id, phone_number_masked AS mock_phone_number_masked,
+                  status AS mock_attempt_status, expires_at AS mock_attempt_expires_at,
+                  pin_attempts AS mock_attempt_pin_attempts
+           FROM service_charge_cbe_birr_attempts a WHERE a.invoice_id = i.invoice_id
+           ORDER BY created_at DESC LIMIT 1
+         ) mock_attempt ON TRUE
          WHERE i.payer_id = $1 ORDER BY i.created_at DESC LIMIT 200`, [user.exporterId]
       );
     } else if (user.applicationId) {
       const applicant = await db.get('SELECT email FROM exporter_applications WHERE id = $1', [user.applicationId]);
       rows = applicant ? await db.all(
-        `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions
+        `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions,
+                mock_attempt.mock_attempt_id, mock_attempt.mock_phone_number_masked,
+                mock_attempt.mock_attempt_status, mock_attempt.mock_attempt_expires_at,
+                mock_attempt.mock_attempt_pin_attempts
          FROM service_charge_invoices i JOIN service_charge_catalog c USING (service_code)
+         LEFT JOIN LATERAL (
+           SELECT attempt_id AS mock_attempt_id, phone_number_masked AS mock_phone_number_masked,
+                  status AS mock_attempt_status, expires_at AS mock_attempt_expires_at,
+                  pin_attempts AS mock_attempt_pin_attempts
+           FROM service_charge_cbe_birr_attempts a WHERE a.invoice_id = i.invoice_id
+           ORDER BY created_at DESC LIMIT 1
+         ) mock_attempt ON TRUE
          WHERE LOWER(i.payer_email) = LOWER($1) ORDER BY i.created_at DESC LIMIT 200`, [applicant.email]
       ) : [];
     } else {
@@ -281,6 +353,12 @@ router.post('/invoices/:invoiceId/payment-reference', optionalAuth, uploadReceip
     }
     const safeFileName = receipt?.originalname.replace(/[\\/\0-\x1f\x7f]/g, '_').slice(-255) || null;
     const receiptHash = receipt ? createHash('sha256').update(receipt.buffer).digest('hex') : null;
+    await db.run(
+      `UPDATE service_charge_cbe_birr_attempts
+       SET status = 'EXPIRED', completed_at = CURRENT_TIMESTAMP
+       WHERE invoice_id = $1 AND status IN ('PUSH_SENT', 'PIN_REQUIRED')`,
+      [invoiceId]
+    );
     const updated = await db.get(
       `UPDATE service_charge_invoices SET status = 'PAYMENT_SUBMITTED', payment_method = 'BANK_TRANSFER',
          payment_reference = $2, payment_date = $3, payment_submitted_at = CURRENT_TIMESTAMP,
@@ -300,13 +378,261 @@ router.post('/invoices/:invoiceId/payment-reference', optionalAuth, uploadReceip
       oldValue: invoice.status, newValue: 'PAYMENT_SUBMITTED', metadata: { paymentMethod: 'BANK_TRANSFER', paymentDate: req.body.paymentDate, receiptUploaded: Boolean(receipt) },
     }, `service charge ${invoiceId} payment reference submitted`);
     const joined = await db.get(
-      `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions
+      `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions,
+              mock_attempt.mock_attempt_id, mock_attempt.mock_phone_number_masked,
+              mock_attempt.mock_attempt_status, mock_attempt.mock_attempt_expires_at,
+              mock_attempt.mock_attempt_pin_attempts
        FROM service_charge_invoices i JOIN service_charge_catalog c USING (service_code) WHERE i.invoice_id = $1`, [invoiceId]
     );
     return res.json({ success: true, data: safeInvoiceRow(joined || updated), timestamp: new Date().toISOString() });
   } catch (error: any) {
     if (error.code === '23505') return res.status(409).json({ success: false, error: { code: 'PAYMENT_REFERENCE_ALREADY_USED', message: 'That bank reference is already attached to another invoice' } });
     return res.status(500).json({ success: false, error: { code: 'PAYMENT_REFERENCE_FAILED', message: error.message }, timestamp: new Date().toISOString() });
+  }
+});
+
+router.post('/invoices/:invoiceId/cbe-birr/mock-push', optionalAuth, [
+  param('invoiceId').isLength({ min: 6, max: 80 }),
+  body('phoneNumber').isString().trim().isLength({ min: 9, max: 16 }),
+  body('payerEmail').optional().isEmail(),
+], validateRequest, async (req: Request, res: Response) => {
+  if (!cbeBirrMockEnabled()) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'CBE_BIRR_MOCK_DISABLED', message: 'The simulated CBE Birr flow is disabled outside explicitly enabled development/test environments' },
+    });
+  }
+  try {
+    const invoiceId = String(req.params.invoiceId);
+    const email = req.body.payerEmail ? String(req.body.payerEmail).trim().toLowerCase() : null;
+    const invoice = await db.get('SELECT * FROM service_charge_invoices WHERE invoice_id = $1', [invoiceId]);
+    if (!invoice) return res.status(404).json({ success: false, error: { code: 'INVOICE_NOT_FOUND', message: 'Service charge invoice was not found' } });
+    if (!invoiceCanBeAccessedByPayer(req, invoice, email)) {
+      return res.status(403).json({ success: false, error: { code: 'INVOICE_OWNER_MISMATCH', message: 'The invoice does not match the supplied payer identity' } });
+    }
+    if (!['PENDING_PAYMENT', 'REJECTED'].includes(invoice.status)) {
+      return res.status(409).json({ success: false, error: { code: 'INVALID_INVOICE_STATUS', message: `Cannot start a USSD push while invoice is ${invoice.status}` } });
+    }
+    const phoneNumber = normalizeEthiopianMobile(req.body.phoneNumber);
+    if (!phoneNumber) {
+      return res.status(400).json({ success: false, error: { code: 'CBE_BIRR_PHONE_INVALID', message: 'Enter an Ethiopian mobile number in 09XXXXXXXX or +2519XXXXXXXX format' } });
+    }
+
+    await db.run(
+      `UPDATE service_charge_cbe_birr_attempts
+       SET status = 'EXPIRED', completed_at = CURRENT_TIMESTAMP
+       WHERE invoice_id = $1 AND status IN ('PUSH_SENT', 'PIN_REQUIRED')
+         AND expires_at <= CURRENT_TIMESTAMP`,
+      [invoiceId]
+    );
+    const attemptId = `CBE-MOCK-${randomUUID()}`;
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+    const attempt = await db.get(
+      `INSERT INTO service_charge_cbe_birr_attempts (attempt_id, invoice_id, phone_number_masked, expires_at)
+       VALUES ($1, $2, $3, $4)
+       RETURNING attempt_id, phone_number_masked, status, expires_at`,
+      [attemptId, invoiceId, maskPhone(phoneNumber), expiresAt]
+    );
+    await logAuditBestEffort(req, {
+      entityType: 'SERVICE_CHARGE_INVOICE', entityId: invoiceId, action: 'CBE_BIRR_MOCK_PUSH_SENT',
+      oldValue: invoice.status, newValue: 'PUSH_SENT',
+      metadata: { attemptId, phoneNumber: maskPhone(phoneNumber), mock: true },
+    }, `simulated CBE Birr USSD prompt sent for service charge ${invoiceId}`);
+    return res.status(201).json({
+      success: true,
+      data: {
+        attemptId: attempt.attempt_id,
+        status: attempt.status,
+        phoneNumber: attempt.phone_number_masked,
+        expiresAt: attempt.expires_at,
+        mock: true,
+      },
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error: any) {
+    if (error.code === '23505') {
+      return res.status(409).json({ success: false, error: { code: 'CBE_BIRR_PUSH_PENDING', message: 'A simulated USSD prompt is already awaiting a response for this invoice' } });
+    }
+    return res.status(500).json({ success: false, error: { code: 'CBE_BIRR_MOCK_PUSH_FAILED', message: error.message }, timestamp: new Date().toISOString() });
+  }
+});
+
+router.post('/invoices/:invoiceId/cbe-birr/mock-confirm', optionalAuth, [
+  param('invoiceId').isLength({ min: 6, max: 80 }),
+  body('attemptId').isString().trim().isLength({ min: 10, max: 80 }),
+  body('outcome').isIn(['ACCEPTED', 'DECLINED', 'PIN_SUCCESS', 'PIN_FAILED']),
+  body('payerEmail').optional().isEmail(),
+], validateRequest, async (req: Request, res: Response) => {
+  if (!cbeBirrMockEnabled()) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'CBE_BIRR_MOCK_DISABLED', message: 'The simulated CBE Birr flow is disabled outside explicitly enabled development/test environments' },
+    });
+  }
+  const client = await db.getClient();
+  try {
+    const invoiceId = String(req.params.invoiceId);
+    const attemptId = String(req.body.attemptId);
+    const email = req.body.payerEmail ? String(req.body.payerEmail).trim().toLowerCase() : null;
+    await client.query('BEGIN');
+    const attemptResult = await client.query(
+      'SELECT * FROM service_charge_cbe_birr_attempts WHERE attempt_id = $1 AND invoice_id = $2 FOR UPDATE',
+      [attemptId, invoiceId]
+    );
+    const attempt = attemptResult.rows[0];
+    if (!attempt) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: { code: 'CBE_BIRR_ATTEMPT_NOT_FOUND', message: 'The simulated USSD attempt was not found for this invoice' } });
+    }
+    const invoiceResult = await client.query('SELECT * FROM service_charge_invoices WHERE invoice_id = $1 FOR UPDATE', [invoiceId]);
+    const invoice = invoiceResult.rows[0];
+    if (!invoice) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: { code: 'INVOICE_NOT_FOUND', message: 'Service charge invoice was not found' } });
+    }
+    if (!invoiceCanBeAccessedByPayer(req, invoice, email)) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ success: false, error: { code: 'INVOICE_OWNER_MISMATCH', message: 'The invoice does not match the supplied payer identity' } });
+    }
+    if (!['PUSH_SENT', 'PIN_REQUIRED'].includes(attempt.status)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ success: false, error: { code: 'CBE_BIRR_ATTEMPT_COMPLETED', message: `The simulated USSD attempt is already ${attempt.status.toLowerCase()}` } });
+    }
+    if (new Date(attempt.expires_at).getTime() <= Date.now()) {
+      await client.query(
+        `UPDATE service_charge_cbe_birr_attempts
+         SET status = 'EXPIRED', completed_at = CURRENT_TIMESTAMP WHERE attempt_id = $1`,
+        [attemptId]
+      );
+      await client.query('COMMIT');
+      return res.status(410).json({ success: false, error: { code: 'CBE_BIRR_ATTEMPT_EXPIRED', message: 'The simulated USSD prompt expired; request a new one' } });
+    }
+    if (req.body.outcome === 'DECLINED') {
+      await client.query(
+        `UPDATE service_charge_cbe_birr_attempts
+         SET status = 'DECLINED', completed_at = CURRENT_TIMESTAMP WHERE attempt_id = $1`,
+        [attemptId]
+      );
+      await client.query('COMMIT');
+      await logAuditBestEffort(req, {
+        entityType: 'SERVICE_CHARGE_INVOICE', entityId: invoiceId, action: 'CBE_BIRR_MOCK_DECLINED',
+        oldValue: attempt.status, newValue: 'DECLINED', metadata: { attemptId, mock: true },
+      }, `simulated CBE Birr USSD payment declined for service charge ${invoiceId}`);
+      return res.json({
+        success: true,
+        data: { invoiceId, attemptId, attemptStatus: 'DECLINED', invoiceStatus: invoice.status, mock: true },
+        timestamp: new Date().toISOString(),
+      });
+    }
+    if (req.body.outcome === 'ACCEPTED') {
+      if (attempt.status !== 'PUSH_SENT') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ success: false, error: { code: 'CBE_BIRR_INVALID_STAGE', message: 'Accept the USSD prompt before PIN verification' } });
+      }
+      const accepted = await client.query(
+        `UPDATE service_charge_cbe_birr_attempts SET status = 'PIN_REQUIRED'
+         WHERE attempt_id = $1 RETURNING pin_attempts`,
+        [attemptId]
+      );
+      await client.query('COMMIT');
+      await logAuditBestEffort(req, {
+        entityType: 'SERVICE_CHARGE_INVOICE', entityId: invoiceId, action: 'CBE_BIRR_MOCK_PROMPT_ACCEPTED',
+        oldValue: 'PUSH_SENT', newValue: 'PIN_REQUIRED', metadata: { attemptId, mock: true },
+      }, `simulated CBE Birr USSD prompt accepted for service charge ${invoiceId}`);
+      return res.json({
+        success: true,
+        data: { invoiceId, attemptId, attemptStatus: 'PIN_REQUIRED', pinAttempts: accepted.rows[0].pin_attempts, mock: true },
+        timestamp: new Date().toISOString(),
+      });
+    }
+    if (attempt.status !== 'PIN_REQUIRED') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ success: false, error: { code: 'CBE_BIRR_INVALID_STAGE', message: 'Accept the USSD prompt before PIN verification' } });
+    }
+    if (req.body.outcome === 'PIN_FAILED') {
+      const failed = await client.query(
+        `UPDATE service_charge_cbe_birr_attempts
+         SET pin_attempts = pin_attempts + 1,
+             status = CASE WHEN pin_attempts + 1 >= 3 THEN 'DECLINED' ELSE 'PIN_REQUIRED' END,
+             completed_at = CASE WHEN pin_attempts + 1 >= 3 THEN CURRENT_TIMESTAMP ELSE NULL END
+         WHERE attempt_id = $1
+         RETURNING status, pin_attempts`,
+        [attemptId]
+      );
+      const failedAttempt = failed.rows[0];
+      await client.query('COMMIT');
+      await logAuditBestEffort(req, {
+        entityType: 'SERVICE_CHARGE_INVOICE', entityId: invoiceId, action: 'CBE_BIRR_MOCK_PIN_FAILED',
+        oldValue: 'PIN_REQUIRED', newValue: failedAttempt.status,
+        metadata: { attemptId, pinAttempts: failedAttempt.pin_attempts, mock: true },
+      }, `simulated CBE Birr PIN verification failed for service charge ${invoiceId}`);
+      return res.json({
+        success: true,
+        data: {
+          invoiceId,
+          attemptId,
+          attemptStatus: failedAttempt.status,
+          pinAttempts: failedAttempt.pin_attempts,
+          remainingPinAttempts: Math.max(0, 3 - failedAttempt.pin_attempts),
+          mock: true,
+        },
+        timestamp: new Date().toISOString(),
+      });
+    }
+    if (req.body.outcome !== 'PIN_SUCCESS') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ success: false, error: { code: 'CBE_BIRR_INVALID_OUTCOME', message: 'Choose a supported simulated USSD outcome' } });
+    }
+    if (!['PENDING_PAYMENT', 'REJECTED'].includes(invoice.status)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ success: false, error: { code: 'INVALID_INVOICE_STATUS', message: `Cannot submit a mock payment while invoice is ${invoice.status}` } });
+    }
+
+    const paymentReference = `MOCK-CBE-${randomUUID().replace(/-/g, '').slice(0, 20).toUpperCase()}`;
+    await client.query(
+      `UPDATE service_charge_cbe_birr_attempts
+       SET status = 'CONFIRMED', payment_reference = $2, completed_at = CURRENT_TIMESTAMP
+       WHERE attempt_id = $1 AND status = 'PIN_REQUIRED'`,
+      [attemptId, paymentReference]
+    );
+    const submittedInvoice = await client.query(
+      `UPDATE service_charge_invoices SET status = 'PAYMENT_SUBMITTED', payment_method = 'CBE_BIRR_USSD',
+         payment_reference = $2, payment_date = CURRENT_DATE, payment_submitted_at = CURRENT_TIMESTAMP,
+         verification_notes = NULL, verified_by = NULL, verified_by_org = NULL, verified_at = NULL,
+         verification_reference_match = FALSE, verification_amount_match = FALSE, verification_date_match = FALSE,
+         updated_at = CURRENT_TIMESTAMP
+       WHERE invoice_id = $1 RETURNING payment_date`,
+      [invoiceId, paymentReference]
+    );
+    await client.query('COMMIT');
+    await logAuditBestEffort(req, {
+      entityType: 'SERVICE_CHARGE_INVOICE', entityId: invoiceId, action: 'CBE_BIRR_MOCK_PAYMENT_SUBMITTED',
+      oldValue: invoice.status,       newValue: 'PAYMENT_SUBMITTED', metadata: { attemptId, paymentReference, mock: true, pinVerified: true },
+    }, `simulated CBE Birr payment submitted for staff verification for service charge ${invoiceId}`);
+    return res.json({
+      success: true,
+      data: {
+        invoiceId,
+        attemptId,
+        attemptStatus: 'CONFIRMED',
+        invoiceStatus: 'PAYMENT_SUBMITTED',
+        paymentMethod: 'CBE_BIRR_USSD',
+        paymentReference,
+        paymentDate: String(submittedInvoice.rows[0].payment_date).slice(0, 10),
+        mock: true,
+      },
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error: any) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError) {
+      logger.error(`[ServiceCharges] Failed to roll back CBE Birr mock attempt ${req.params.invoiceId}:`, rollbackError);
+    }
+    logger.error(`[ServiceCharges] CBE Birr mock confirmation failed for invoice ${req.params.invoiceId}:`, error);
+    return res.status(500).json({ success: false, error: { code: 'CBE_BIRR_MOCK_CONFIRM_FAILED', message: error.message }, timestamp: new Date().toISOString() });
+  } finally {
+    client.release();
   }
 });
 
@@ -331,13 +657,13 @@ router.post('/invoices/:invoiceId/verify', authMiddleware, requireRole(...staffR
     }
     const portal = await client.query('SELECT portal FROM service_charge_catalog WHERE service_code = $1', [invoice.service_code]);
     const reviewerRole = String(user.role || '').toUpperCase();
-    if (!(reviewerRole === 'ADMIN' || reviewerRole.startsWith('BANK') || roleCanManagePortal(reviewerRole, portal.rows[0]?.portal))) {
+    if (!canVerifyServiceChargePayment(reviewerRole, portal.rows[0]?.portal)) {
       await client.query('ROLLBACK');
-      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Only the service owner or bank staff can verify this transfer reference' } });
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Only the service owner or bank staff can verify this payment' } });
     }
     if (invoice.status !== 'PAYMENT_SUBMITTED') {
       await client.query('ROLLBACK');
-      return res.status(409).json({ success: false, error: { code: 'PAYMENT_NOT_SUBMITTED', message: 'Only invoices with a submitted transfer reference can be verified' } });
+      return res.status(409).json({ success: false, error: { code: 'PAYMENT_NOT_SUBMITTED', message: 'Only invoices with a submitted payment can be verified' } });
     }
     const decision = String(req.body.decision);
     const statementMatches = {
@@ -349,7 +675,7 @@ router.post('/invoices/:invoiceId/verify', authMiddleware, requireRole(...staffR
       await client.query('ROLLBACK');
       return res.status(400).json({
         success: false,
-        error: { code: 'BANK_STATEMENT_MATCH_REQUIRED', message: 'Confirm that the transfer reference, invoice amount and currency, and payment date all match the official bank statement before marking this invoice paid' },
+        error: { code: 'PAYMENT_STATEMENT_MATCH_REQUIRED', message: 'Confirm that the payment reference, invoice amount and currency, and payment date all match the official payment statement before marking this invoice paid' },
       });
     }
     const updated = await client.query(
@@ -427,8 +753,18 @@ router.get('/invoices/:invoiceId', optionalAuth, async (req: Request, res: Respo
   try {
     const email = req.query.email ? String(req.query.email).trim().toLowerCase() : null;
     const row = await db.get(
-      `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions
+      `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions,
+              mock_attempt.mock_attempt_id, mock_attempt.mock_phone_number_masked,
+              mock_attempt.mock_attempt_status, mock_attempt.mock_attempt_expires_at,
+              mock_attempt.mock_attempt_pin_attempts
        FROM service_charge_invoices i JOIN service_charge_catalog c USING (service_code)
+       LEFT JOIN LATERAL (
+         SELECT attempt_id AS mock_attempt_id, phone_number_masked AS mock_phone_number_masked,
+                status AS mock_attempt_status, expires_at AS mock_attempt_expires_at,
+                pin_attempts AS mock_attempt_pin_attempts
+         FROM service_charge_cbe_birr_attempts a WHERE a.invoice_id = i.invoice_id
+         ORDER BY created_at DESC LIMIT 1
+       ) mock_attempt ON TRUE
        WHERE i.invoice_id = $1`, [req.params.invoiceId]
     );
     if (!row) return res.status(404).json({ success: false, error: { code: 'INVOICE_NOT_FOUND', message: 'Service charge invoice was not found' } });

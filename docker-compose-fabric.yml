@@ -462,7 +462,7 @@ services:
     image: coffee-chaincode:1
     environment:
       - CHAINCODE_SERVER_ADDRESS=0.0.0.0:9999
-      - CORE_CHAINCODE_ID_NAME=coffee:6cc36833fd21035c9bb180fc37f9c6b30f16350cf477d84deda825e623e29a6c
+      - CORE_CHAINCODE_ID_NAME=coffee:d8f8569c3b7013cb15b5dfb6a894bcaa50bf68cc07baf5626e88e417b56b9008
       - CHAINCODE_TLS_DISABLED=true
       - CHAINCODE_TLS_CERT_FILE=/certs/tls/server.crt
       - CHAINCODE_TLS_KEY_FILE=/certs/tls/server.key
@@ -565,6 +565,7 @@ services:
       - FABRIC_REQUIRED=false
       - FABRIC_AS_LOCALHOST=false
       - FABRIC_WALLET_PATH=./wallet
+      - FABRIC_DEV_LOCAL_MSP_IDENTITIES=true
       - FABRIC_CHANNEL_NAME=coffeechannel
       - FABRIC_CHAINCODE_NAME=coffee
       - DATABASE_URL=postgresql://cecbs:cecbs123@cecbs-postgres:5432/cecbs

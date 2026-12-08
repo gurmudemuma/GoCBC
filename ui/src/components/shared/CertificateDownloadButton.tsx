@@ -28,7 +28,7 @@ const CertificateDownloadButton: React.FC<CertificateDownloadButtonProps> = ({
       await downloadCertificate(data);
     } catch (error) {
       console.error('Download failed:', error);
-      alert('Failed to download certificate. Please try again.');
+      alert(error instanceof Error ? error.message : 'Failed to download certificate. Please try again.');
     } finally {
       setDownloading(false);
     }

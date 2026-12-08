@@ -3,6 +3,7 @@
 
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
 import { API_BASE_URL } from '@/config/api.config';
+import { notifyServiceChargeRequired } from '@/utils/serviceChargePrompt';
 import { 
   ApiResponse, 
   PaginatedResponse, 
@@ -58,6 +59,20 @@ class CECBSApi {
       (response) => response,
       async (error) => {
         const originalRequest = error.config;
+
+        if (
+          error.response?.status === 402 &&
+          error.response.data?.error?.code === 'SERVICE_CHARGE_REQUIRED' &&
+          error.response.data?.data?.invoice?.invoiceId &&
+          !['ECTA_SALES_CONTRACT_REGISTRATION', 'EXPORTER_APPLICATION'].includes(
+            error.response.data.data.invoice.serviceCode
+          )
+        ) {
+          notifyServiceChargeRequired({
+            invoice: error.response.data.data.invoice,
+            mockCbeBirrEnabled: error.response.data.data.mockCbeBirrEnabled === true,
+          });
+        }
         
         // Handle authentication errors (401 Unauthorized)
         if (error.response?.status === 401 && !originalRequest._retry) {

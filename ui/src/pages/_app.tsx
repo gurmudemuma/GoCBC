@@ -8,6 +8,7 @@ import { ToastContainer } from 'react-toastify';
 import { AuthProvider } from '@/contexts/AuthContext';
 import { DynamicThemeProvider } from '@/contexts/ThemeContext';
 import NavigationBar from '@/components/NavigationBar';
+import ServiceChargePaymentPrompt from '@/components/common/ServiceChargePaymentPrompt';
 import { useRouter } from 'next/router';
 import 'react-toastify/dist/ReactToastify.css';
 
@@ -24,6 +25,7 @@ function AppContent({ Component, pageProps }: AppProps) {
       <Box sx={{ flexGrow: 1, width: '100%', minWidth: 0 }}>
         <Component {...pageProps} />
       </Box>
+      <ServiceChargePaymentPrompt />
     </Box>
   );
 }

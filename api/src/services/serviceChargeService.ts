@@ -53,8 +53,9 @@ export async function createOrGetServiceChargeInvoice(inputRaw: ServiceChargeInv
     error.code = 'SERVICE_CHARGE_NOT_FOUND';
     throw error;
   }
+
   if (!catalog.enabled || Number(catalog.amount) <= 0 || !catalog.bank_name || !catalog.bank_account) {
-    const error: any = new Error(`The ${input.serviceCode} fee is not configured yet`);
+    const error: any = new Error(`The ${input.serviceCode} fee is disabled; an administrator must configure and enable it before this service can proceed`);
     error.status = 409;
     error.code = 'SERVICE_CHARGE_NOT_CONFIGURED';
     throw error;
@@ -77,17 +78,30 @@ export async function createOrGetServiceChargeInvoice(inputRaw: ServiceChargeInv
 export function publicInvoice(invoice: any): any {
   if (!invoice) return null;
   const catalog = invoice.catalog || invoice;
+  const mockPaymentExpiresAt = invoice.mock_attempt_expires_at || null;
+  const mockPaymentInProgress = invoice.mock_payment_in_progress !== undefined
+    ? invoice.mock_payment_in_progress === true
+    : ['PUSH_SENT', 'PIN_REQUIRED'].includes(invoice.mock_attempt_status) &&
+      mockPaymentExpiresAt !== null &&
+      new Date(mockPaymentExpiresAt).getTime() > Date.now();
   return {
     invoiceId: invoice.invoice_id || invoice.invoiceId,
     serviceCode: invoice.service_code || invoice.serviceCode,
     title: catalog.title,
     referenceId: invoice.reference_id || invoice.referenceId,
+    payerEmail: invoice.payer_email || invoice.payerEmail || null,
     amount: Number(invoice.amount),
     currency: invoice.currency,
     status: invoice.status,
     paymentMethod: invoice.payment_method || null,
     paymentReference: invoice.payment_reference || null,
     paymentDate: invoice.payment_date ? String(invoice.payment_date).slice(0, 10) : null,
+    mockPaymentAttemptId: invoice.mock_attempt_id || null,
+    mockPaymentStatus: invoice.mock_attempt_status || null,
+    mockPaymentPhone: invoice.mock_phone_number_masked || null,
+    mockPaymentExpiresAt,
+    mockPaymentInProgress,
+    mockPaymentPinAttempts: Number(invoice.mock_attempt_pin_attempts || 0),
     receiptAvailable: Boolean(invoice.receipt_file_data || invoice.receipt_file_name),
     receiptFileName: invoice.receipt_file_name || null,
     receiptMimeType: invoice.receipt_mime_type || null,
@@ -128,6 +142,11 @@ export async function serviceChargeGateResult(inputRaw: ServiceChargeInvoiceInpu
     };
   }
 
+  // If we are in skip mode, we bypass the gate
+  if (process.env.SKIP_SERVICE_CHARGES === 'true') {
+    return { required: true, paid: true };
+  }
+
   if (await paidInvoiceExists(input)) return { required: true, paid: true };
 
   const catalog = await getServiceChargeCatalog(input.serviceCode);
@@ -154,7 +173,17 @@ export async function serviceChargeGateResult(inputRaw: ServiceChargeInvoiceInpu
 
   try {
     const invoice = await createOrGetServiceChargeInvoice(input);
-    return { required: true, paid: false, invoice: publicInvoice(invoice) };
+    const mockAttempt = await db.get(
+      `SELECT attempt_id AS mock_attempt_id, status AS mock_attempt_status,
+              phone_number_masked AS mock_phone_number_masked, pin_attempts AS mock_attempt_pin_attempts,
+              expires_at AS mock_attempt_expires_at,
+              (status IN ('PUSH_SENT', 'PIN_REQUIRED')
+                AND expires_at > CURRENT_TIMESTAMP) AS mock_payment_in_progress
+       FROM service_charge_cbe_birr_attempts
+       WHERE invoice_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [invoice.invoice_id]
+    );
+    return { required: true, paid: false, invoice: publicInvoice({ ...invoice, ...mockAttempt }) };
   } catch (error: any) {
     return {
       required: true,
@@ -171,6 +200,13 @@ export function requireServiceCharge(
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const result = await serviceChargeGateResult(await resolveContext(req));
+
+      // If we are in skip mode, we proceed immediately
+      if (process.env.SKIP_SERVICE_CHARGES === 'true') {
+        next();
+        return;
+      }
+
       if (
         !result.required ||
         result.paid ||
@@ -182,15 +218,18 @@ export function requireServiceCharge(
       const error = result.error || {
         status: 402,
         code: 'SERVICE_CHARGE_REQUIRED',
-        message: `Service charge payment is required. Pay ${result.invoice?.currency} ${result.invoice?.amount} for ${result.invoice?.serviceCode} in the Service Charges section, then retry.`,
+        message: `Service charge payment is required for ${result.invoice?.serviceCode}. Submit payment and retry this action after staff verifies it.`,
       };
       if (result.invoice) {
-        error.message = `Service charge payment is required. Pay ${result.invoice.currency} ${result.invoice.amount} for ${result.invoice.serviceCode} in the Service Charges section, then retry.`;
+        error.message = `Service charge payment is required for ${result.invoice.serviceCode}. Submit payment and retry this action after staff verifies it.`;
       }
       res.status(error.status).json({
         success: false,
         error: { code: error.code, message: error.message },
-        data: { invoice: result.invoice || null },
+        data: {
+          invoice: result.invoice || null,
+          mockCbeBirrEnabled: process.env.NODE_ENV !== 'production' && process.env.CBE_BIRR_MOCK_ENABLED !== 'false',
+        },
         timestamp: new Date().toISOString(),
       });
     } catch (error: any) {
@@ -207,7 +246,12 @@ export function requireServiceCharge(
 export async function checkApplicationRegistrationCharge(input: {
   invoiceId?: string;
   email: string;
-}): Promise<{ required: boolean; paid: boolean; invoice?: any; error?: { status: number; code: string; message: string } }> {
+}): Promise<{ required: boolean; paid: boolean; paymentInProgress?: boolean; invoice?: any; error?: { status: number; code: string; message: string } }> {
+  // If we are in skip mode, we bypass the application charge check
+  if (process.env.SKIP_SERVICE_CHARGES === 'true') {
+    return { required: true, paid: true };
+  }
+
   const context = normalizeInvoiceInput({
     serviceCode: 'EXPORTER_APPLICATION',
     referenceId: input.email,
@@ -217,8 +261,18 @@ export async function checkApplicationRegistrationCharge(input: {
   const invoiceIdClause = input.invoiceId ? ' AND i.invoice_id = $4' : '';
   if (input.invoiceId) invoiceParams.push(input.invoiceId);
   const invoice = await db.get(
-    `SELECT i.*, c.title, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions
+    `SELECT i.*, c.title, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions,
+            a.attempt_id AS mock_attempt_id, a.status AS mock_attempt_status,
+            a.phone_number_masked AS mock_phone_number_masked, a.pin_attempts AS mock_attempt_pin_attempts,
+            a.expires_at AS mock_attempt_expires_at,
+            (a.status IN ('PUSH_SENT', 'PIN_REQUIRED')
+              AND a.expires_at > CURRENT_TIMESTAMP) AS mock_payment_in_progress
      FROM service_charge_invoices i JOIN service_charge_catalog c USING (service_code)
+     LEFT JOIN LATERAL (
+       SELECT attempt_id, status, phone_number_masked, pin_attempts, expires_at
+       FROM service_charge_cbe_birr_attempts WHERE invoice_id = i.invoice_id
+       ORDER BY created_at DESC LIMIT 1
+     ) a ON TRUE
      WHERE i.service_code = $1 AND i.reference_id = $2
        AND LOWER(i.payer_email) = $3${invoiceIdClause}
      ORDER BY i.created_at DESC LIMIT 1`,
@@ -229,9 +283,11 @@ export async function checkApplicationRegistrationCharge(input: {
   // disabled. New applicants are only charged while the catalog is enabled.
   if (invoice) {
     const paid = invoice.status === 'PAID';
+    const paymentInProgress = invoice.mock_payment_in_progress === true;
     return {
       required: true,
       paid,
+      paymentInProgress,
       invoice: publicInvoice(invoice),
       error: paid ? undefined : {
         status: 402,

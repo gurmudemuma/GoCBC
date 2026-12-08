@@ -1371,7 +1371,7 @@ async function updateShipmentStatusHandler(_req: Request, res: Response) {
 }
 router.put('/:shipmentID/status',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'EXPORTER', 'CUSTOMS', 'CUSTOMS_ADMIN', 'ECTA', 'ECTA_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER', 'EXPORTER', 'CUSTOMS', 'CUSTOMS_ADMIN', 'ECTA', 'ECTA_ADMIN'),
   [
     param('shipmentID').notEmpty().withMessage('Shipment ID is required'),
     body('status').notEmpty().withMessage('Status is required'),
@@ -1732,7 +1732,7 @@ router.get('/:shipmentID/traceability',
  *         description: Internal server error
  */
 router.post('/:shipmentID/bill-of-lading',
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [
     param('shipmentID').notEmpty().withMessage('Shipment ID is required'),
     body('billOfLadingNo').notEmpty().withMessage('B/L number is required'),
@@ -1912,7 +1912,7 @@ router.post('/:shipmentID/bill-of-lading',
  *         description: Internal server error
  */
 router.put('/:shipmentID/shipping-status', authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'), (_req: Request, res: Response) =>
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'), (_req: Request, res: Response) =>
     res.status(410).json({
       success: false,
       error: { code: 'DEDICATED_SHIPMENT_ACTION_REQUIRED', message: 'Location updates cannot advance shipment state. Use the dedicated action for the current shipping step.' },
@@ -2011,7 +2011,7 @@ router.put('/:shipmentID/shipping-status', authMiddleware,
  *         description: Internal server error
  */
 router.post('/:shipmentID/book-freight',
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [
     param('shipmentID').notEmpty().withMessage('Shipment ID is required'),
     body('freightForwarder').notEmpty().withMessage('Freight forwarder is required'),
@@ -2180,7 +2180,7 @@ router.post('/:shipmentID/book-freight',
 );
 
 router.post('/:shipmentID/pickup', authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'), (_req: Request, res: Response) =>
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'), (_req: Request, res: Response) =>
     res.status(410).json({
       success: false,
       error: { code: 'DEDICATED_SHIPMENT_ACTION_REQUIRED', message: 'Pickup is no longer a lifecycle shortcut. Use the dedicated land-transport action after customs clearance.' },
@@ -2228,7 +2228,7 @@ router.post('/:shipmentID/pickup', authMiddleware,
  *         description: Internal server error
  */
 router.post('/:shipmentID/delivery', authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'), (_req: Request, res: Response) =>
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'), (_req: Request, res: Response) =>
     res.status(410).json({
       success: false,
       error: { code: 'DEDICATED_SHIPMENT_ACTION_REQUIRED', message: 'Use the final delivery action after recording destination arrival so post-delivery work and audit history are initialized.' },
@@ -2292,7 +2292,7 @@ router.post('/:shipmentID/lc-documents',
  * Start land transport from Addis to Djibouti (CUSTOMS_CLEARED → LAND_TRANSPORT)
  */
 router.post('/:shipmentID/land-transport/start',
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [
     param('shipmentID').notEmpty().withMessage('Shipment ID is required'),
     body('transportCompany').notEmpty().withMessage('Transport company is required'),
@@ -2368,7 +2368,7 @@ router.post('/:shipmentID/land-transport/start',
  * Record arrival at Djibouti Port (LAND_TRANSPORT → PORT_ARRIVED)
  */
 router.post('/:shipmentID/port/arrive',
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [param('shipmentID').notEmpty().withMessage('Shipment ID is required')],
   validateRequest,
   async (req, res) => {
@@ -2463,7 +2463,7 @@ router.post('/:shipmentID/port/arrive',
  * Record container stuffing (PORT_ARRIVED → CONTAINER_STUFFED)
  */
 router.post('/:shipmentID/container/stuff',
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [
     param('shipmentID').notEmpty().withMessage('Shipment ID is required'),
     body('containerNumber').notEmpty().withMessage('Container number is required'),
@@ -2541,7 +2541,7 @@ router.post('/:shipmentID/container/stuff',
  * Record container loaded on vessel (CONTAINER_STUFFED → VESSEL_LOADED)
  */
 router.post('/:shipmentID/vessel/load',
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [param('shipmentID').notEmpty().withMessage('Shipment ID is required')],
   validateRequest,
   async (req, res) => {
@@ -2620,7 +2620,7 @@ router.post('/:shipmentID/vessel/load',
  * Record vessel departure (VESSEL_LOADED → DEPARTED)
  */
 router.post('/:shipmentID/vessel/depart',
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [param('shipmentID').notEmpty().withMessage('Shipment ID is required')],
   validateRequest,
   async (req, res) => {
@@ -2697,7 +2697,7 @@ router.post('/:shipmentID/vessel/depart',
  * Update to in-transit status (DEPARTED → IN_TRANSIT)
  */
 router.post('/:shipmentID/in-transit/update',
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [param('shipmentID').notEmpty().withMessage('Shipment ID is required')],
   validateRequest,
   async (req, res) => {
@@ -2766,7 +2766,7 @@ router.post('/:shipmentID/in-transit/update',
  * Record arrival at destination port (IN_TRANSIT → DESTINATION_ARRIVED)
  */
 router.post('/:shipmentID/destination/arrive',
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [param('shipmentID').notEmpty().withMessage('Shipment ID is required')],
   validateRequest,
   async (req, res) => {
@@ -2835,7 +2835,7 @@ router.post('/:shipmentID/destination/arrive',
  * Complete final delivery (DESTINATION_ARRIVED → DELIVERED)
  */
 router.post('/:shipmentID/delivery/complete',
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [param('shipmentID').notEmpty().withMessage('Shipment ID is required')],
   validateRequest,
   async (req, res) => {
@@ -2948,7 +2948,7 @@ router.post('/:shipmentID/delivery/complete',
 // use POST; the behaviour is now identical to PUT.
 router.post('/:shipmentID/status',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'EXPORTER', 'CUSTOMS', 'CUSTOMS_ADMIN', 'ECTA', 'ECTA_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER', 'EXPORTER', 'CUSTOMS', 'CUSTOMS_ADMIN', 'ECTA', 'ECTA_ADMIN'),
   [body('status').notEmpty()],
   validateRequest,
   updateShipmentStatusHandler
@@ -2957,7 +2957,7 @@ router.post('/:shipmentID/status',
 // POST /shipments/:shipmentID/reject-action - record a rejected proposed step on the ledger.
 router.post('/:shipmentID/reject-action',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [
     param('shipmentID').notEmpty().withMessage('Shipment ID is required'),
     body('proposedAction').isIn([
@@ -3022,7 +3022,7 @@ router.post('/:shipmentID/reject-action',
  */
 router.post('/:shipmentID/shipping-document',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [
     param('shipmentID').notEmpty().withMessage('Shipment ID is required'),
     body('transportMode').isIn(['SEA', 'AIR']).withMessage('Transport mode must be SEA or AIR'),
@@ -3145,7 +3145,7 @@ router.post('/:shipmentID/shipping-document',
  */
 router.post('/:shipmentId/container/stuff',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   async (req, res) => {
     try {
       const { shipmentId } = req.params;
@@ -3219,7 +3219,7 @@ router.post('/:shipmentId/container/stuff',
  */
 router.post('/:shipmentId/vessel/load',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   async (req, res) => {
     try {
       const { shipmentId } = req.params;
@@ -3282,7 +3282,7 @@ router.post('/:shipmentId/vessel/load',
  */
 router.post('/:shipmentId/vessel/depart',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   async (req, res) => {
     try {
       const { shipmentId } = req.params;
@@ -3345,7 +3345,7 @@ router.post('/:shipmentId/vessel/depart',
  */
 router.post('/:shipmentId/in-transit/update',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   async (req, res) => {
     try {
       const { shipmentId } = req.params;
@@ -3403,7 +3403,7 @@ router.post('/:shipmentId/in-transit/update',
  */
 router.post('/:shipmentId/destination/arrive',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   async (req, res) => {
     try {
       const { shipmentId } = req.params;
@@ -3502,7 +3502,7 @@ router.post('/:shipmentId/destination/arrive',
  */
 router.put('/:shipmentID/logistics-status',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [
     param('shipmentID').notEmpty().withMessage('Shipment ID is required'),
     body('logisticsStatus')

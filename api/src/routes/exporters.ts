@@ -18,6 +18,8 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { validateBankAccount, validatePhoneNumber, validateTIN } from '../utils/fieldValidation';
 import { checkApplicationRegistrationCharge, requireServiceCharge } from '../services/serviceChargeService';
+import { CryptoUserService } from '../services/cryptoUserService';
+import DigitalSignatureService, { type X509Certificate } from '../services/digitalSignatureService';
 
 /** express-validator custom: phone must be valid E.164 for its country. */
 const phoneValidator = (value: unknown) => {
@@ -260,16 +262,24 @@ router.post('/exporter-applications',
         invoiceId: applicationData.serviceChargeInvoiceId,
         email: applicationData.email,
       });
-      if (registrationCharge.required && !registrationCharge.paid) {
+      if (
+        registrationCharge.required &&
+        !registrationCharge.paid &&
+        registrationCharge.invoice?.status !== 'PAYMENT_SUBMITTED' &&
+        !registrationCharge.paymentInProgress
+      ) {
         const error = registrationCharge.error || {
           status: 402,
           code: 'SERVICE_CHARGE_REQUIRED',
-          message: 'The exporter registration fee must be verified as paid before submitting the application',
+          message: 'Submit payment details with the application; ECTA must verify the fee before approving it',
         };
         return res.status(error.status).json({
           success: false,
           error: { code: error.code, message: error.message },
-          data: { invoice: registrationCharge.invoice || null },
+          data: {
+            invoice: registrationCharge.invoice || null,
+            mockCbeBirrEnabled: process.env.NODE_ENV !== 'production' && process.env.CBE_BIRR_MOCK_ENABLED !== 'false',
+          },
           timestamp: new Date().toISOString(),
         });
       }
@@ -589,6 +599,31 @@ router.post('/exporter-applications/:applicationId/approve',
         return;
       }
 
+      let signingCertificate: X509Certificate;
+      try {
+        const signerUserId = Number((req as any).user?.userId);
+        signingCertificate = await CryptoUserService.getInstance()
+          .getSigningCertificate(signerUserId, 'ECTAMSP');
+      } catch (error) {
+        logger.error('ECTA license approval requires an active officer MSP CA identity:', error);
+        const ectaCaEnrollmentConfigured = Boolean(
+          process.env.FABRIC_CA_URL_ECTA &&
+          process.env.FABRIC_CA_NAME_ECTA &&
+          process.env.FABRIC_CA_TLS_CA_ECTA &&
+          process.env.FABRIC_CA_AFFILIATION_ECTA
+        );
+        return res.status(503).json({
+          success: false,
+          error: {
+            code: 'OFFICER_CA_IDENTITY_REQUIRED',
+            message: ectaCaEnrollmentConfigured
+              ? 'ECTA approval permission is present, but this officer has no active, trusted individual Fabric CA signing identity. Verify or enroll the officer’s own CA identity through Admin Portal > User Management > Fabric CA Identity, then retry.'
+              : 'ECTA approval permission is present, but this API is not configured to enroll or reconcile individual ECTA CA identities. Configure FABRIC_CA_URL_ECTA, FABRIC_CA_NAME_ECTA, FABRIC_CA_TLS_CA_ECTA, and FABRIC_CA_AFFILIATION_ECTA, then verify or enroll the officer’s own identity. Approval has not registered the exporter or issued a license.',
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+
       // Step 1: Register exporter on blockchain (CRITICAL - must succeed)
       // Bank details are required at approve time: a licence must never
       // be issued with no bank account on file. The effective value is
@@ -718,7 +753,7 @@ router.post('/exporter-applications/:applicationId/approve',
         blockchainTxId: result.txId,
       };
       
-      const licenseResult = await licensePdfService.generateLicense(licenseData);
+      const licenseResult = await licensePdfService.generateLicense(licenseData, signingCertificate);
       logger.info(`✅ License PDF generated: ${licenseResult.pdfPath}`);
 
       // Step 3: Convert temporary credentials to full account
@@ -3228,6 +3263,110 @@ router.get('/analytics/summary', authMiddleware, async (req, res) => {
 // LICENSE MANAGEMENT ENDPOINTS
 // ============================================================================
 
+/**
+ * @swagger
+ * /api/v1/exporters/me/licenses:
+ *   get:
+ *     summary: List issued license certificates for the authenticated exporter
+ *     tags: [Exporters]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Approved exporter licenses and verified PDF availability
+ */
+router.get('/me/licenses',
+  authMiddleware,
+  requireRole('EXPORTER'),
+  async (req: Request, res: Response) => {
+    try {
+      const user = (req as any).user;
+      const account = await postgresDb.get(
+        `SELECT exporter_id, username
+         FROM users
+         WHERE id = $1 AND UPPER(role) = 'EXPORTER'`,
+        [user?.userId]
+      );
+      const exporterId = String(account?.exporter_id || account?.username || '').trim();
+
+      if (!exporterId) {
+        res.status(403).json({
+          success: false,
+          error: { code: 'EXPORTER_ACCOUNT_NOT_LINKED', message: 'This account is not linked to an exporter record' },
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+
+      const applications = await postgresDb.all(
+        `SELECT company_name,
+                COALESCE(NULLIF(ecta_license_number, ''), license_number) AS license_number,
+                license_issued_date, license_expiry_date
+         FROM exporter_applications
+         WHERE LOWER(status) = 'approved'
+           AND LOWER(exporter_id) = LOWER($1)
+           AND COALESCE(NULLIF(ecta_license_number, ''), NULLIF(license_number, '')) IS NOT NULL
+         ORDER BY license_issued_date DESC NULLS LAST, application_id`,
+        [exporterId]
+      );
+      const licensePdfService = require('../services/licensePdfService').default;
+      const fs = require('fs');
+      const seen = new Set<string>();
+      const licenses: Array<{
+        licenseNumber: string;
+        companyName: string;
+        issuedAt: string | null;
+        expiresAt: string | null;
+        availability: 'AVAILABLE' | 'MISSING' | 'INVALID_SIGNATURE';
+      }> = [];
+
+      for (const application of applications) {
+        const licenseNumber = String(application.license_number);
+        if (seen.has(licenseNumber) || !licensePdfService.isValidLicenseNumber(licenseNumber)) continue;
+        seen.add(licenseNumber);
+
+        const pdfPath = licensePdfService.getLicensePath(licenseNumber);
+        let availability: 'AVAILABLE' | 'MISSING' | 'INVALID_SIGNATURE' = 'MISSING';
+        if (fs.existsSync(pdfPath)) {
+          if (!fs.existsSync(`${pdfPath}.signature-chain.json`)) {
+            availability = 'INVALID_SIGNATURE';
+          } else {
+            const signature = await DigitalSignatureService.verifyDocumentSignatures(pdfPath);
+            if (signature.isValid &&
+                signature.certificateTrustStatus === 'TRUSTED_BY_CONFIGURED_MSP_ROOT' &&
+                signature.signatures.some((entry) => entry.organization === 'ECTAMSP')) {
+              availability = 'AVAILABLE';
+            } else {
+              availability = 'INVALID_SIGNATURE';
+            }
+          }
+        }
+
+        licenses.push({
+          licenseNumber,
+          companyName: application.company_name,
+          issuedAt: application.license_issued_date,
+          expiresAt: application.license_expiry_date,
+          availability,
+        });
+      }
+
+      res.json({
+        success: true,
+        data: licenses,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error: any) {
+      logger.error('Failed to retrieve exporter license certificates:', error);
+      res.status(500).json({
+        success: false,
+        error: { code: 'LICENSE_LIST_FAILED', message: 'Failed to retrieve license certificates' },
+        timestamp: new Date().toISOString(),
+      });
+    }
+  }
+);
+
 // GET /licenses/:licenseNumber/download - Download license PDF (Authenticated)
 router.get('/licenses/:licenseNumber/download',
   authMiddleware,
@@ -3245,6 +3384,44 @@ router.get('/licenses/:licenseNumber/download',
         });
         return;
       }
+
+      const user = (req as any).user;
+      const role = String(user?.role || '').toUpperCase();
+      const staffRoles = new Set(['ADMIN', 'ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER', 'ECTA_OFFICER']);
+      let isOwner = false;
+      if (role === 'EXPORTER') {
+        const account = await postgresDb.get(
+          `SELECT exporter_id, username
+           FROM users
+           WHERE id = $1 AND UPPER(role) = 'EXPORTER'`,
+          [user?.userId]
+        );
+        const exporterId = String(account?.exporter_id || account?.username || '').trim();
+        if (exporterId) {
+          const ownedLicense = await postgresDb.get(
+            `SELECT 1
+             FROM exporter_applications
+             WHERE LOWER(status) = 'approved'
+               AND LOWER(exporter_id) = LOWER($1)
+               AND (license_number = $2 OR ecta_license_number = $2)
+             LIMIT 1`,
+            [exporterId, licenseNumber]
+          );
+          isOwner = Boolean(ownedLicense);
+        }
+      }
+
+      if (!isOwner && !staffRoles.has(role)) {
+        res.status(role === 'EXPORTER' ? 404 : 403).json({
+          success: false,
+          error: {
+            code: role === 'EXPORTER' ? 'LICENSE_NOT_FOUND' : 'FORBIDDEN',
+            message: role === 'EXPORTER' ? 'License not found' : 'You are not permitted to download license certificates',
+          },
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
       
       const pdfPath = licensePdfService.getLicensePath(licenseNumber);
       
@@ -3253,6 +3430,21 @@ router.get('/licenses/:licenseNumber/download',
           success: false,
           error: { code: 'LICENSE_NOT_FOUND', message: 'License document not found' },
           timestamp: new Date().toISOString()
+        });
+        return;
+      }
+
+      const signature = await DigitalSignatureService.verifyDocumentSignatures(pdfPath);
+      if (!signature.isValid ||
+          signature.certificateTrustStatus !== 'TRUSTED_BY_CONFIGURED_MSP_ROOT' ||
+          !signature.signatures.some((entry) => entry.organization === 'ECTAMSP')) {
+        res.status(409).json({
+          success: false,
+          error: {
+            code: 'LICENSE_SIGNATURE_INVALID',
+            message: 'This stored license has no valid ECTA MSP CA signature and cannot be downloaded as an issued certificate',
+          },
+          timestamp: new Date().toISOString(),
         });
         return;
       }

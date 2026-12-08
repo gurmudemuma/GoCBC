@@ -6,7 +6,7 @@ import {
   Box, Container, TextField, Button, Typography, Alert, Grid,
   InputAdornment, Divider, Paper, List, ListItem, ListItemIcon,
   ListItemText, MenuItem, alpha, Fade, Zoom, Stack, Chip,
-  IconButton, Tooltip, Avatar,
+  IconButton, Tooltip, Avatar, FormControlLabel, Radio, RadioGroup,
 } from '@mui/material';
 import {
   Business, Person, AttachMoney, Description, CheckCircle, Coffee,
@@ -70,6 +70,7 @@ const MIN_CAPITAL_BY_EXPORTER_TYPE: Record<string, number> = {
 
 type DocKey = 'tinDoc' | 'businessLicenseDoc' | 'bankStatementDoc' | 'tasterCertDoc' | 'labCertDoc' | 'historyDoc';
 type DocFiles = Record<DocKey, File | null>;
+type RegistrationPaymentMethod = 'BANK_TRANSFER' | 'CBE_BIRR_USSD';
 
 interface FormData {
   companyName: string; tinNumber: string; businessLicenseNumber: string; registrationDate: string;
@@ -96,6 +97,13 @@ interface RegistrationInvoice {
   payeeName?: string | null;
   paymentInstructions?: string | null;
   verificationNotes?: string | null;
+  paymentMethod?: RegistrationPaymentMethod | null;
+  mockPaymentAttemptId?: string | null;
+  mockPaymentStatus?: string | null;
+  mockPaymentPhone?: string | null;
+  mockPaymentExpiresAt?: string | null;
+  mockPaymentInProgress?: boolean;
+  mockPaymentPinAttempts?: number;
 }
 
 // ─── Upload adornment — lives inside the TextField as endAdornment ────────────
@@ -260,10 +268,14 @@ const RegisterExporterPage = () => {
   const [submittedApp, setSubmittedApp] = useState<{ applicationId: string; username: string; emailSent: boolean; tempPassword?: string } | null>(null);
   const [uploadFailures, setUploadFailures] = useState<string[]>([]);
   const [registrationInvoice, setRegistrationInvoice] = useState<RegistrationInvoice | null>(null);
+  const [registrationPaymentMethod, setRegistrationPaymentMethod] = useState<RegistrationPaymentMethod>('BANK_TRANSFER');
   const [registrationPaymentReference, setRegistrationPaymentReference] = useState('');
   const [registrationPaymentDate, setRegistrationPaymentDate] = useState('');
   const [registrationPaymentReceipt, setRegistrationPaymentReceipt] = useState<File | null>(null);
   const [paymentLoading, setPaymentLoading] = useState(false);
+  const [mockCbeBirrEnabled, setMockCbeBirrEnabled] = useState(false);
+  const [mockCbeBirrPhone, setMockCbeBirrPhone] = useState('');
+  const [paymentNotice, setPaymentNotice] = useState('');
   const [mounted, setMounted] = React.useState(false);
   const [docsTouched, setDocsTouched] = useState(false); // turns upload buttons red after first failed attempt
   React.useEffect(() => { setMounted(true); }, []);
@@ -290,6 +302,8 @@ const RegisterExporterPage = () => {
       setRegistrationPaymentReference('');
       setRegistrationPaymentDate('');
       setRegistrationPaymentReceipt(null);
+      setMockCbeBirrPhone('');
+      setPaymentNotice('');
     }
     // Field validation 2026-11-16: phone is a full E.164 value managed by
     // PhoneInput (country selector + per-country length) — no slicing here.
@@ -304,9 +318,14 @@ const RegisterExporterPage = () => {
     if (!registrationInvoice) return;
     setPaymentLoading(true);
     setError('');
+    setPaymentNotice('');
     try {
       const res = await api.get(`/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}?email=${encodeURIComponent(formData.email.trim())}`);
-      setRegistrationInvoice(res.data.data);
+      const invoice = res.data.data as RegistrationInvoice;
+      setRegistrationInvoice(invoice);
+      if (invoice.status === 'PAYMENT_SUBMITTED' && invoice.paymentMethod) {
+        setRegistrationPaymentMethod(invoice.paymentMethod);
+      }
     } catch (err: any) {
       setError(err.response?.data?.error?.message || err.message || 'Could not refresh the registration fee status.');
     } finally {
@@ -332,20 +351,24 @@ const RegisterExporterPage = () => {
     }
   };
 
-  const submitRegistrationPaymentReference = async () => {
-    if (!registrationInvoice) return;
-    const reference = (registrationPaymentReference || registrationInvoice.paymentReference || '').trim();
-    const paymentDate = (registrationPaymentDate || registrationInvoice.paymentDate || '').trim();
+  const submitRegistrationPaymentReference = async (
+    invoiceOverride?: RegistrationInvoice
+  ): Promise<RegistrationInvoice | null> => {
+    const invoice = invoiceOverride || registrationInvoice;
+    if (!invoice) return null;
+    const reference = (registrationPaymentReference || invoice.paymentReference || '').trim();
+    const paymentDate = (registrationPaymentDate || invoice.paymentDate || '').trim();
     if (reference.length < 4) {
       setError('Enter the bank transfer reference (at least 4 characters).');
-      return;
+      return null;
     }
     if (!paymentDate) {
       setError('Enter the date the bank transfer was made.');
-      return;
+      return null;
     }
     setPaymentLoading(true);
     setError('');
+    setPaymentNotice('');
     try {
       const paymentData = new FormData();
       paymentData.append('paymentMethod', 'BANK_TRANSFER');
@@ -353,14 +376,82 @@ const RegisterExporterPage = () => {
       paymentData.append('paymentDate', paymentDate);
       paymentData.append('payerEmail', formData.email.trim());
       if (registrationPaymentReceipt) paymentData.append('receipt', registrationPaymentReceipt);
-      await api.post(`/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}/payment-reference`, paymentData, { headers: { 'Content-Type': 'multipart/form-data' } });
+      await api.post(`/service-charges/invoices/${encodeURIComponent(invoice.invoiceId)}/payment-reference`, paymentData, { headers: { 'Content-Type': 'multipart/form-data' } });
       setRegistrationPaymentReference('');
       setRegistrationPaymentDate('');
       setRegistrationPaymentReceipt(null);
-      const refreshed = await api.get(`/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}?email=${encodeURIComponent(formData.email.trim())}`);
-      setRegistrationInvoice(refreshed.data.data);
+      const refreshed = await api.get(`/service-charges/invoices/${encodeURIComponent(invoice.invoiceId)}?email=${encodeURIComponent(formData.email.trim())}`);
+      const updatedInvoice = refreshed.data.data as RegistrationInvoice;
+      setRegistrationInvoice(updatedInvoice);
+      setRegistrationPaymentMethod('BANK_TRANSFER');
+      return updatedInvoice;
     } catch (err: any) {
       setError(err.response?.data?.error?.message || err.message || 'Could not submit the bank transfer reference.');
+      return null;
+    } finally {
+      setPaymentLoading(false);
+    }
+  };
+
+  const startRegistrationMockCbeBirrPush = async () => {
+    if (!registrationInvoice) return;
+    if (!mockCbeBirrPhone.trim()) {
+      setError('Enter an Ethiopian mobile number to simulate the CBE Birr USSD push.');
+      return;
+    }
+    setPaymentLoading(true);
+    setError('');
+    setPaymentNotice('');
+    try {
+      const response = await api.post(
+        `/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}/cbe-birr/mock-push`,
+        { phoneNumber: mockCbeBirrPhone, payerEmail: formData.email.trim() },
+      );
+      const refreshed = await api.get(`/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}?email=${encodeURIComponent(formData.email.trim())}`);
+      const updatedInvoice = refreshed.data.data as RegistrationInvoice;
+      setRegistrationInvoice(updatedInvoice);
+      if (updatedInvoice.paymentMethod || updatedInvoice.mockPaymentInProgress) {
+        setRegistrationPaymentMethod(updatedInvoice.paymentMethod || 'CBE_BIRR_USSD');
+      }
+      setRegistrationPaymentMethod('CBE_BIRR_USSD');
+      setPaymentNotice(`CBE Birr USSD payment request sent to ${response.data.data.phoneNumber}.`);
+    } catch (err: any) {
+      setError(err.response?.data?.error?.message || err.message || 'Could not start the simulated CBE Birr prompt.');
+    } finally {
+      setPaymentLoading(false);
+    }
+  };
+
+  const completeRegistrationMockCbeBirrPush = async (outcome: 'ACCEPTED' | 'DECLINED' | 'PIN_SUCCESS' | 'PIN_FAILED') => {
+    if (!registrationInvoice?.mockPaymentAttemptId) return;
+    setPaymentLoading(true);
+    setError('');
+    setPaymentNotice('');
+    try {
+      const response = await api.post(
+        `/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}/cbe-birr/mock-confirm`,
+        {
+          attemptId: registrationInvoice.mockPaymentAttemptId,
+          outcome,
+          payerEmail: formData.email.trim(),
+        },
+      );
+      const refreshed = await api.get(`/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}?email=${encodeURIComponent(formData.email.trim())}`);
+      setRegistrationInvoice(refreshed.data.data);
+      const { attemptStatus, remainingPinAttempts, paymentReference } = response.data.data;
+      if (outcome === 'ACCEPTED') {
+        setPaymentNotice('Prompt accepted. The customer would now enter the CBE Birr PIN on their phone; the mock never requests or stores a real PIN.');
+      } else if (outcome === 'PIN_FAILED') {
+        setPaymentNotice(attemptStatus === 'DECLINED'
+          ? 'The simulated PIN was incorrect three times. The request was cancelled; the invoice is still unpaid.'
+          : `Simulated incorrect PIN. ${remainingPinAttempts} attempt${remainingPinAttempts === 1 ? '' : 's'} remaining.`);
+      } else if (outcome === 'PIN_SUCCESS') {
+        setPaymentNotice(`Mock payment ${paymentReference} was submitted. ECTA staff must verify it before the application can be submitted.`);
+      } else {
+        setPaymentNotice('The USSD payment request was declined; the invoice is still awaiting payment.');
+      }
+    } catch (err: any) {
+      setError(err.response?.data?.error?.message || err.message || 'Could not complete the simulated CBE Birr prompt.');
     } finally {
       setPaymentLoading(false);
     }
@@ -421,15 +512,44 @@ const RegisterExporterPage = () => {
         const currentInvoice = await api.get(`/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}?email=${encodeURIComponent(formData.email.trim())}`);
         const invoice = currentInvoice.data.data as RegistrationInvoice;
         setRegistrationInvoice(invoice);
-        if (invoice.status !== 'PAID') {
-          setError(invoice.status === 'PAYMENT_SUBMITTED'
-            ? 'Your transfer details are awaiting ECTA verification. The application can be submitted after the fee is verified as paid.'
-            : 'Pay the exporter registration fee and have the transfer verified before submitting this application.');
-          return;
+        if (!['PAID', 'PAYMENT_SUBMITTED'].includes(invoice.status)) {
+          if (registrationPaymentMethod === 'CBE_BIRR_USSD' && invoice.mockPaymentInProgress) {
+            serviceChargeInvoiceId = invoice.invoiceId;
+          } else if (registrationPaymentMethod === 'CBE_BIRR_USSD') {
+            setError('Send a mock USSD prompt and wait for confirmation before submitting the application.');
+            return;
+          } else {
+            const reference = (registrationPaymentReference || invoice.paymentReference || '').trim();
+            const paymentDate = (registrationPaymentDate || invoice.paymentDate || '').trim();
+            if (reference.length < 4 || !paymentDate) {
+              setError('Enter the bank transfer reference and date, or send an active simulated CBE Birr prompt, before submitting both to ECTA.');
+              return;
+            }
+            const submittedInvoice = await submitRegistrationPaymentReference(invoice);
+            if (!submittedInvoice) return;
+            if (submittedInvoice.status !== 'PAYMENT_SUBMITTED') {
+              setError('Payment details were not submitted for ECTA verification. Please try again.');
+              return;
+            }
+            serviceChargeInvoiceId = submittedInvoice.invoiceId;
+          }
+        } else if (
+          invoice.status === 'PAYMENT_SUBMITTED' &&
+          (
+            (registrationPaymentReference.trim() && registrationPaymentReference.trim() !== invoice.paymentReference) ||
+            (registrationPaymentDate.trim() && registrationPaymentDate.trim() !== invoice.paymentDate) ||
+            Boolean(registrationPaymentReceipt)
+          )
+        ) {
+          const submittedInvoice = await submitRegistrationPaymentReference(invoice);
+          if (!submittedInvoice) return;
+          serviceChargeInvoiceId = submittedInvoice.invoiceId;
+        } else {
+          serviceChargeInvoiceId = invoice.invoiceId;
         }
-        serviceChargeInvoiceId = invoice.invoiceId;
       } else {
         const catalogResponse = await api.get('/service-charges/catalog?portal=ECTA');
+        setMockCbeBirrEnabled(catalogResponse.data?.mockCbeBirrEnabled === true);
         const registrationFee = (catalogResponse.data?.data || []).find((item: any) => item.serviceCode === 'EXPORTER_APPLICATION');
         if (registrationFee?.enabled) {
           const invoiceResponse = await api.post('/service-charges/invoices', {
@@ -438,6 +558,7 @@ const RegisterExporterPage = () => {
             payerEmail: formData.email.trim(),
           });
           setRegistrationInvoice(invoiceResponse.data.data);
+          setRegistrationPaymentMethod('BANK_TRANSFER');
           setRegistrationPaymentReference('');
           return;
         }
@@ -527,7 +648,7 @@ const RegisterExporterPage = () => {
                   <Alert severity={registrationInvoice.status === 'PAID' ? 'success' : 'info'} sx={{ mb: 2, textAlign: 'left' }}>
                     {registrationInvoice.status === 'PAID'
                       ? 'Your exporter registration fee is verified.'
-                      : `Your bank transfer reference for invoice ${registrationInvoice.invoiceId} is submitted. ECTA will verify the transfer before approving your application.`}
+                      : `${registrationInvoice.paymentMethod === 'CBE_BIRR_USSD' ? 'Your simulated CBE Birr payment' : 'Your bank transfer reference'} for invoice ${registrationInvoice.invoiceId} is submitted. ECTA will verify the payment before approving your application.`}
                   </Alert>
                 )}
                 {/* LEG 1 (F2): the REAL application ID + login username
@@ -726,7 +847,7 @@ const RegisterExporterPage = () => {
                     <Typography variant="h5" fontWeight={700} sx={{ my: 1.5 }}>
                       {new Intl.NumberFormat('en-ET', { style: 'currency', currency: registrationInvoice.currency }).format(registrationInvoice.amount)}
                     </Typography>
-                    {registrationInvoice.status !== 'PAID' && (
+                    {registrationInvoice.status !== 'PAID' && registrationPaymentMethod === 'BANK_TRANSFER' && (
                       <Box sx={{ bgcolor: alpha(C.purple, 0.05), p: 2, borderRadius: 1.5, mb: 2 }}>
                         <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 0.5 }}>Bank transfer details</Typography>
                         <Typography variant="body2">{registrationInvoice.payeeName ? `${registrationInvoice.payeeName} · ` : ''}{registrationInvoice.bankName || 'Bank details pending'}</Typography>
@@ -734,14 +855,72 @@ const RegisterExporterPage = () => {
                         {registrationInvoice.paymentInstructions && <Typography variant="body2" sx={{ mt: 0.5 }}>{registrationInvoice.paymentInstructions}</Typography>}
                       </Box>
                     )}
+                    {paymentNotice && <Alert severity="info" sx={{ mb: 2 }} onClose={() => setPaymentNotice('')}>{paymentNotice}</Alert>}
+                    {['PENDING_PAYMENT', 'REJECTED'].includes(registrationInvoice.status) && (
+                      <Box sx={{ mb: 2 }}>
+                        <Typography variant="subtitle2" fontWeight={700}>Choose a payment method</Typography>
+                        <RadioGroup
+                          value={registrationPaymentMethod}
+                          onChange={(event) => setRegistrationPaymentMethod(event.target.value as 'BANK_TRANSFER' | 'CBE_BIRR_USSD')}
+                        >
+                          <FormControlLabel value="BANK_TRANSFER" control={<Radio />} label="Bank transfer" />
+                          {mockCbeBirrEnabled && <FormControlLabel value="CBE_BIRR_USSD" control={<Radio />} label="CBE Birr USSD (simulation only)" />}
+                        </RadioGroup>
+                      </Box>
+                    )}
+                    {registrationPaymentMethod === 'CBE_BIRR_USSD' && mockCbeBirrEnabled && ['PENDING_PAYMENT', 'REJECTED'].includes(registrationInvoice.status) && (
+                      <Box sx={{ border: '1px solid', borderColor: alpha(C.purple, 0.25), borderRadius: 1.5, p: 2, mb: 2 }}>
+                        <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 0.5 }}>CBE Birr USSD</Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                          This mock does not connect to CBE Birr or collect your actual PIN. Staff verification is still required after simulated PIN verification.
+                        </Typography>
+                        {['PUSH_SENT', 'PIN_REQUIRED'].includes(registrationInvoice.mockPaymentStatus || '') && registrationInvoice.mockPaymentAttemptId ? (
+                          <Stack spacing={1}>
+                            <Alert severity={registrationInvoice.mockPaymentStatus === 'PIN_REQUIRED' ? 'warning' : 'info'}>
+                              {registrationInvoice.mockPaymentStatus === 'PIN_REQUIRED'
+                                ? 'Prompt accepted. The customer would confirm the amount and enter their PIN on the phone. This mock does not collect a real PIN.'
+                                : `USSD prompt sent to ${registrationInvoice.mockPaymentPhone || 'your phone'}. Accept or decline within five minutes.`}
+                            </Alert>
+                            {registrationInvoice.mockPaymentStatus === 'PUSH_SENT' ? (
+                              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                                <Button variant="contained" disabled={paymentLoading} onClick={() => void completeRegistrationMockCbeBirrPush('ACCEPTED')}>Accept USSD request</Button>
+                                <Button variant="outlined" disabled={paymentLoading} onClick={() => void completeRegistrationMockCbeBirrPush('DECLINED')}>Decline request</Button>
+                              </Stack>
+                            ) : (
+                              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                                <Button variant="outlined" disabled={paymentLoading} onClick={() => void completeRegistrationMockCbeBirrPush('PIN_FAILED')}>Simulate incorrect PIN</Button>
+                                <Button variant="contained" disabled={paymentLoading} onClick={() => void completeRegistrationMockCbeBirrPush('PIN_SUCCESS')}>Simulate PIN verification</Button>
+                              </Stack>
+                            )}
+                          </Stack>
+                        ) : (
+                          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                            <TextField
+                              size="small"
+                              label="Ethiopian mobile number"
+                              placeholder="09XXXXXXXX"
+                              value={mockCbeBirrPhone}
+                              onChange={(event) => setMockCbeBirrPhone(event.target.value)}
+                            />
+                            <Button variant="outlined" disabled={paymentLoading} onClick={() => void startRegistrationMockCbeBirrPush()}>
+                              {paymentLoading ? 'Sending mock prompt…' : 'Send mock USSD prompt'}
+                            </Button>
+                          </Stack>
+                        )}
+                        {registrationInvoice.mockPaymentStatus === 'EXPIRED' && <Alert severity="warning" sx={{ mt: 1 }}>The previous simulated USSD prompt expired. You can request another one.</Alert>}
+                        {registrationInvoice.mockPaymentStatus === 'DECLINED' && <Alert severity="warning" sx={{ mt: 1 }}>The previous simulated USSD request was declined. You can request another one.</Alert>}
+                      </Box>
+                    )}
                     {registrationInvoice.status === 'PAYMENT_SUBMITTED' && (
                       <Alert severity="info" sx={{ mb: 2 }}>
-                        Your transfer details were submitted and are awaiting ECTA verification. You can submit the application after the fee is verified as paid.
+                        Your {registrationInvoice.paymentMethod === 'CBE_BIRR_USSD' ? 'simulated CBE Birr payment' : 'transfer details'} are awaiting ECTA verification. Submit the application now and ECTA will review both the application and payment.
                       </Alert>
                     )}
                     {registrationInvoice.status === 'PENDING_PAYMENT' && (
                       <Alert severity="warning" sx={{ mb: 2 }}>
-                        Complete the bank transfer, submit the transfer details, and wait for ECTA to verify payment before submitting this application.
+                        {registrationPaymentMethod === 'BANK_TRANSFER'
+                          ? 'Complete a bank transfer and enter its reference and date below. Submit Application sends the payment details and application to ECTA for review.'
+                          : 'Send the simulated USSD prompt. Once it is active, Submit Application sends the application to ECTA while payment remains pending.'}
                       </Alert>
                     )}
                     {registrationInvoice.receiptAvailable && (
@@ -754,7 +933,7 @@ const RegisterExporterPage = () => {
                     )}
                     {registrationInvoice.status === 'PAID' ? (
                       <Alert severity="success" sx={{ mb: 2 }}>Payment verified. You can now submit your application.</Alert>
-                    ) : (
+                    ) : registrationInvoice.status !== 'PAYMENT_SUBMITTED' && registrationPaymentMethod === 'BANK_TRANSFER' ? (
                       <Stack spacing={1} sx={{ mb: 2 }}>
                         <TextField
                           fullWidth
@@ -777,13 +956,13 @@ const RegisterExporterPage = () => {
                             {registrationPaymentReceipt?.name || (registrationInvoice.receiptAvailable ? `Replace receipt${registrationInvoice.receiptFileName ? ` · ${registrationInvoice.receiptFileName}` : ''}` : 'Attach optional receipt (PDF, JPG, PNG)')}
                             <input hidden type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" onChange={(event) => setRegistrationPaymentReceipt(event.target.files?.[0] || null)} />
                           </Button>
-                          <Button variant="contained" onClick={submitRegistrationPaymentReference} disabled={paymentLoading || (registrationPaymentReference || registrationInvoice.paymentReference || '').trim().length < 4 || !(registrationPaymentDate || registrationInvoice.paymentDate)} sx={{ whiteSpace: 'nowrap' }}>
+                          <Button variant="contained" onClick={() => void submitRegistrationPaymentReference()} disabled={paymentLoading || (registrationPaymentReference || registrationInvoice.paymentReference || '').trim().length < 4 || !(registrationPaymentDate || registrationInvoice.paymentDate)} sx={{ whiteSpace: 'nowrap' }}>
                             {registrationInvoice.status === 'PAYMENT_SUBMITTED' ? 'Update transfer details' : 'Submit transfer details'}
                           </Button>
                         </Stack>
                         <Typography variant="caption" color="text.secondary">The receipt is optional (PDF, JPG, or PNG up to 5 MB). ECTA staff will verify these details against the official bank statement.</Typography>
                       </Stack>
-                    )}
+                    ) : null}
                     <Button variant="text" onClick={refreshRegistrationInvoice} disabled={paymentLoading}>
                       {paymentLoading ? 'Checking…' : 'Refresh payment status'}
                     </Button>
@@ -796,9 +975,9 @@ const RegisterExporterPage = () => {
                     sx={{ ...btnSx, borderColor: alpha(C.purple, 0.4), color: C.purple, borderWidth: 2, '&:hover': { borderWidth: 2, borderColor: C.purple, bgcolor: alpha(C.purple, 0.05) } }}>
                     Edit Application
                   </Button>
-                  <Button variant="contained" size="large" startIcon={<Send />} onClick={handleSubmit} disabled={loading || paymentLoading || Boolean(registrationInvoice && registrationInvoice.status !== 'PAID')}
+                  <Button variant="contained" size="large" startIcon={<Send />} onClick={handleSubmit} disabled={loading || paymentLoading || Boolean(registrationInvoice && !['PAID', 'PAYMENT_SUBMITTED'].includes(registrationInvoice.status) && (registrationPaymentMethod === 'CBE_BIRR_USSD' ? !registrationInvoice.mockPaymentInProgress : (registrationPaymentReference || registrationInvoice.paymentReference || '').trim().length < 4 || !(registrationPaymentDate || registrationInvoice.paymentDate)))}
                     sx={{ ...btnSx, background: purpleGrad, boxShadow: `0 4px 16px ${alpha(C.purple, 0.35)}`, '&:hover': { background: `linear-gradient(135deg,${C.purpleDark} 0%,${C.purpleDarker} 100%)`, boxShadow: `0 6px 20px ${alpha(C.purple, 0.45)}` }, '&:disabled': { opacity: 0.6 } }}>
-                    {loading ? 'Submitting…' : registrationInvoice ? registrationInvoice.status === 'PAID' ? 'Submit Application' : 'Payment verification required' : 'Continue to submit'}
+                    {loading ? 'Submitting…' : registrationInvoice && registrationInvoice.status !== 'PAID' ? registrationPaymentMethod === 'CBE_BIRR_USSD' ? 'Submit Application to ECTA' : 'Submit Payment & Application' : 'Submit Application'}
                   </Button>
                 </Stack>
               </Box>

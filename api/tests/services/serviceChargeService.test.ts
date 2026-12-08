@@ -219,4 +219,58 @@ describe("service charge enforcement", () => {
       error: { status: 503, code: "SERVICE_CHARGE_NOT_CONFIGURED" },
     });
   });
+
+  it("allows application submission while the registration USSD prompt is active", async () => {
+    mockGet.mockResolvedValueOnce({
+      invoice_id: "SC-USSD-ACTIVE",
+      service_code: "EXPORTER_APPLICATION",
+      reference_id: "applicant@example.com",
+      payer_email: "applicant@example.com",
+      title: "Exporter registration application",
+      amount: "1",
+      currency: "ETB",
+      status: "PENDING_PAYMENT",
+      mock_attempt_id: "CBE-MOCK-1",
+      mock_attempt_status: "PUSH_SENT",
+      mock_payment_in_progress: true,
+    });
+
+    await expect(
+      checkApplicationRegistrationCharge({ email: "applicant@example.com" }),
+    ).resolves.toMatchObject({
+      required: true,
+      paid: false,
+      paymentInProgress: true,
+      invoice: {
+        status: "PENDING_PAYMENT",
+        mockPaymentStatus: "PUSH_SENT",
+        mockPaymentInProgress: true,
+      },
+    });
+  });
+
+  it("does not allow application submission for an expired USSD prompt", async () => {
+    mockGet.mockResolvedValueOnce({
+      invoice_id: "SC-USSD-EXPIRED",
+      service_code: "EXPORTER_APPLICATION",
+      reference_id: "applicant@example.com",
+      payer_email: "applicant@example.com",
+      title: "Exporter registration application",
+      amount: "1",
+      currency: "ETB",
+      status: "PENDING_PAYMENT",
+      mock_attempt_id: "CBE-MOCK-2",
+      mock_attempt_status: "PUSH_SENT",
+      mock_payment_in_progress: false,
+    });
+
+    await expect(
+      checkApplicationRegistrationCharge({ email: "applicant@example.com" }),
+    ).resolves.toMatchObject({
+      required: true,
+      paid: false,
+      paymentInProgress: false,
+      invoice: { mockPaymentInProgress: false },
+    });
+  });
 });

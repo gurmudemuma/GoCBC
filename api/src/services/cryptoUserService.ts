@@ -11,7 +11,11 @@ import { logger } from '../utils/logger';
 import { DatabaseService } from './databaseService';
 import FabricService from './fabricService';
 import { openSecureFabricWallet } from '../utils/fabricWalletStorage';
-import { getFabricCertificateTrustStatus } from '../utils/fabricCertificateTrust';
+import {
+  getFabricCertificateTrustStatus,
+  hasCompatibleFabricSigningKeyUsage,
+} from '../utils/fabricCertificateTrust';
+import type { X509Certificate } from './digitalSignatureService';
 
 interface BlockchainIdentity {
   userId: number;
@@ -38,6 +42,15 @@ export class FabricCaUnavailableError extends Error {
   constructor(operation: 'enroll' | 'revoke' | 'renew') {
     super(`Fabric CA ${operation} is not configured. No Fabric MSP identity was changed.`);
     this.name = 'FabricCaUnavailableError';
+  }
+}
+
+export class FabricCaConfigurationError extends Error {
+  public readonly code = 'FABRIC_CA_CONFIGURATION_INVALID';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'FabricCaConfigurationError';
   }
 }
 
@@ -90,6 +103,63 @@ export class CryptoUserService {
       throw new FabricCaUnavailableError(operation);
     }
 
+    let parsedCaUrl: URL;
+    try {
+      parsedCaUrl = new URL(caUrl);
+    } catch {
+      throw new FabricCaConfigurationError(`FABRIC_CA_URL_${configKey} must be a valid URL`);
+    }
+    if ((process.env.NODE_ENV === 'production' && parsedCaUrl.protocol !== 'https:') ||
+        (!['https:', 'http:'].includes(parsedCaUrl.protocol)) ||
+        parsedCaUrl.username || parsedCaUrl.password ||
+        parsedCaUrl.search || parsedCaUrl.hash) {
+      throw new FabricCaConfigurationError(
+        `FABRIC_CA_URL_${configKey} must use HTTPS in production and must not contain credentials, query parameters, or a fragment`
+      );
+    }
+
+    const tlsCertificates = fs.readFileSync(tlsCaPath, 'utf8')
+      .match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
+    if (tlsCertificates.length === 0 ||
+        tlsCertificates.some((pem) => !new crypto.X509Certificate(pem).ca)) {
+      throw new FabricCaConfigurationError(
+        `FABRIC_CA_TLS_CA_${configKey} must contain one or more valid CA certificates`
+      );
+    }
+
+    const mspRootPath = process.env[`FABRIC_MSP_CA_ROOT_${configKey}`];
+    if (process.env.NODE_ENV === 'production' && (!mspRootPath || !fs.existsSync(mspRootPath))) {
+      throw new FabricCaConfigurationError(
+        `FABRIC_MSP_CA_ROOT_${configKey} must point to the issuing organization's trusted MSP root bundle in production`
+      );
+    }
+    if (mspRootPath) {
+      const mspRoots = fs.readFileSync(mspRootPath, 'utf8')
+        .match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
+      if (mspRoots.length === 0 ||
+          mspRoots.some((pem) => !new crypto.X509Certificate(pem).ca)) {
+        throw new FabricCaConfigurationError(
+          `FABRIC_MSP_CA_ROOT_${configKey} must contain one or more valid CA certificates`
+        );
+      }
+    }
+    const mspIntermediatePath = process.env[`FABRIC_MSP_CA_INTERMEDIATE_${configKey}`];
+    if (mspIntermediatePath) {
+      if (!fs.existsSync(mspIntermediatePath)) {
+        throw new FabricCaConfigurationError(
+          `FABRIC_MSP_CA_INTERMEDIATE_${configKey} does not exist`
+        );
+      }
+      const intermediates = fs.readFileSync(mspIntermediatePath, 'utf8')
+        .match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
+      if (intermediates.length === 0 ||
+          intermediates.some((pem) => !new crypto.X509Certificate(pem).ca)) {
+        throw new FabricCaConfigurationError(
+          `FABRIC_MSP_CA_INTERMEDIATE_${configKey} must contain one or more valid CA certificates`
+        );
+      }
+    }
+
     const wallet = await openSecureFabricWallet(process.env.FABRIC_WALLET_PATH || './wallet');
     const registrarLabel = `admin-${mspId}`;
     const registrarIdentity = await wallet.get(registrarLabel);
@@ -116,6 +186,11 @@ export class CryptoUserService {
     certifiedOrganization?: string,
     status: BlockchainIdentity['status'] = 'active'
   ): BlockchainIdentity {
+    if (!hasCompatibleFabricSigningKeyUsage(certificatePem)) {
+      throw new Error(
+        `Issued ${mspId} certificate has an Extended Key Usage incompatible with Fabric MSP identity validation`
+      );
+    }
     const trustStatus = getFabricCertificateTrustStatus(certificatePem, mspId);
     if (trustStatus !== 'TRUSTED_BY_CONFIGURED_MSP_ROOT') {
       throw new Error(`Issued certificate is not trusted by ${mspId}'s configured MSP root (${trustStatus})`);
@@ -190,13 +265,16 @@ export class CryptoUserService {
     organization: string
   ): Promise<BlockchainIdentity> {
     const target = await this.db.get(
-      'SELECT id, username, role, organization, email, is_active FROM users WHERE id = $1',
+      'SELECT id, username, role, organization, email, is_active, status FROM users WHERE id = $1',
       [userId]
     );
     if (!target || target.username !== username || target.role !== role || target.organization !== organization) {
       throw new Error('Enrollment details do not match the selected database user');
     }
-    if (target.is_active === false) throw new Error('An inactive user cannot receive a Fabric identity');
+    if (target.is_active === false ||
+        (target.status && String(target.status).toLowerCase() !== 'active')) {
+      throw new Error('An inactive user cannot receive a Fabric identity');
+    }
 
     const { mspId, ca, wallet, registrar } = await this.getCaContext(organization, role, 'enroll');
     const walletLabel = `user-${mspId}-${userId}`;
@@ -291,7 +369,15 @@ export class CryptoUserService {
       await this.saveIdentityRecord(record);
       return record;
     } catch (error) {
-      await wallet.remove(walletLabel).catch(() => undefined);
+      try {
+        await wallet.remove(walletLabel);
+      } catch (cleanupError) {
+        const enrollmentError = error instanceof Error ? error.message : String(error);
+        const walletError = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+        throw new Error(
+          `Fabric identity enrollment for user ${userId} was not recorded (${enrollmentError}); wallet cleanup also failed (${walletError})`
+        );
+      }
       throw error;
     }
   }
@@ -373,6 +459,108 @@ export class CryptoUserService {
   }
 
   /**
+   * Resolve the authenticated officer's active CA-enrolled Fabric identity
+   * for document signing. Never fall back to an organization admin or a
+   * self-signed development key.
+   */
+  public async getSigningCertificate(userId: number, expectedMspId: string): Promise<X509Certificate> {
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+      throw new Error('A valid authenticated user ID is required for certificate signing');
+    }
+
+    const user = await this.db.get(
+      'SELECT id, username, role, organization, is_active, status FROM users WHERE id = $1',
+      [userId]
+    );
+    if (!user || user.is_active === false ||
+        (user.status && String(user.status).toLowerCase() !== 'active')) {
+      throw new Error('The certificate signer is missing or inactive');
+    }
+
+    const { mspId } = this.normalizeOrganization(user.organization || '', user.role || '');
+    if (mspId !== expectedMspId) {
+      throw new Error(`The authenticated officer belongs to ${mspId}, not ${expectedMspId}`);
+    }
+
+    const record = await this.getBlockchainIdentity(userId);
+    const isCaEnrolled = record?.enrollmentId.startsWith('cecbs-user-') === true;
+    const isLocalMspIdentity = record?.enrollmentId.startsWith('cecbs-local-user-') === true;
+    if (!record || record.status !== 'active' ||
+        (!isCaEnrolled &&
+          !(isLocalMspIdentity &&
+            process.env.NODE_ENV !== 'production' &&
+            process.env.FABRIC_DEV_LOCAL_MSP_IDENTITIES === 'true'))) {
+      throw new Error('The authenticated officer has no active, permitted Fabric MSP identity');
+    }
+    if (record.mspId !== expectedMspId ||
+        record.certifiedRole !== user.role ||
+        record.certifiedOrganization !== user.organization) {
+      throw new Error('The officer Fabric identity does not match their current role and organization');
+    }
+
+    const wallet = await openSecureFabricWallet(process.env.FABRIC_WALLET_PATH || './wallet');
+    const walletLabel = `user-${expectedMspId}-${userId}`;
+    const identity = await wallet.get(walletLabel);
+    if (!identity || identity.type !== 'X.509' || identity.mspId !== expectedMspId) {
+      throw new Error(`The officer signing identity is missing from the ${expectedMspId} Fabric wallet`);
+    }
+
+    const credentials = (identity as typeof identity & {
+      credentials?: { certificate?: string; privateKey?: string };
+    }).credentials;
+    if (!credentials?.certificate || !credentials.privateKey ||
+        credentials.certificate !== record.certificate ||
+        crypto.createHash('sha256').update(credentials.certificate).digest('hex') !== record.certificateHash) {
+      throw new Error('The officer wallet identity does not match its active Fabric identity record');
+    }
+
+    const parsedCertificate = new crypto.X509Certificate(credentials.certificate);
+    if (!hasCompatibleFabricSigningKeyUsage(credentials.certificate)) {
+      throw new Error('The officer Fabric certificate has an Extended Key Usage incompatible with peer validation');
+    }
+    const now = Date.now();
+    if (now < Date.parse(parsedCertificate.validFrom) || now > Date.parse(parsedCertificate.validTo)) {
+      throw new Error('The officer Fabric CA certificate is outside its validity period');
+    }
+    const trustStatus = getFabricCertificateTrustStatus(credentials.certificate, expectedMspId);
+    if (trustStatus !== 'TRUSTED_BY_CONFIGURED_MSP_ROOT') {
+      throw new Error(`The officer certificate is not trusted by ${expectedMspId}'s configured MSP root (${trustStatus})`);
+    }
+
+    const challenge = crypto.randomBytes(32);
+    const keyMatchesCertificate = crypto.verify(
+      'sha256',
+      challenge,
+      parsedCertificate.publicKey,
+      crypto.sign('sha256', challenge, credentials.privateKey)
+    );
+    if (!keyMatchesCertificate) {
+      throw new Error('The officer private key does not match their Fabric CA certificate');
+    }
+
+    const readAttribute = (name: string, value: string, fallback: string) =>
+      value.match(new RegExp(`(?:^|\\n|,)\\s*${name}=([^,\\n]+)`))?.[1]?.trim() || fallback;
+    return {
+      pemCertificate: credentials.certificate,
+      pemPrivateKey: credentials.privateKey,
+      mspId: expectedMspId,
+      subject: {
+        commonName: readAttribute('CN', parsedCertificate.subject, user.username),
+        organization: readAttribute('O', parsedCertificate.subject, expectedMspId),
+        country: readAttribute('C', parsedCertificate.subject, 'ET'),
+      },
+      issuer: {
+        commonName: readAttribute('CN', parsedCertificate.issuer, 'Unknown'),
+        organization: readAttribute('O', parsedCertificate.issuer, expectedMspId),
+      },
+      validFrom: new Date(parsedCertificate.validFrom),
+      validTo: new Date(parsedCertificate.validTo),
+      serialNumber: parsedCertificate.serialNumber,
+      trustStatus,
+    };
+  }
+
+  /**
    * Revoke user's blockchain identity
    */
   public async revokeIdentity(
@@ -435,8 +623,14 @@ export class CryptoUserService {
   public async renewCertificate(userId: number): Promise<BlockchainIdentity> {
     const record = await this.getBlockchainIdentity(userId);
     if (!record || record.status !== 'active') throw new Error('An active Fabric identity is required for renewal');
-    const user = await this.db.get('SELECT username, role, organization FROM users WHERE id = $1', [userId]);
-    if (!user) throw new Error('User no longer exists');
+    const user = await this.db.get(
+      'SELECT username, role, organization, is_active, status FROM users WHERE id = $1',
+      [userId]
+    );
+    if (!user || user.is_active === false ||
+        (user.status && String(user.status).toLowerCase() !== 'active')) {
+      throw new Error('An inactive user cannot renew a Fabric identity');
+    }
     const { mspId, ca, wallet } = await this.getCaContext(user.organization, user.role, 'renew');
     if (mspId !== record.mspId || record.certifiedRole !== user.role || record.certifiedOrganization !== user.organization) {
       throw new Error('The active certificate no longer matches this user’s organization or role. Revoke it with the issuing MSP before enrollment.');

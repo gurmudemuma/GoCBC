@@ -152,7 +152,7 @@ function assertOwnApplication(user: any, entityType: string | undefined, entityI
 
 router.post('/',
   authMiddleware,
-  requireRole('EXPORTER', 'ECTA', 'ECTA_ADMIN', 'ECX', 'ECX_ADMIN', 'BANKS', 'BANK_ADMIN', 'NBE', 'NBE_ADMIN', 'CUSTOMS', 'CUSTOMS_ADMIN', 'SHIPPING', 'SHIPPING_ADMIN', 'APPLICANT'),
+  requireRole('EXPORTER', 'ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER', 'ECX', 'ECX_ADMIN', 'BANKS', 'BANK_ADMIN', 'NBE', 'NBE_ADMIN', 'CUSTOMS', 'CUSTOMS_ADMIN', 'SHIPPING', 'SHIPPING_ADMIN', 'APPLICANT'),
   [
     body('documentID').notEmpty(),
     body('documentType').notEmpty(),
@@ -270,7 +270,7 @@ router.post('/',
 
 router.post('/:documentID/verify',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN', 'BANKS', 'BANK_ADMIN'),
+  requireRole('ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER', 'BANKS', 'BANK_ADMIN'),
   [body('verified').isBoolean()],
   validateRequest,
   async (req: Request, res: Response) => {
@@ -1724,7 +1724,7 @@ router.post('/:documentId/sign',
       // ✅ ECTA quality document configuration (declared once at function scope)
       const ectaQualityDocTypes = ['CERTIFICATE_OF_ORIGIN', 'QUALITY_CERTIFICATE', 'CUPPING_REPORT', 
                                    'PHYTOSANITARY_CERTIFICATE', 'EXPORT_PERMIT', 'INSPECTION_CERTIFICATE'];
-      const ectaRoles = ['ECTA', 'ECTA_SUPERVISOR', 'ECTA_OFFICER', 'ECTA_INSPECTOR', 'ADMIN'];
+      const ectaRoles = ['ECTA', 'ECTA_SUPERVISOR', 'ECTA_OFFICER', 'ECTA_INSPECTOR', 'ECTA_APPROVER', 'ADMIN'];
 
       logger.info(`Document signature requested: ${documentId} by ${user.username} (${signatureType})`);
       

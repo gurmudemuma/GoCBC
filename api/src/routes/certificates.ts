@@ -8,10 +8,68 @@ import { FabricService } from '../services/fabricService';
 import { logger } from '../utils/logger';
 import { logAuditBestEffort } from '../utils/auditBestEffort';
 import { requireServiceCharge } from '../services/serviceChargeService';
+import { CryptoUserService } from '../services/cryptoUserService';
+import DigitalSignatureService from '../services/digitalSignatureService';
+import portalCertificateService, { type PortalCertificateData, type PortalCertificateIssuer, type PortalCertificateType } from '../services/portalCertificateService';
 
 const router = Router();
 const dbService = DatabaseService.getInstance();
 const fabricService = FabricService.getInstance();
+
+const CERTIFICATE_AUTHORITIES: Partial<Record<PortalCertificateType, {
+  mspId: string;
+  organization: string;
+  shortName: string;
+  color: string;
+  roles: string[];
+}>> = {
+  EXPORT_PERMIT: {
+    mspId: 'ECTAMSP', organization: 'Ethiopian Coffee & Tea Authority (ECTA)', shortName: 'ECTA', color: '#078930',
+    roles: ['ECTA', 'ECTA_ADMIN', 'ECTA_OFFICER', 'ECTA_APPROVER', 'ECTA_SUPERVISOR', 'ECTA_INSPECTOR'],
+  },
+  PHYTOSANITARY: {
+    mspId: 'ECTAMSP', organization: 'Ethiopian Coffee & Tea Authority (ECTA)', shortName: 'ECTA', color: '#078930',
+    roles: ['ECTA', 'ECTA_ADMIN', 'ECTA_OFFICER', 'ECTA_APPROVER', 'ECTA_SUPERVISOR', 'ECTA_INSPECTOR'],
+  },
+  QUALITY_CERTIFICATE: {
+    mspId: 'ECTAMSP', organization: 'Ethiopian Coffee & Tea Authority (ECTA)', shortName: 'ECTA', color: '#078930',
+    roles: ['ECTA', 'ECTA_ADMIN', 'ECTA_OFFICER', 'ECTA_APPROVER', 'ECTA_SUPERVISOR', 'ECTA_INSPECTOR'],
+  },
+  CERTIFICATE_OF_ORIGIN: {
+    mspId: 'ECTAMSP', organization: 'Ethiopian Coffee & Tea Authority (ECTA)', shortName: 'ECTA', color: '#078930',
+    roles: ['ECTA', 'ECTA_ADMIN', 'ECTA_OFFICER', 'ECTA_APPROVER', 'ECTA_SUPERVISOR', 'ECTA_INSPECTOR'],
+  },
+  CUSTOMS_CLEARANCE: {
+    mspId: 'CustomsMSP', organization: 'Ethiopian Customs Commission', shortName: 'CUSTOMS', color: '#c62828',
+    roles: ['CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_INSPECTOR', 'CUSTOMS_APPROVER'],
+  },
+  BILL_OF_LADING: {
+    mspId: 'ShippingMSP', organization: 'Ethiopian Shipping & Logistics Services Enterprise', shortName: 'ESL', color: '#087e9b',
+    roles: ['SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_OPERATOR', 'SHIPPING_APPROVER'],
+  },
+  LC_APPLICATION: {
+    mspId: 'BanksMSP', organization: 'Commercial Bank of Ethiopia', shortName: 'CBE', color: '#5e35b1',
+    roles: ['BANKS', 'BANK_ADMIN', 'BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER', 'BANKOFFICER'],
+  },
+  PAYMENT_RECEIPT: {
+    mspId: 'BanksMSP', organization: 'Commercial Bank of Ethiopia', shortName: 'CBE', color: '#5e35b1',
+    roles: ['BANKS', 'BANK_ADMIN', 'BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER', 'BANKOFFICER'],
+  },
+  FOREX_ALLOCATION: {
+    mspId: 'NBEMSP', organization: 'National Bank of Ethiopia', shortName: 'NBE', color: '#1e5aa8',
+    roles: ['NBE', 'NBE_ADMIN', 'NBE_ANALYST', 'NBE_APPROVER', 'NBEOFFICER'],
+  },
+};
+
+function sendCertificatePdf(res: Response, number: string, pdfBuffer: Buffer, issuer?: PortalCertificateIssuer): void {
+  res.set({
+    'Content-Type': 'application/pdf',
+    'Content-Disposition': `attachment; filename="${number.replace(/[^A-Za-z0-9_-]/g, '_')}.pdf"`,
+    'X-Certificate-Number': number,
+    ...(issuer ? { 'X-Certificate-MSP': issuer.mspId } : {}),
+  });
+  res.status(200).send(pdfBuffer);
+}
 
 /**
  * GET /api/v1/certificates/phyto
@@ -405,6 +463,154 @@ router.post('/origin', authMiddleware,
         message: error.message
       },
       timestamp: new Date().toISOString()
+    });
+  }
+});
+
+/**
+ * Issue a portal certificate using the authenticated officer's MSP CA identity.
+ * The private key remains in the server-side Fabric wallet; the PDF and its
+ * detached, verifiable signature chain are stored together.
+ */
+router.post('/issue', async (req: Request, res: Response) => {
+  const user = (req as any).user;
+  const body = req.body || {};
+  const authority = CERTIFICATE_AUTHORITIES[body.type as PortalCertificateType];
+  if (!authority || body.type === 'ECTA_LICENSE') {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'UNSUPPORTED_CERTIFICATE_TYPE', message: 'This certificate type cannot be issued through this endpoint' },
+      timestamp: new Date().toISOString(),
+    });
+  }
+  if (!authority.roles.includes(String(user?.role || '').toUpperCase())) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'CERTIFICATE_ISSUANCE_FORBIDDEN', message: 'Your role is not authorized to issue this certificate type' },
+      timestamp: new Date().toISOString(),
+    });
+  }
+  if (typeof body.number !== 'string' || !body.number.trim() || body.number.length > 100 ||
+      /[\u0000-\u001f\\]/.test(body.number) ||
+      typeof body.issueDate !== 'string' || !Number.isFinite(Date.parse(body.issueDate)) ||
+      (body.expiryDate != null && (typeof body.expiryDate !== 'string' ||
+        !Number.isFinite(Date.parse(body.expiryDate)) || Date.parse(body.expiryDate) <= Date.parse(body.issueDate))) ||
+      !body.recipient || typeof body.recipient.name !== 'string' || !body.recipient.name.trim() ||
+      body.recipient.name.length > 200 ||
+      (body.recipient.address != null && (typeof body.recipient.address !== 'string' || body.recipient.address.length > 500)) ||
+      (body.recipient.tin != null && (typeof body.recipient.tin !== 'string' || body.recipient.tin.length > 80)) ||
+      !body.details || typeof body.details !== 'object' || Array.isArray(body.details) ||
+      Object.keys(body.details).length > 9 || JSON.stringify(body.details).length > 10000) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'INVALID_CERTIFICATE_DATA', message: 'Certificate number, dates, recipient and at most nine detail fields are required' },
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  const data: PortalCertificateData = {
+    type: body.type,
+    number: body.number,
+    issueDate: body.issueDate,
+    ...(body.expiryDate ? { expiryDate: body.expiryDate } : {}),
+    recipient: {
+      name: body.recipient.name.trim(),
+      ...(body.recipient.address ? { address: body.recipient.address } : {}),
+      ...(body.recipient.tin ? { tin: body.recipient.tin } : {}),
+    },
+    details: body.details,
+  };
+  const issuer: PortalCertificateIssuer = {
+    organization: authority.organization,
+    shortName: authority.shortName,
+    mspId: authority.mspId,
+    color: authority.color,
+  };
+
+  try {
+    const existing = await portalCertificateService.getExisting(data);
+    if (existing) return sendCertificatePdf(res, data.number, existing.pdfBuffer, issuer);
+
+    const signerUserId = Number(user?.userId);
+    const certificate = await CryptoUserService.getInstance().getSigningCertificate(signerUserId, authority.mspId);
+    const result = await portalCertificateService.issue(data, issuer, {
+      name: String(user?.username || user?.sub || 'Unknown officer'),
+      email: '',
+      role: String(user?.role || ''),
+      certificate,
+    });
+    logger.info(`[CERTIFICATES] Issued ${data.type} ${data.number} with ${authority.mspId} CA identity ${certificate.serialNumber}`);
+    return sendCertificatePdf(res, data.number, result.pdfBuffer, issuer);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Certificate issuance failed';
+    logger.error(`[CERTIFICATES] Failed to issue signed certificate ${data.type} ${data.number}:`, error);
+    const status = /CA enrollment|Fabric wallet|MSP CA|private key|trusted by|active role|current role/i.test(message)
+      ? 503
+      : /already been issued|existing certificate has an invalid/i.test(message) ? 409 : 500;
+    return res.status(status).json({
+      success: false,
+      error: {
+        code: status === 503 ? 'OFFICER_CA_IDENTITY_REQUIRED' : status === 409 ? 'CERTIFICATE_CONFLICT' : 'CERTIFICATE_ISSUANCE_FAILED',
+        message: status === 503
+          ? 'The issuing officer must have an active, trusted Fabric CA identity for this MSP'
+          : message,
+      },
+      timestamp: new Date().toISOString(),
+    });
+  }
+});
+
+router.get('/verify', async (req: Request, res: Response) => {
+  try {
+    const type = String(req.query.type || '');
+    const number = String(req.query.number || '');
+    let pdfPath: string;
+    if (type === 'ECTA_LICENSE') {
+      const licensePdfService = require('../services/licensePdfService').default;
+      if (!licensePdfService.isValidLicenseNumber(number)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_CERTIFICATE_NUMBER', message: 'Invalid ECTA license number' },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      pdfPath = licensePdfService.getLicensePath(number);
+    } else {
+      pdfPath = portalCertificateService.getPath(type as PortalCertificateType, number);
+    }
+
+    const verification = await DigitalSignatureService.verifyDocumentSignatures(pdfPath);
+    if (!verification.isValid || verification.certificateTrustStatus !== 'TRUSTED_BY_CONFIGURED_MSP_ROOT') {
+      return res.status(422).json({
+        success: false,
+        error: { code: 'CERTIFICATE_SIGNATURE_INVALID', message: 'The certificate has no valid signature from a configured MSP CA' },
+        data: verification,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    return res.json({
+      success: true,
+      data: {
+        documentHash: verification.documentHash,
+        signatures: verification.signatures.map((signature) => ({
+          signerName: signature.signerName,
+          organization: signature.organization,
+          signedAt: signature.signedAt,
+          certificateTrusted: signature.certificateTrusted,
+          certificateTrustStatus: signature.certificateTrustStatus,
+          certificateIssuer: signature.certificateIssuer,
+          certificateSubject: signature.certificateSubject,
+        })),
+        verificationTimestamp: verification.verificationTimestamp,
+      },
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    logger.error('[CERTIFICATES] Signature verification failed:', error);
+    return res.status(404).json({
+      success: false,
+      error: { code: 'CERTIFICATE_NOT_FOUND', message: 'Certificate or detached MSP CA signature proof was not found' },
+      timestamp: new Date().toISOString(),
     });
   }
 });

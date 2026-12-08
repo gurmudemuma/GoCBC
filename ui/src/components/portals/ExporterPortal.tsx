@@ -28,6 +28,8 @@ import {
   ListItem,
   ListItemText,
   FormControlLabel,
+  Radio,
+  RadioGroup,
   Switch,
   ThemeProvider,
   Paper,
@@ -157,6 +159,11 @@ interface ServiceChargeInvoiceDetails {
   bankAccount?: string | null;
   bankBranch?: string | null;
   paymentInstructions?: string | null;
+  paymentMethod?: 'BANK_TRANSFER' | 'CBE_BIRR_USSD' | null;
+  mockPaymentAttemptId?: string | null;
+  mockPaymentStatus?: string | null;
+  mockPaymentPhone?: string | null;
+  mockPaymentInProgress?: boolean;
 }
 
 interface ExportContract {
@@ -470,6 +477,16 @@ const ExporterPortal: React.FC = () => {
   
   // State Management
   const [profile, setProfile] = useState<ExporterProfile | null>(null);
+  const [licenseCertificates, setLicenseCertificates] = useState<Array<{
+    licenseNumber: string;
+    companyName: string;
+    issuedAt: string | null;
+    expiresAt: string | null;
+    availability: 'AVAILABLE' | 'MISSING' | 'INVALID_SIGNATURE';
+  }>>([]);
+  const [licenseCertificatesLoading, setLicenseCertificatesLoading] = useState(true);
+  const [licenseCertificatesError, setLicenseCertificatesError] = useState('');
+  const [downloadingLicense, setDownloadingLicense] = useState<string | null>(null);
   const [contracts, setContracts] = useState<ExportContract[]>([]);
   const [allContracts, setAllContracts] = useState<ExportContract[]>([]);
   const [forexStatuses, setForexStatuses] = useState<ForexStatus[]>([]);
@@ -644,12 +661,15 @@ const ExporterPortal: React.FC = () => {
   const [customsDocuments, setCustomsDocuments] = useState<any[]>([]);
   const [draftContractId, setDraftContractId] = useState('');
   const [serviceChargeInvoice, setServiceChargeInvoice] = useState<ServiceChargeInvoiceDetails | null>(null);
+  const [serviceChargePaymentMethod, setServiceChargePaymentMethod] = useState<'BANK_TRANSFER' | 'CBE_BIRR_USSD'>('BANK_TRANSFER');
   const [serviceChargePaymentReference, setServiceChargePaymentReference] = useState('');
   const [serviceChargePaymentDate, setServiceChargePaymentDate] = useState('');
   const [serviceChargeReceipt, setServiceChargeReceipt] = useState<File | null>(null);
   const [serviceChargePaymentError, setServiceChargePaymentError] = useState('');
   const [serviceChargePaymentMessage, setServiceChargePaymentMessage] = useState('');
   const [isSubmittingServiceChargePayment, setIsSubmittingServiceChargePayment] = useState(false);
+  const [serviceChargeMockCbeBirrEnabled, setServiceChargeMockCbeBirrEnabled] = useState(false);
+  const [serviceChargeMockPhone, setServiceChargeMockPhone] = useState('');
   // LEG 1 (F3): the buyerID captured when edit mode opened, so an edit
   // never re-derives (and changes) the buyer identity from the company
   // name field.
@@ -743,6 +763,63 @@ const ExporterPortal: React.FC = () => {
     loadExporterData();
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    const loadLicenseCertificates = async () => {
+      setLicenseCertificatesLoading(true);
+      setLicenseCertificatesError('');
+      try {
+        const response = await apiFetch('/exporters/me/licenses');
+        const result = await response.json();
+        if (!response.ok || !result.success || !Array.isArray(result.data)) {
+          throw new Error(result.error?.message || 'Failed to load license certificates');
+        }
+        if (active) setLicenseCertificates(result.data);
+      } catch (error) {
+        if (active) {
+          setLicenseCertificatesError(error instanceof Error ? error.message : 'Failed to load license certificates');
+        }
+      } finally {
+        if (active) setLicenseCertificatesLoading(false);
+      }
+    };
+
+    loadLicenseCertificates();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const claimLicenseCertificate = async (licenseNumber: string) => {
+    setDownloadingLicense(licenseNumber);
+    try {
+      const response = await apiFetch(
+        `/exporters/licenses/${encodeURIComponent(licenseNumber)}/download`
+      );
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(result?.error?.message || 'Failed to download the license certificate');
+      }
+
+      const objectUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = `ECTA-LICENSE-${licenseNumber}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      showSuccess('Certificate Claimed', 'The license certificate was downloaded successfully.');
+    } catch (error) {
+      showError(
+        'Certificate Download Failed',
+        error instanceof Error ? error.message : 'Failed to download the license certificate'
+      );
+    } finally {
+      setDownloadingLicense(null);
+    }
+  };
+
   // Debug LC dialog state
   useEffect(() => {
     console.log('[LC DIALOG STATE] lcRequestDialogOpen:', lcRequestDialogOpen, 'selectedContractForLC:', selectedContractForLC?.contractId);
@@ -750,7 +827,7 @@ const ExporterPortal: React.FC = () => {
 
   // ?tab=<index> deep-link from global search results. Index 7 remains
   // reserved for the former Audit Trail tab; Service Charges uses 8.
-  useTabFromQuery(setTabValue, [0, 1, 2, 3, 4, 5, 6, 8], {
+  useTabFromQuery(setTabValue, [0, 1, 2, 3, 4, 5, 6, 8, 9], {
     7: '/settings?section=system',
   }, 'exporter');
 
@@ -1919,9 +1996,11 @@ const ExporterPortal: React.FC = () => {
             );
             const invoice = invoiceResponse.data.data as ServiceChargeInvoiceDetails;
             setServiceChargeInvoice(invoice);
+            setServiceChargePaymentMethod(invoice.paymentMethod || (invoice.mockPaymentInProgress ? 'CBE_BIRR_USSD' : 'BANK_TRANSFER'));
             if (!['PAID', 'PAYMENT_SUBMITTED'].includes(invoice.status)) return;
           } else {
             const catalogResponse = await api.get('/service-charges/catalog?portal=ECTA');
+            setServiceChargeMockCbeBirrEnabled(catalogResponse.data?.mockCbeBirrEnabled === true);
             const registrationFee = (catalogResponse.data?.data || []).find(
               (item: any) => item.serviceCode === 'ECTA_SALES_CONTRACT_REGISTRATION'
             );
@@ -1933,6 +2012,7 @@ const ExporterPortal: React.FC = () => {
               const invoice = invoiceResponse.data.data as ServiceChargeInvoiceDetails;
               if (!['PAID', 'PAYMENT_SUBMITTED'].includes(invoice.status)) {
                 setServiceChargeInvoice(invoice);
+                setServiceChargePaymentMethod(invoice.paymentMethod || (invoice.mockPaymentInProgress ? 'CBE_BIRR_USSD' : 'BANK_TRANSFER'));
                 setServiceChargePaymentReference(invoice.paymentReference || '');
                 setServiceChargePaymentDate(invoice.paymentDate || '');
                 setServiceChargeReceipt(null);
@@ -1987,6 +2067,7 @@ const ExporterPortal: React.FC = () => {
       ) {
         const invoice = result.data.invoice as ServiceChargeInvoiceDetails;
         setServiceChargeInvoice(invoice);
+        setServiceChargePaymentMethod(invoice.paymentMethod || (invoice.mockPaymentInProgress ? 'CBE_BIRR_USSD' : 'BANK_TRANSFER'));
         setServiceChargePaymentReference(invoice.paymentReference || '');
         setServiceChargePaymentDate(invoice.paymentDate || '');
         setServiceChargeReceipt(null);
@@ -2090,13 +2171,71 @@ const ExporterPortal: React.FC = () => {
       setServiceChargeInvoice((current) => current ? {
         ...current,
         status: 'PAYMENT_SUBMITTED',
+        paymentMethod: 'BANK_TRANSFER',
         paymentReference,
         paymentDate: serviceChargePaymentDate,
       } : current);
+      setServiceChargePaymentMethod('BANK_TRANSFER');
       setServiceChargeReceipt(null);
       setServiceChargePaymentMessage('Transfer details submitted. After ECTA verifies the payment, return to the contract form and click Register Contract again.');
     } catch (error: any) {
       setServiceChargePaymentError(error.response?.data?.error?.message || error.message || 'Could not submit the transfer details.');
+    } finally {
+      setIsSubmittingServiceChargePayment(false);
+    }
+  };
+
+  const startContractMockCbeBirrPush = async () => {
+    if (!serviceChargeInvoice) return;
+    if (!serviceChargeMockPhone.trim()) {
+      setServiceChargePaymentError('Enter an Ethiopian mobile number to simulate the CBE Birr USSD push.');
+      return;
+    }
+    setIsSubmittingServiceChargePayment(true);
+    setServiceChargePaymentError('');
+    setServiceChargePaymentMessage('');
+    try {
+      const response = await api.post(
+        `/service-charges/invoices/${encodeURIComponent(serviceChargeInvoice.invoiceId)}/cbe-birr/mock-push`,
+        { phoneNumber: serviceChargeMockPhone },
+      );
+      const refreshed = await api.get(`/service-charges/invoices/${encodeURIComponent(serviceChargeInvoice.invoiceId)}`);
+      setServiceChargeInvoice(refreshed.data.data);
+      setServiceChargePaymentMethod('CBE_BIRR_USSD');
+      setServiceChargePaymentMessage(`CBE Birr USSD payment request sent to ${response.data.data.phoneNumber}.`);
+    } catch (error: any) {
+      setServiceChargePaymentError(error.response?.data?.error?.message || error.message || 'Could not start the simulated CBE Birr prompt.');
+    } finally {
+      setIsSubmittingServiceChargePayment(false);
+    }
+  };
+
+  const completeContractMockCbeBirrPush = async (outcome: 'ACCEPTED' | 'DECLINED' | 'PIN_SUCCESS' | 'PIN_FAILED') => {
+    if (!serviceChargeInvoice?.mockPaymentAttemptId) return;
+    setIsSubmittingServiceChargePayment(true);
+    setServiceChargePaymentError('');
+    setServiceChargePaymentMessage('');
+    try {
+      const response = await api.post(
+        `/service-charges/invoices/${encodeURIComponent(serviceChargeInvoice.invoiceId)}/cbe-birr/mock-confirm`,
+        { attemptId: serviceChargeInvoice.mockPaymentAttemptId, outcome },
+      );
+      const refreshed = await api.get(`/service-charges/invoices/${encodeURIComponent(serviceChargeInvoice.invoiceId)}`);
+      setServiceChargeInvoice(refreshed.data.data);
+      const { attemptStatus, remainingPinAttempts, paymentReference } = response.data.data;
+      if (outcome === 'ACCEPTED') {
+        setServiceChargePaymentMessage('Prompt accepted. The customer would now enter the CBE Birr PIN on their phone; the mock never requests or stores a real PIN.');
+      } else if (outcome === 'PIN_FAILED') {
+        setServiceChargePaymentMessage(attemptStatus === 'DECLINED'
+          ? 'The simulated PIN was incorrect three times. The request was cancelled; the invoice is still unpaid.'
+          : `Simulated incorrect PIN. ${remainingPinAttempts} attempt${remainingPinAttempts === 1 ? '' : 's'} remaining.`);
+      } else if (outcome === 'PIN_SUCCESS') {
+        setServiceChargePaymentMessage(`Mock payment ${paymentReference} was submitted. ECTA staff must verify it before marking the invoice paid.`);
+      } else {
+        setServiceChargePaymentMessage('The USSD payment request was declined; the invoice is still awaiting payment.');
+      }
+    } catch (error: any) {
+      setServiceChargePaymentError(error.response?.data?.error?.message || error.message || 'Could not complete the simulated CBE Birr prompt.');
     } finally {
       setIsSubmittingServiceChargePayment(false);
     }
@@ -4266,6 +4405,7 @@ const ExporterPortal: React.FC = () => {
       { label: `Customs (${shipments.length})`, icon: <Assignment sx={{ fontSize: 20 }} /> },
       { label: `LC & Payments (${lcStatuses.length})`, icon: <AttachMoney sx={{ fontSize: 20 }} /> },
       { label: 'Reports', icon: <TrendingUp sx={{ fontSize: 20 }} /> },
+      { label: 'Certificates', icon: <VerifiedUser sx={{ fontSize: 20 }} />, value: 9 },
       { label: 'Service Charges', icon: <AttachMoney sx={{ fontSize: 20 }} />, value: 8 },
       // Audit Trail used to be the last tab here. It moved to the
       // account menu (Settings → System Management,
@@ -6115,6 +6255,76 @@ const ExporterPortal: React.FC = () => {
           </Grid>
         </Grid>
       </PortalTabPanel>
+      <PortalTabPanel value={tabValue} index={9}>
+        <PortalCard
+          brand='EXPORTER'
+          title="My License Certificates"
+          subtitle="ECTA-issued exporter licenses linked to your account"
+        >
+          {licenseCertificatesError && (
+            <Alert severity="error" sx={{ mb: 2 }}>{licenseCertificatesError}</Alert>
+          )}
+          {licenseCertificatesLoading ? (
+            <LinearProgress />
+          ) : licenseCertificates.length === 0 && !licenseCertificatesError ? (
+            <Alert severity="info">
+              No approved exporter license certificates are linked to this account yet.
+            </Alert>
+          ) : (
+            <Stack spacing={2}>
+              {licenseCertificates.map((license) => {
+                const available = license.availability === 'AVAILABLE';
+                return (
+                  <Card key={license.licenseNumber} variant="outlined">
+                    <CardContent>
+                      <Stack
+                        direction={{ xs: 'column', sm: 'row' }}
+                        spacing={2}
+                        alignItems={{ xs: 'flex-start', sm: 'center' }}
+                        justifyContent="space-between"
+                      >
+                        <Box>
+                          <Typography variant="h6">{license.companyName}</Typography>
+                          <Typography color="text.secondary">
+                            License {license.licenseNumber}
+                          </Typography>
+                          <Typography variant="body2" color="text.secondary">
+                            Issued: {license.issuedAt ? new Date(license.issuedAt).toLocaleDateString() : 'Not recorded'}
+                            {' · '}
+                            Expires: {license.expiresAt ? new Date(license.expiresAt).toLocaleDateString() : 'Not recorded'}
+                          </Typography>
+                          {!available && (
+                            <Typography variant="body2" color="error.main" sx={{ mt: 1 }}>
+                              {license.availability === 'MISSING'
+                                ? 'The issued PDF is not available. Contact ECTA for assistance.'
+                                : 'The stored PDF signature could not be verified. Contact ECTA for assistance.'}
+                            </Typography>
+                          )}
+                        </Box>
+                        <Stack direction="row" spacing={1} alignItems="center">
+                          <Chip
+                            label={available ? 'Available to claim' : 'Unavailable'}
+                            color={available ? 'success' : 'default'}
+                            size="small"
+                          />
+                          <Button
+                            variant="contained"
+                            startIcon={<Download />}
+                            disabled={!available || downloadingLicense === license.licenseNumber}
+                            onClick={() => claimLicenseCertificate(license.licenseNumber)}
+                          >
+                            {downloadingLicense === license.licenseNumber ? 'Downloading…' : 'Claim & download'}
+                          </Button>
+                        </Stack>
+                      </Stack>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </Stack>
+          )}
+        </PortalCard>
+      </PortalTabPanel>
       <PortalTabPanel value={tabValue} index={8}>
         <ServiceChargesPanel portal="EXPORTER" />
       </PortalTabPanel>
@@ -6515,7 +6725,7 @@ const ExporterPortal: React.FC = () => {
       maxWidth="sm"
       icon={<AccountBalance />}
       title="Sales Contract Registration Fee"
-      subtitle="Pay the fee and submit your transfer details here. Your contract form will remain open."
+      subtitle="Pay the fee and submit payment details here. Your contract form will remain open."
       actions={<>
         <GhostButton
           brand="EXPORTER"
@@ -6524,15 +6734,17 @@ const ExporterPortal: React.FC = () => {
         >
           Return to Contract
         </GhostButton>
-        <PrimaryButton
-          brand="EXPORTER"
-          onClick={submitContractServiceChargePayment}
-          loading={isSubmittingServiceChargePayment}
-          loadingLabel="Submitting…"
-          disabled={!serviceChargeInvoice || serviceChargeInvoice.status === 'PAID'}
-        >
-          {serviceChargeInvoice?.status === 'PAYMENT_SUBMITTED' ? 'Update Transfer Details' : 'Submit Transfer Details'}
-        </PrimaryButton>
+        {serviceChargeInvoice?.status !== 'PAID' &&
+          serviceChargePaymentMethod === 'BANK_TRANSFER' && (
+            <PrimaryButton
+              brand="EXPORTER"
+              onClick={submitContractServiceChargePayment}
+              loading={isSubmittingServiceChargePayment}
+              loadingLabel="Submitting…"
+            >
+              {serviceChargeInvoice?.status === 'PAYMENT_SUBMITTED' ? 'Update Transfer Details' : 'Submit Transfer Details'}
+            </PrimaryButton>
+          )}
       </>}
     >
       {serviceChargeInvoice && (
@@ -6541,7 +6753,7 @@ const ExporterPortal: React.FC = () => {
           {serviceChargePaymentMessage && <Alert severity="success">{serviceChargePaymentMessage}</Alert>}
           {serviceChargeInvoice.status === 'PAYMENT_SUBMITTED' && (
             <Alert severity="info">
-              Transfer reference {serviceChargeInvoice.paymentReference || 'submitted'} is awaiting ECTA verification. You can return to the contract form and click Register Contract now; ECTA will review the payment separately.
+              {serviceChargeInvoice.paymentMethod === 'CBE_BIRR_USSD' ? 'Simulated CBE Birr payment' : 'Transfer reference'} {serviceChargeInvoice.paymentReference || 'submitted'} is awaiting ECTA verification. You can return to the contract form and click Register Contract now; ECTA will review the payment separately.
             </Alert>
           )}
           <Box>
@@ -6558,54 +6770,116 @@ const ExporterPortal: React.FC = () => {
               }).format(serviceChargeInvoice.amount)}
             </Typography>
           </Box>
-          <Alert severity="info">
-            <Typography variant="subtitle2" fontWeight={700}>Bank transfer details</Typography>
-            <Typography variant="body2">
-              {serviceChargeInvoice.payeeName ? `${serviceChargeInvoice.payeeName} · ` : ''}
-              {serviceChargeInvoice.bankName || 'Receiving bank'}
-            </Typography>
-            {serviceChargeInvoice.bankAccount && (
-              <Typography variant="body2">
-                Account: {serviceChargeInvoice.bankAccount}
-                {serviceChargeInvoice.bankBranch ? ` · ${serviceChargeInvoice.bankBranch}` : ''}
-              </Typography>
+          {['PENDING_PAYMENT', 'REJECTED'].includes(serviceChargeInvoice.status) && (
+            <Box>
+              <Typography variant="subtitle2" fontWeight={700}>Choose a payment method</Typography>
+              <RadioGroup
+                value={serviceChargePaymentMethod}
+                onChange={(event) => setServiceChargePaymentMethod(event.target.value as 'BANK_TRANSFER' | 'CBE_BIRR_USSD')}
+              >
+                <FormControlLabel value="BANK_TRANSFER" control={<Radio />} label="Bank transfer" />
+                {serviceChargeMockCbeBirrEnabled && <FormControlLabel value="CBE_BIRR_USSD" control={<Radio />} label="CBE Birr USSD (simulation only)" />}
+              </RadioGroup>
+            </Box>
+          )}
+          {serviceChargePaymentMethod === 'BANK_TRANSFER' &&
+            ['PENDING_PAYMENT', 'REJECTED', 'PAYMENT_SUBMITTED'].includes(serviceChargeInvoice.status) && (
+              <>
+                <Alert severity="info">
+                  <Typography variant="subtitle2" fontWeight={700}>Bank transfer details</Typography>
+                  <Typography variant="body2">
+                    {serviceChargeInvoice.payeeName ? `${serviceChargeInvoice.payeeName} · ` : ''}
+                    {serviceChargeInvoice.bankName || 'Receiving bank'}
+                  </Typography>
+                  {serviceChargeInvoice.bankAccount && (
+                    <Typography variant="body2">
+                      Account: {serviceChargeInvoice.bankAccount}
+                      {serviceChargeInvoice.bankBranch ? ` · ${serviceChargeInvoice.bankBranch}` : ''}
+                    </Typography>
+                  )}
+                  {serviceChargeInvoice.paymentInstructions && (
+                    <Typography variant="body2" sx={{ mt: 0.5 }}>{serviceChargeInvoice.paymentInstructions}</Typography>
+                  )}
+                </Alert>
+                <TextField
+                  fullWidth
+                  required
+                  label="Bank transfer reference"
+                  value={serviceChargePaymentReference}
+                  onChange={(event) => setServiceChargePaymentReference(event.target.value)}
+                  helperText="Enter the reference shown on your bank transfer."
+                />
+                <TextField
+                  fullWidth
+                  required
+                  type="date"
+                  label="Date of transfer"
+                  InputLabelProps={{ shrink: true }}
+                  value={serviceChargePaymentDate}
+                  onChange={(event) => setServiceChargePaymentDate(event.target.value)}
+                />
+                <Button component="label" variant="outlined" size="small" sx={{ alignSelf: 'flex-start' }}>
+                  {serviceChargeReceipt?.name || 'Attach optional payment receipt'}
+                  <input
+                    hidden
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                    onChange={(event) => {
+                      setServiceChargeReceipt(event.target.files?.[0] || null);
+                      event.target.value = '';
+                    }}
+                  />
+                </Button>
+                <Typography variant="caption" color="text.secondary">
+                  Receipt is optional (PDF, JPG, or PNG up to 5 MB). ECTA verifies the transfer against its bank statement.
+                </Typography>
+              </>
             )}
-            {serviceChargeInvoice.paymentInstructions && (
-              <Typography variant="body2" sx={{ mt: 0.5 }}>{serviceChargeInvoice.paymentInstructions}</Typography>
+          {serviceChargeMockCbeBirrEnabled &&
+            serviceChargePaymentMethod === 'CBE_BIRR_USSD' &&
+            ['PENDING_PAYMENT', 'REJECTED'].includes(serviceChargeInvoice.status) && (
+              <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.5 }}>
+                <Typography variant="subtitle2" fontWeight={700}>CBE Birr USSD (simulation only)</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                  This mock does not connect to CBE Birr or collect your actual PIN. Staff verification is still required after simulated PIN verification.
+                </Typography>
+                {['PUSH_SENT', 'PIN_REQUIRED'].includes(serviceChargeInvoice.mockPaymentStatus || '') && serviceChargeInvoice.mockPaymentAttemptId ? (
+                  <Stack spacing={1}>
+                    <Alert severity={serviceChargeInvoice.mockPaymentStatus === 'PIN_REQUIRED' ? 'warning' : 'info'}>
+                      {serviceChargeInvoice.mockPaymentStatus === 'PIN_REQUIRED'
+                        ? 'Prompt accepted. The customer would confirm the amount and enter their PIN on the phone. This mock does not collect a real PIN.'
+                        : `USSD prompt sent to ${serviceChargeInvoice.mockPaymentPhone || 'your phone'}. Accept or decline within five minutes.`}
+                    </Alert>
+                    {serviceChargeInvoice.mockPaymentStatus === 'PUSH_SENT' ? (
+                      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                        <Button variant="contained" disabled={isSubmittingServiceChargePayment} onClick={() => void completeContractMockCbeBirrPush('ACCEPTED')}>Accept USSD request</Button>
+                        <Button variant="outlined" disabled={isSubmittingServiceChargePayment} onClick={() => void completeContractMockCbeBirrPush('DECLINED')}>Decline request</Button>
+                      </Stack>
+                    ) : (
+                      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                        <Button variant="outlined" disabled={isSubmittingServiceChargePayment} onClick={() => void completeContractMockCbeBirrPush('PIN_FAILED')}>Simulate incorrect PIN</Button>
+                        <Button variant="contained" disabled={isSubmittingServiceChargePayment} onClick={() => void completeContractMockCbeBirrPush('PIN_SUCCESS')}>Simulate PIN verification</Button>
+                      </Stack>
+                    )}
+                  </Stack>
+                ) : (
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                    <TextField
+                      size="small"
+                      label="Ethiopian mobile number"
+                      placeholder="09XXXXXXXX"
+                      value={serviceChargeMockPhone}
+                      onChange={(event) => setServiceChargeMockPhone(event.target.value)}
+                    />
+                    <Button variant="outlined" disabled={isSubmittingServiceChargePayment} onClick={() => void startContractMockCbeBirrPush()}>
+                      {isSubmittingServiceChargePayment ? 'Sending mock prompt…' : 'Send mock USSD prompt'}
+                    </Button>
+                  </Stack>
+                )}
+                {serviceChargeInvoice.mockPaymentStatus === 'EXPIRED' && <Alert severity="warning" sx={{ mt: 1 }}>The previous simulated USSD prompt expired. You can request another one.</Alert>}
+                {serviceChargeInvoice.mockPaymentStatus === 'DECLINED' && <Alert severity="warning" sx={{ mt: 1 }}>The previous simulated USSD request was declined. You can request another one.</Alert>}
+              </Box>
             )}
-          </Alert>
-          <TextField
-            fullWidth
-            required
-            label="Bank transfer reference"
-            value={serviceChargePaymentReference}
-            onChange={(event) => setServiceChargePaymentReference(event.target.value)}
-            helperText="Enter the reference shown on your bank transfer."
-          />
-          <TextField
-            fullWidth
-            required
-            type="date"
-            label="Date of transfer"
-            InputLabelProps={{ shrink: true }}
-            value={serviceChargePaymentDate}
-            onChange={(event) => setServiceChargePaymentDate(event.target.value)}
-          />
-          <Button component="label" variant="outlined" size="small" sx={{ alignSelf: 'flex-start' }}>
-            {serviceChargeReceipt?.name || 'Attach optional payment receipt'}
-            <input
-              hidden
-              type="file"
-              accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-              onChange={(event) => {
-                setServiceChargeReceipt(event.target.files?.[0] || null);
-                event.target.value = '';
-              }}
-            />
-          </Button>
-          <Typography variant="caption" color="text.secondary">
-            Receipt is optional (PDF, JPG, or PNG up to 5 MB). ECTA verifies the transfer against its bank statement after you submit the details; registration can proceed while verification is pending.
-          </Typography>
         </Stack>
       )}
     </PortalDialog>

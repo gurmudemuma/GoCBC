@@ -7,7 +7,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { logger } from '../utils/logger';
-import { getFabricCertificateTrustStatus } from '../utils/fabricCertificateTrust';
+import {
+  getFabricCertificateTrustStatus,
+  hasCompatibleFabricSigningKeyUsage,
+} from '../utils/fabricCertificateTrust';
 import { openSecureFabricWallet } from '../utils/fabricWalletStorage';
 import { DatabaseService } from './databaseService';
 
@@ -158,16 +161,34 @@ export class FabricService {
   private MSP_ROLE_MAPPING: Record<string, string> = {
     'ECTA': 'ECTAMSP',
     'ECTA_ADMIN': 'ECTAMSP',
+    'ECTA_OFFICER': 'ECTAMSP',
+    'ECTA_APPROVER': 'ECTAMSP',
+    'ECTA_SUPERVISOR': 'ECTAMSP',
+    'ECTA_INSPECTOR': 'ECTAMSP',
     'ECX': 'ECXMSP',
     'ECX_ADMIN': 'ECXMSP',
+    'ECX_OPERATOR': 'ECXMSP',
+    'ECX_APPROVER': 'ECXMSP',
     'NBE': 'NBEMSP',
     'NBE_ADMIN': 'NBEMSP',
+    'NBE_ANALYST': 'NBEMSP',
+    'NBE_APPROVER': 'NBEMSP',
+    'NBEOFFICER': 'NBEMSP',
     'BANKS': 'BanksMSP',
     'BANK_ADMIN': 'BanksMSP',
+    'BANK_MAKER': 'BanksMSP',
+    'BANK_CHECKER': 'BanksMSP',
+    'BANK_APPROVER': 'BanksMSP',
+    'BANKOFFICER': 'BanksMSP',
+    'FOREXOFFICER': 'BanksMSP',
     'CUSTOMS': 'CustomsMSP',
     'CUSTOMS_ADMIN': 'CustomsMSP',
+    'CUSTOMS_INSPECTOR': 'CustomsMSP',
+    'CUSTOMS_APPROVER': 'CustomsMSP',
     'SHIPPING': 'ShippingMSP',
     'SHIPPING_ADMIN': 'ShippingMSP',
+    'SHIPPING_OPERATOR': 'ShippingMSP',
+    'SHIPPING_APPROVER': 'ShippingMSP',
     'EXPORTER': 'ECTAMSP', // Exporters use ECTA MSP
     'ADMIN': 'ECTAMSP',
   };
@@ -441,6 +462,11 @@ export class FabricService {
         throw new Error(`Fabric wallet identity "${targetIdentityLabel}" is not a complete X.509 signing identity`);
       }
       const signingCertificate = new crypto.X509Certificate((selectedIdentity as any).credentials.certificate);
+      if (!hasCompatibleFabricSigningKeyUsage(signingCertificate.toString())) {
+        throw new Error(
+          `Fabric signing certificate for "${targetIdentityLabel}" has an Extended Key Usage incompatible with peer validation`
+        );
+      }
       const now = Date.now();
       if (now < Date.parse(signingCertificate.validFrom) || now > Date.parse(signingCertificate.validTo)) {
         throw new Error(`Fabric signing certificate for "${targetIdentityLabel}" is expired or not yet valid`);
@@ -3252,4 +3278,3 @@ export class FabricService {
 }
 
 export default FabricService;
-

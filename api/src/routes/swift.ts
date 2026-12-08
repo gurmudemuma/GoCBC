@@ -127,7 +127,7 @@ const bicValidator = (field, label) => body(field)
  *               remittanceInfo:
  *                 type: string
  */
-router.post('/messages', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [
+router.post('/messages', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [
     body('messageID').notEmpty().withMessage('Message ID is required'),
     body('messageType').notEmpty().isIn(['MT103', 'MT700', 'MT707', 'MT750', 'MT752', 'MT710', 'MT730', 'MT910'])
         .withMessage('Valid message type is required'),
@@ -333,7 +333,7 @@ router.post('/messages', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [
  * POST /api/v1/swift/messages/mt700
  * Create MT700 (LC Issuance) message
  */
-router.post('/messages/mt700', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [
+router.post('/messages/mt700', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [
     body('messageID').notEmpty(),
     body('lcID').notEmpty(),
     body('swiftReference').notEmpty(),
@@ -406,7 +406,7 @@ router.post('/messages/mt700', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'
  * POST /api/v1/swift/messages/mt707
  * Create MT707 (LC Amendment) message
  */
-router.post('/messages/mt707', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [
+router.post('/messages/mt707', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [
     body('messageID').notEmpty(),
     body('lcID').notEmpty(),
     body('swiftReference').notEmpty(),
@@ -457,7 +457,7 @@ router.post('/messages/mt707', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'
  * POST /api/v1/swift/messages/mt103
  * Create MT103 (Customer Payment) message
  */
-router.post('/messages/mt103', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [
+router.post('/messages/mt103', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [
     body('messageID').notEmpty(),
     body('swiftReference').notEmpty(),
     bicValidator('senderBIC', 'Sender BIC'),
@@ -510,7 +510,7 @@ router.post('/messages/mt103', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'
  * POST /api/v1/swift/messages/mt750
  * Create MT750 (Discrepancy Report) message
  */
-router.post('/messages/mt750', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [
+router.post('/messages/mt750', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [
     body('messageID').notEmpty(),
     body('lcID').notEmpty(),
     body('swiftReference').notEmpty(),
@@ -560,7 +560,7 @@ router.post('/messages/mt750', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'
  * POST /api/v1/swift/messages/mt752
  * Create MT752 (Authorization to Pay) message
  */
-router.post('/messages/mt752', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [
+router.post('/messages/mt752', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [
     body('messageID').notEmpty(),
     body('lcID').notEmpty(),
     bicValidator('senderBIC', 'Sender BIC'),
@@ -617,7 +617,7 @@ router.post('/messages/:messageID/approve', authMiddleware,
 // NBE_APPROVED and performs no MSP check — the API role is the gate),
 // so the NBE user who did the nbe-approve must be able to do it. The
 // NBE portal's approve button 403'd for its own user until now.
-requireRole('BANKS', 'BANK_ADMIN', 'NBE', 'NBE_ADMIN'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
+requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER', 'NBE', 'NBE_ADMIN'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
     try {
         const { messageID } = req.params;
         const user = req.user;
@@ -686,7 +686,7 @@ requireRole('BANKS', 'BANK_ADMIN', 'NBE', 'NBE_ADMIN'), [param('messageID').notE
  * strings (document names) or objects {id, name, hash}, and only for
  * DRAFT or NBE_APPROVED messages.
  */
-router.post('/messages/:messageID/documents', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [
+router.post('/messages/:messageID/documents', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [
     param('messageID').notEmpty().withMessage('Message ID is required'),
     body('documents').isArray({ min: 1 }).withMessage('documents must be a non-empty array'),
 ], validateRequest, async (req, res) => {
@@ -837,7 +837,7 @@ router.post('/messages/:messageID/nbe-approve', authMiddleware, [
     }
 });
 /** Report the active send transport without exposing credentials or keys. */
-router.get('/transport/configuration', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), (_req, res) => {
+router.get('/transport/configuration', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), (_req, res) => {
     try {
         res.json({ success: true, data: getSwiftTransportConfiguration() });
     }
@@ -849,7 +849,7 @@ router.get('/transport/configuration', authMiddleware, requireRole('BANKS', 'BAN
     }
 });
 /** Read real inbound FIN messages without acknowledging/removing them. */
-router.get('/transport/inbox', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), async (req, res) => {
+router.get('/transport/inbox', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), async (req, res) => {
     try {
         const limit = Number((req.query as any).limit || 25);
         const offset = Number((req.query as any).offset || 0);
@@ -865,7 +865,7 @@ router.get('/transport/inbox', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'
     }
 });
 /** Fetch the network submission record and optional Alliance Cloud report. */
-router.get('/messages/:messageID/transport', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
+router.get('/messages/:messageID/transport', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
     try {
         const messageID = String(req.params.messageID).trim();
         const record = await getTransmissionRecord(messageID);
@@ -893,7 +893,7 @@ router.get('/messages/:messageID/transport', authMiddleware, requireRole('BANKS'
  * POST /api/v1/swift/messages/:messageID/send
  * Use the configured manual, mock, or real Alliance Cloud transport.
  */
-router.post('/messages/:messageID/send', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [param('messageID').notEmpty()], validateRequest, requireServiceCharge(async (req) => ({
+router.post('/messages/:messageID/send', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [param('messageID').notEmpty()], validateRequest, requireServiceCharge(async (req) => ({
     serviceCode: 'BANK_SWIFT_PROCESSING',
     referenceId: String(req.params.messageID),
     payerId: await getSwiftServiceChargePayerId(String(req.params.messageID)),
@@ -1088,7 +1088,7 @@ router.post('/messages/:messageID/send', authMiddleware, requireRole('BANKS', 'B
  * Record a real, correlated MT910 response from the Alliance Cloud inbox.
  * The remote distribution is ACKed only after Fabric has recorded RECEIVED.
  */
-router.post('/messages/:messageID/receive-from-alliance-cloud', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [param('messageID').notEmpty(), body('distributionId').notEmpty().withMessage('Alliance Cloud distribution ID is required')], validateRequest, async (req, res) => {
+router.post('/messages/:messageID/receive-from-alliance-cloud', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [param('messageID').notEmpty(), body('distributionId').notEmpty().withMessage('Alliance Cloud distribution ID is required')], validateRequest, async (req, res) => {
     try {
         const messageID = String(req.params.messageID).trim();
         const distributionID = String(req.body.distributionId).trim();
@@ -1236,7 +1236,7 @@ router.post('/messages/:messageID/receive-from-alliance-cloud', authMiddleware, 
  * POST /api/v1/swift/messages/:messageID/receive
  * Mark a message as received
  */
-router.post('/messages/:messageID/receive', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
+router.post('/messages/:messageID/receive', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
     try {
         const { messageID } = req.params;
         const user = req.user;
@@ -1313,7 +1313,7 @@ router.post('/messages/:messageID/receive', authMiddleware, requireRole('BANKS',
  * POST /api/v1/swift/messages/:messageID/process
  * Process a received message
  */
-router.post('/messages/:messageID/process', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
+router.post('/messages/:messageID/process', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
     try {
         const { messageID } = req.params;
         const user = req.user;
@@ -1372,7 +1372,7 @@ router.post('/messages/:messageID/process', authMiddleware, requireRole('BANKS',
  * POST /api/v1/swift/messages/:messageID/settle
  * Mark a message as settled
  */
-router.post('/messages/:messageID/settle', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
+router.post('/messages/:messageID/settle', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
     try {
         const { messageID } = req.params;
         const result = await fabricService.invokeChaincode('SettleSWIFTMessage', [messageID]);
@@ -1426,7 +1426,7 @@ router.post('/messages/:messageID/settle', authMiddleware, requireRole('BANKS', 
  * POST /api/v1/swift/messages/:messageID/reject
  * Reject a message with reason
  */
-router.post('/messages/:messageID/reject', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [
+router.post('/messages/:messageID/reject', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [
     param('messageID').notEmpty(),
     body('reason').notEmpty().withMessage('Rejection reason is required'),
 ], validateRequest, async (req, res) => {
@@ -1727,7 +1727,7 @@ router.get('/statistics', authMiddleware, async (req, res) => {
  * POST /api/v1/swift/messages/:messageID/validate
  * Validate message before sending
  */
-router.post('/messages/:messageID/validate', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
+router.post('/messages/:messageID/validate', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
     try {
         const { messageID } = req.params;
         const result = await fabricService.queryChaincode('ValidateSWIFTMessageComplete', [messageID]);
@@ -1774,7 +1774,7 @@ router.post('/messages/:messageID/validate', authMiddleware, requireRole('BANKS'
  * Processing, MT103 settlement, and canonical payment settlement remain
  * separate bank actions.
  */
-router.post('/messages/:messageID/simulate-buyer-bank-response', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
+router.post('/messages/:messageID/simulate-buyer-bank-response', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [param('messageID').notEmpty()], validateRequest, async (req, res) => {
     try {
         if (process.env.NODE_ENV === 'production' && process.env.SWIFT_SIMULATION_ENABLED !== 'true') {
             return res.status(403).json({
@@ -2125,7 +2125,7 @@ router.get('/compliance', authMiddleware, async (req, res) => {
  * attestation that no external transmission occurred. Fabric records an
  * auditable local transaction; this route never sends a SWIFT message.
  */
-router.post('/messages/:messageID/correct-simulated-sender-bic', authMiddleware, requireRole('BANKS', 'BANK_ADMIN'), [
+router.post('/messages/:messageID/correct-simulated-sender-bic', authMiddleware, requireRole('BANKS', 'BANK_ADMIN', 'BANK_APPROVER'), [
     param('messageID').notEmpty(),
     body('reason').isString().trim().isLength({ min: 10, max: 500 }),
 ], validateRequest, async (req, res) => {
