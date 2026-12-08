@@ -9,7 +9,6 @@ import { DatabaseService } from '../services/databaseService';
 import { FabricService } from '../services/fabricService';
 import { logger } from '../utils/logger';
 import { logAuditBestEffort } from '../utils/auditBestEffort';
-import { backfillRepatriation } from '../utils/healLedger';
 import { validateBankAccount } from '../utils/fieldValidation';
 import notificationService from '../services/notificationService';
 import { assertConsortiumChainSuccess, chainTxId } from '../utils/consortiumLedger';
@@ -90,6 +89,7 @@ router.get('/forex/repatriations', authMiddleware, requireRole('NBE'), async (_r
         r.repatriation_method AS "repatriationMethod",
         r.status,
         r.blockchain_synced AS "blockchainSynced",
+        (NOT r.blockchain_synced) AS "bankActionRequired",
         r.blockchain_tx_id AS "blockchainTxId",
         r.blockchain_warning AS "blockchainWarning",
         r.created_at AS "createdAt"
@@ -326,188 +326,8 @@ router.post('/forex/:forexId/approve', authMiddleware, requireRole('NBE'), async
 });
 
 /**
- * Mirror a Postgres repatriation onto the ledger.
- *
- * GET /repatriation/ reads the chain only, while this route used to write
- * Postgres only — so repatriations never appeared in the NBE portal's
- * repatriation list. This best-effort sync derives every chain input from
- * the database and never invents an id or an amount:
- *   - InitiateRepatriation needs a SETTLED on-chain payment matching the
- *     allocation's contract/exporter/currency, plus the ledger shipment's
- *     departure / bill-of-lading date and an active COFFEE retention
- *     policy. An existing on-chain repatriation for the payment is reused.
- *   - RecordRepatriation then records the split (retention % retained in
- *     forex, the rest converted) at the active ledger exchange rate,
- *     which the chaincode requires to match exactly.
- * Both chaincode calls must be submitted as BanksMSP: the request runs
- * under the NBE officer's JWT (NBEMSP), so connectAsOrg('BanksMSP')
- * would refuse — invokeChaincode(fn, args, 'BanksMSP') overrides the
- * request MSP instead. Any failure leaves the Postgres record intact
- * and is reported as blockchainSynced: false with a reason; it never
- * fails the request.
- *
- * Return values: `txId` is the RecordRepatriation txId (the historical
- * contract — the route response still reports it as blockchainTxId).
- * `initiateTxId` is the InitiateRepatriation txId when this call
- * initiated a new repatriation; it is undefined when an existing
- * on-chain repatriation was reused (no initiate happened in this call)
- * or when the initiate failed. `recordTxId` mirrors `txId`. The audit
- * row treats the InitiateRepatriation txId as the operation's own txId
- * — it is the call that creates the repatriation entity — with the
- * RecordRepatriation txId in metadata; when no initiate ran, the
- * column honestly falls back to the record txId.
- */
-async function syncRepatriationToChain(
-  db: DatabaseService,
-  allocation: any,
-  input: { forexId: string; repatriationAmount: number; bankReference?: string; bankCertificate?: string }
-): Promise<{ synced: boolean; repatriationId?: string; txId?: string; initiateTxId?: string; recordTxId?: string; warning?: string }> {
-  const fail = (warning: string): { synced: boolean; warning: string } => ({ synced: false, warning });
-  try {
-    const contractId: string | undefined = allocation.contract_id;
-    const exporterId: string | undefined = allocation.exporter_id;
-    const shipmentId: string | undefined = allocation.shipment_id;
-    if (!contractId || !exporterId || !shipmentId) {
-      return fail('Allocation has no linked contract, exporter or shipment, so the chain write was skipped (InitiateRepatriation needs all three)');
-    }
-
-    // Find the payment for this shipment / LC in Postgres, then verify it
-    // is SETTLED on the ledger — the chaincode refuses anything else.
-    const payment = await db.get(
-      `SELECT payment_id, amount, currency FROM payments
-       WHERE shipment_id = $1 OR lc_number = $2
-       ORDER BY created_at DESC LIMIT 1`,
-      [shipmentId, allocation.lc_number || null]
-    );
-    if (!payment?.payment_id) {
-      return fail('No payment found for this shipment/LC, so the chain write was skipped (InitiateRepatriation requires a settled payment)');
-    }
-    const currency = String(allocation.currency || payment.currency || 'USD').toUpperCase();
-
-    let ledgerPayment: any;
-    try {
-      const read = await fabricService.evaluateTransaction('ReadPayment', payment.payment_id);
-      ledgerPayment = read?.data;
-    } catch (readError: any) {
-      return fail(`Ledger payment ${payment.payment_id} could not be read (${readError.message}); chain write skipped`);
-    }
-    if (!ledgerPayment) {
-      return fail(`Ledger payment ${payment.payment_id} does not exist; chain write skipped`);
-    }
-    if (String(ledgerPayment.status).toUpperCase() !== 'SETTLED') {
-      return fail(`Ledger payment ${payment.payment_id} is ${ledgerPayment.status}, not SETTLED; chain write skipped (InitiateRepatriation requires a settled payment)`);
-    }
-    if (ledgerPayment.contractId !== contractId || ledgerPayment.exporterId !== exporterId || String(ledgerPayment.currency || '').toUpperCase() !== currency) {
-      return fail('Ledger payment does not match this allocation (contract/exporter/currency); chain write skipped');
-    }
-
-    const exportAmount = Number(allocation.allocated_amount ?? allocation.amount_usd ?? allocation.amount ?? input.repatriationAmount);
-    if (!Number.isFinite(exportAmount) || exportAmount <= 0) {
-      return fail('No usable export amount on the allocation; chain write skipped');
-    }
-    const amount = Number(input.repatriationAmount);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      return fail('No usable repatriation amount; chain write skipped');
-    }
-
-    // Reuse an existing on-chain repatriation for this payment if there is one.
-    // In that case no InitiateRepatriation runs in this call, so
-    // initiateTxId stays undefined (never backfilled from the earlier
-    // operation — the audit row must only carry txIds this call produced).
-    let repatriationId: string | null = null;
-    let initiateTxId: string | undefined;
-    try {
-      const existing = await fabricService.evaluateTransaction('QueryRepatriationsByPayment', payment.payment_id);
-      const list = Array.isArray(existing?.data) ? existing.data : [];
-      if (list.length > 0) {
-        repatriationId = String(list[0].repatriationId || list[0].repatriationID || '');
-      }
-    } catch {
-      // No existing repatriation found — initiate a new one below.
-    }
-
-    if (!repatriationId) {
-      // InitiateRepatriation requires the shipment date to equal the ledger
-      // shipment's departureFromAddis or billOfLadingDate.
-      let shipmentDate = '';
-      try {
-        const chainShipment = await fabricService.evaluateTransaction('ReadShipment', shipmentId);
-        const ship = chainShipment?.data;
-        shipmentDate = String(ship?.departureFromAddis || ship?.billOfLadingDate || '').slice(0, 10);
-      } catch (shipmentError: any) {
-        return fail(`Ledger shipment ${shipmentId} could not be read (${shipmentError.message}); chain write skipped`);
-      }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(shipmentDate)) {
-        return fail('Ledger shipment has no departure or bill-of-lading date; chain write skipped (InitiateRepatriation requires the ledger shipment date)');
-      }
-      repatriationId = sanitizeChainId(`REP-${input.forexId}`);
-      const initiate = await fabricService.invokeChaincode('InitiateRepatriation', [
-        repatriationId,
-        payment.payment_id,
-        contractId,
-        shipmentId,
-        exporterId,
-        String(exportAmount),
-        currency,
-        String(allocation.fcy_account_number || ''),
-        '', // fcyBank — not stored on the allocation
-        '', // fcyBankBIC — not stored on the allocation
-        shipmentDate,
-      ], 'BanksMSP');
-      if (!initiate?.success) {
-        return fail(`InitiateRepatriation was rejected on-chain: ${initiate?.error || 'unknown error'}`);
-      }
-      initiateTxId = (initiate as any)?.txId as string | undefined;
-    }
-
-    // Record the split at the active ledger exchange rate — the chaincode
-    // requires the submitted rate to match GetCurrentExchangeRate exactly.
-    const retentionPctRaw = Number(allocation.retention_percentage ?? allocation.retention_rate ?? 40);
-    const retentionPct = Number.isFinite(retentionPctRaw) && retentionPctRaw > 0 && retentionPctRaw < 100 ? retentionPctRaw : 40;
-    const repatriatedAmount = +(amount * retentionPct / 100).toFixed(2);
-    const convertedAmount = +(amount * (100 - retentionPct) / 100).toFixed(2);
-    let rate = Number(allocation.exchange_rate);
-    try {
-      const liveRate = await fabricService.evaluateTransaction('GetCurrentExchangeRate', currency);
-      const mid = Number(liveRate?.data?.midRate ?? liveRate?.data?.sellingRate ?? liveRate?.data?.buyingRate);
-      if (Number.isFinite(mid) && mid > 0) rate = mid;
-    } catch {
-      // Keep the allocation's rate.
-    }
-    if (!Number.isFinite(rate) || rate <= 0) {
-      return fail('No usable exchange rate for the ledger; chain write skipped after initiate');
-    }
-    const record = await fabricService.invokeChaincode('RecordRepatriation', [
-      repatriationId,
-      String(repatriatedAmount),
-      String(convertedAmount),
-      String(rate),
-      String(input.bankReference || ''),
-      // The chaincode requires BOTH a SWIFT reference and a bank
-      // certificate as evidence; an empty certificate makes every
-      // RecordRepatriation fail (the helper used to hardcode '' here,
-      // so this route could initiate but never record). The value
-      // comes from the request body — never invented.
-      String(input.bankCertificate || ''),
-    ], 'BanksMSP');
-    if (!record?.success) {
-      return {
-        synced: false,
-        repatriationId,
-        initiateTxId,
-        warning: `Repatriation ${repatriationId} was initiated on-chain but RecordRepatriation was rejected: ${record?.error || 'unknown error'}`,
-      };
-    }
-    const recordTxId = (record as any)?.txId as string | undefined;
-    return { synced: true, repatriationId, txId: recordTxId, initiateTxId, recordTxId };
-  } catch (error: any) {
-    return fail(`Chain write failed: ${error.message}`);
-  }
-}
-
-/**
  * POST /api/v1/nbe/forex/:forexId/repatriation
- * Record forex repatriation
+ * Record an NBE repatriation request for a bank member to submit on-ledger.
  */
 router.post('/forex/:forexId/repatriation', authMiddleware, requireRole('NBE'), [
   // LEG3 M-5: this route had zero validation — an empty body reached the
@@ -549,15 +369,16 @@ router.post('/forex/:forexId/repatriation', authMiddleware, requireRole('NBE'), 
       });
     }
     
-    // Persist the submission as pending first, then promote it to completed
-    // only after the ledger confirms RecordRepatriation. The forex allocation
-    // itself is not rewritten: its ledger status remains ALLOCATED/UTILIZED.
+    // NBE records the regulatory request, not the bank's ledger action.
+    // Keep this pending until a bank member submits and confirms the
+    // corresponding chaincode transactions with their own Fabric identity.
+    const bankActionWarning = 'Awaiting a bank member to submit and confirm this repatriation on the consortium ledger';
     const historyRow = await db.get(`
       INSERT INTO forex_repatriations (
         forex_allocation_id, repatriation_amount, repatriation_date,
         bank_reference, bank_certificate, repatriation_method, status,
-        blockchain_synced, created_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', FALSE, CURRENT_TIMESTAMP)
+        blockchain_synced, blockchain_warning, created_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', FALSE, $7, CURRENT_TIMESTAMP)
       RETURNING id
     `, [
       forexId,
@@ -566,6 +387,7 @@ router.post('/forex/:forexId/repatriation', authMiddleware, requireRole('NBE'), 
       bankReference || null,
       String(bankCertificate).trim(),
       repatriationMethod || 'Wire Transfer',
+      bankActionWarning,
     ]);
     if (!historyRow?.id) {
       throw new Error('Could not persist the forex-repatriation submission history');
@@ -573,79 +395,11 @@ router.post('/forex/:forexId/repatriation', authMiddleware, requireRole('NBE'), 
     
     logger.info(`[NBE] ✅ Forex repatriation recorded: ${forexId}, Amount: ${repatriationAmount}`);
 
-    // Mirror the repatriation onto the ledger: GET /repatriation/ reads
-    // the chain only, so without this the NBE portal never showed it.
-    // Best-effort — a skipped chain write stays explicitly PENDING in the
-    // NBE action-history view; it is never mislabeled as completed.
-    const chainSync = await syncRepatriationToChain(db, allocation, {
-      forexId,
-      repatriationAmount: Number(repatriationAmount),
-      bankReference,
-      bankCertificate,
-    });
-    if (chainSync.synced) {
-      logger.info(`[NBE] ✅ Repatriation ${chainSync.repatriationId} synced to chain for ${forexId}`);
-    } else {
-      logger.warn(`[NBE] Repatriation ${forexId} recorded in Postgres only: ${chainSync.warning}`);
-    }
-    // Mirror the synced repatriation into export_proceeds_repatriation
-    // (2026-11-19, pg-ledger-equality fix round). This route used to
-    // write forex_repatriations (with a blank repatriation_id) and sync
-    // to the chain, but never inserted the repatriation row — which is
-    // how REP-FOREX-REPAT-TXID-20261115[-B] ended up ledger-only with
-    // only a forex_repatriations echo. Best-effort: read the ledger doc
-    // back and backfill it (INSERT-only, ON CONFLICT DO NOTHING), then
-    // link this call's forex_repatriations row to it. A failure here
-    // never fails the request — POST /repatriation/resync backfills it.
-    if (chainSync.synced && chainSync.repatriationId) {
-      try {
-        const ledgerRecord = await fabricService.evaluateTransaction('ReadRepatriation', chainSync.repatriationId);
-        if (ledgerRecord.success && ledgerRecord.data) {
-          const backfilled = await backfillRepatriation(ledgerRecord.data, (req as any).user);
-          if (!backfilled.inserted && backfilled.reason !== 'already exists') {
-            logger.warn(`[NBE] Repatriation ${chainSync.repatriationId} synced to chain but the PG backfill was skipped: ${backfilled.reason}`);
-          }
-        } else {
-          logger.warn(`[NBE] Could not read back ${chainSync.repatriationId} from the ledger to backfill Postgres:`, ledgerRecord.error);
-        }
-      } catch (mirrorErr: any) {
-        logger.warn(`[NBE] Could not mirror repatriation ${chainSync.repatriationId} to Postgres:`, mirrorErr?.message || mirrorErr);
-      }
-    }
-    // Audit: this chain move never wrote an audit_trail row.
-    // Best-effort — a failed audit write must not fail the move.
-    // Column holds the operation's own txId: InitiateRepatriation is
-    // the call that creates the repatriation entity, so its txId is
-    // primary; the RecordRepatriation txId (the follow-up that records
-    // the split) goes in metadata alongside it. When an existing
-    // on-chain repatriation was reused, no initiate ran in this call,
-    // so the column honestly falls back to the record txId and
-    // metadata.initiateTxId is null — never an invented txId.
-    const primaryTxId = chainSync.initiateTxId || chainSync.txId;
-    await db.run(`
-      UPDATE forex_repatriations
-      SET repatriation_id = COALESCE($1, repatriation_id),
-          status = $2,
-          blockchain_synced = $3,
-          blockchain_tx_id = $4,
-          blockchain_warning = $5,
-          updated_at = CURRENT_TIMESTAMP
-      WHERE id = $6
-    `, [
-      chainSync.repatriationId || null,
-      chainSync.synced ? 'COMPLETED' : 'PENDING',
-      chainSync.synced,
-      primaryTxId || null,
-      chainSync.warning || null,
-      historyRow.id,
-    ]);
-
     await logAuditBestEffort(req, {
       entityType: 'REPATRIATION',
-      entityId: chainSync.repatriationId || forexId,
-      action: 'RECORD_FOREX_REPATRIATION',
-      blockchainTxId: primaryTxId || undefined,
-      metadata: { forexId, repatriationAmount, bankCertificate: bankCertificate || null, blockchainSynced: chainSync.synced, blockchainTxId: primaryTxId || null, initiateTxId: chainSync.initiateTxId || null, recordTxId: chainSync.recordTxId || null },
+      entityId: forexId,
+      action: 'REQUEST_FOREX_REPATRIATION',
+      metadata: { forexId, historyId: historyRow.id, repatriationAmount, bankCertificate: bankCertificate || null, blockchainSynced: false },
     }, `forex ${forexId} repatriation`);
 
 
@@ -655,15 +409,15 @@ router.post('/forex/:forexId/repatriation', authMiddleware, requireRole('NBE'), 
     // audience resolves from the allocation row.
     await notificationService.emitWorkflowEvent({
       type: 'repatriation_recorded',
-      title: `Forex repatriation recorded for ${forexId}`,
-      message: `Forex repatriation of ${repatriationAmount} was ${chainSync.synced ? 'recorded on the ledger' : 'saved locally and is pending ledger sync'} for ${forexId}${bankReference ? ` (ref ${bankReference})` : ''}.`,
-      entityType: 'forex', entityId: forexId, severity: chainSync.synced ? 'success' : 'warning',
+      title: `Forex repatriation awaits bank submission for ${forexId}`,
+      message: `NBE recorded a repatriation request for ${repatriationAmount}. A bank member must submit it to the consortium ledger${bankReference ? ` (ref ${bankReference})` : ''}.`,
+      entityType: 'forex', entityId: forexId, severity: 'warning',
       roles: ['NBE', 'BANKS'], exporterId: (allocation as any)?.exporter_id || undefined,
       actionUrl: '/portals/exporter?tab=contracts',
       actionUrls: { BANKS: '/portals/banks?tab=contracts', NBE: '/portals/nbe?tab=contracts' },
     });
 
-    res.json({
+    res.status(202).json({
       success: true,
       data: {
         id: historyRow.id,
@@ -672,13 +426,10 @@ router.post('/forex/:forexId/repatriation', authMiddleware, requireRole('NBE'), 
         repatriationDate,
         bankReference,
         repatriationMethod,
-        status: chainSync.synced ? 'COMPLETED' : 'PENDING',
-        repatriationId: chainSync.repatriationId,
-        blockchainSynced: chainSync.synced,
-        ...(chainSync.txId ? { blockchainTxId: chainSync.txId } : {}),
-        ...(chainSync.initiateTxId ? { initiateTxId: chainSync.initiateTxId } : {}),
-        ...(chainSync.recordTxId ? { recordTxId: chainSync.recordTxId } : {}),
-        ...(chainSync.warning ? { blockchainWarning: chainSync.warning } : {})
+        status: 'PENDING',
+        blockchainSynced: false,
+        blockchainWarning: bankActionWarning,
+        bankActionRequired: true,
       },
       timestamp: new Date().toISOString()
     });

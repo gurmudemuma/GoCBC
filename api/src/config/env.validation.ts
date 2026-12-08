@@ -43,7 +43,10 @@ export function getJwtSecret(): string {
         'The server refuses to start without it — there is no default secret.'
     );
   }
-  if (KNOWN_WEAK_SECRETS.has(secret)) {
+  if (
+    KNOWN_WEAK_SECRETS.has(secret) ||
+    /replace_with|change.in.production|example|placeholder/i.test(secret)
+  ) {
     throw new Error(
       'JWT_SECRET uses a value published in the repository. It must be replaced with a fresh random secret. ' +
         'Any token ever signed with the published value must be treated as compromised.'
@@ -69,21 +72,71 @@ export function validateEnvironment(): EnvironmentConfig {
   const jwtSecret = getJwtSecret();
   const jwtExpiry = getJwtExpiry();
 
+  const isProduction = nodeEnv === 'production';
   const fabricRequired = process.env.FABRIC_REQUIRED === 'true';
+  if (isProduction && !fabricRequired) {
+    throw new Error('FABRIC_REQUIRED=true is mandatory in production.');
+  }
 
   const minConsentersRaw = process.env.FABRIC_MIN_ORDERER_CONSENTERS;
   const fabricMinOrdererConsenters = minConsentersRaw
     ? parseInt(minConsentersRaw, 10)
-    : 1;
+    : isProduction ? 3 : 1;
   if (!Number.isInteger(fabricMinOrdererConsenters) || fabricMinOrdererConsenters < 1) {
     throw new Error(
       'FABRIC_MIN_ORDERER_CONSENTERS must be a positive integer.'
     );
   }
+  if (isProduction && fabricMinOrdererConsenters < 3) {
+    throw new Error(
+      'Production requires FABRIC_MIN_ORDERER_CONSENTERS to be at least 3.'
+    );
+  }
+  if (isProduction && process.env.FABRIC_REQUIRE_USER_IDENTITIES !== 'true') {
+    throw new Error('FABRIC_REQUIRE_USER_IDENTITIES=true is mandatory in production.');
+  }
+  if (isProduction && process.env.FABRIC_DEV_LOCAL_MSP_IDENTITIES === 'true') {
+    throw new Error('FABRIC_DEV_LOCAL_MSP_IDENTITIES must not be enabled in production.');
+  }
 
   const databaseUrl =
     process.env.DATABASE_URL ||
     'postgresql://cecbs:cecbs123@localhost:5432/cecbs';
+
+  if (isProduction) {
+    const keyPassphrase = process.env.KEY_PASSPHRASE || '';
+    if (
+      keyPassphrase.length < 32 ||
+      /change.in.production|replace_with|cecbs-secure-passphrase|placeholder|example/i.test(keyPassphrase)
+    ) {
+      throw new Error('Production requires a fresh KEY_PASSPHRASE of at least 32 characters.');
+    }
+
+    const documentEncryptionKey = process.env.DOCUMENT_ENCRYPTION_KEY || '';
+    if (!/^[0-9a-f]{64}$/i.test(documentEncryptionKey)) {
+      throw new Error('Production requires DOCUMENT_ENCRYPTION_KEY to be 64 hexadecimal characters.');
+    }
+    if (/cecbs_document_encryption_key|change.in.production|replace_with/i.test(documentEncryptionKey)) {
+      throw new Error('DOCUMENT_ENCRYPTION_KEY must be a fresh production key, not an example value.');
+    }
+
+    if (!process.env.DATABASE_URL) {
+      throw new Error('DATABASE_URL must be explicitly configured in production.');
+    }
+    let databaseHost: string;
+    try {
+      const database = new URL(databaseUrl);
+      if (!['postgres:', 'postgresql:'].includes(database.protocol)) {
+        throw new Error('unsupported protocol');
+      }
+      databaseHost = database.hostname.toLowerCase();
+    } catch {
+      throw new Error('Production DATABASE_URL must be a valid PostgreSQL connection URL.');
+    }
+    if (['localhost', '127.0.0.1', '::1', '[::1]'].includes(databaseHost)) {
+      throw new Error('Production DATABASE_URL must not point to localhost.');
+    }
+  }
 
   logger.info(
     `Environment validated (NODE_ENV=${nodeEnv}, JWT_EXPIRY=${jwtExpiry}, ` +

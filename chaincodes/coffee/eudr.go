@@ -63,12 +63,25 @@ const (
 
 // ==================== EUDR FUNCTIONS ====================
 
+func requireECTAMSP(ctx contractapi.TransactionContextInterface, operation string) error {
+	mspID, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("%s: failed to get caller MSP ID: %w", operation, err)
+	}
+	if mspID != "ECTAMSP" {
+		return fmt.Errorf("%s: unauthorized - only ECTAMSP may perform this action, got: %s", operation, mspID)
+	}
+	return nil
+}
+
 // SubmitEUDRDueDiligence - Exporter submits an EUDR due diligence
-// statement. Called by POST /api/v1/eudr/due-diligence with
+// statement through the ECTA API identity. Called by POST /api/v1/eudr/due-diligence with
 // (dueDiligenceID, shipmentID, exporterID, geoCoordinatesJSON,
 // plotSize, farmName, farmLocation, deforestationFree, legalHarvest,
 // harvestDate, landRights, documentsJSON).
 //
+// Only ECTAMSP may submit records; exporter accounts are represented by
+// ECTA at the Fabric boundary and remain ownership-checked by the API.
 // The shipment is NOT required to exist on-chain: due diligence is
 // about the farm plot, and the API does not check the shipment either.
 // Arguments are validated strictly instead. A duplicate
@@ -78,6 +91,9 @@ func (c *CoffeeContract) SubmitEUDRDueDiligence(ctx contractapi.TransactionConte
 	farmName, farmLocation, deforestationFreeStr, legalHarvestStr,
 	harvestDate, landRights, documentsJSON string) error {
 
+	if err := requireECTAMSP(ctx, "SubmitEUDRDueDiligence"); err != nil {
+		return err
+	}
 	if err := ValidateID(dueDiligenceID, "dueDiligenceID"); err != nil {
 		return fmt.Errorf("SubmitEUDRDueDiligence: %w", err)
 	}
@@ -246,8 +262,8 @@ func parseGeoCoordinates(geoJSON string) ([][]float64, error) {
 
 // VerifyEUDRCompliance - ECTA verifies (or rejects) a due diligence
 // record. Called by POST /api/v1/eudr/:dueDiligenceID/verify with
-// (dueDiligenceID, verifiedBy, verified, verificationNotes); the API
-// already enforces the ECTA-only role (403 otherwise).
+// (dueDiligenceID, verifiedBy, verified, verificationNotes). The API
+// enforces ECTA roles and the chaincode enforces the ECTAMSP boundary.
 //
 // Only a SUBMITTED record can be verified: the verdict is terminal,
 // so re-verifying a VERIFIED or REJECTED record is an error rather
@@ -256,6 +272,9 @@ func parseGeoCoordinates(geoJSON string) ([][]float64, error) {
 func (c *CoffeeContract) VerifyEUDRCompliance(ctx contractapi.TransactionContextInterface,
 	dueDiligenceID, verifiedBy, verifiedStr, verificationNotes string) error {
 
+	if err := requireECTAMSP(ctx, "VerifyEUDRCompliance"); err != nil {
+		return err
+	}
 	if err := ValidateID(dueDiligenceID, "dueDiligenceID"); err != nil {
 		return fmt.Errorf("VerifyEUDRCompliance: %w", err)
 	}

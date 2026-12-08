@@ -59,25 +59,37 @@ router.get('/bank-portal', authMiddleware, async (req: Request, res: Response) =
           couchdbCount: stats.lc.couchdbCount,
           postgresCount: stats.lc.postgresCount,
           totalCount: stats.lc.totalCount,
-          source: stats.lc.source
+          source: stats.lc.source,
+          authoritativeSource: stats.lc.authoritativeSource,
+          ledgerAvailable: stats.lc.ledgerAvailable,
+          mirrorOnlyCount: stats.lc.mirrorOnlyCount,
         },
         documentaryCollection: {
           couchdbCount: stats.documentaryCollection.couchdbCount,
           postgresCount: stats.documentaryCollection.postgresCount,
           totalCount: stats.documentaryCollection.totalCount,
-          source: stats.documentaryCollection.source
+          source: stats.documentaryCollection.source,
+          authoritativeSource: stats.documentaryCollection.authoritativeSource,
+          ledgerAvailable: stats.documentaryCollection.ledgerAvailable,
+          mirrorOnlyCount: stats.documentaryCollection.mirrorOnlyCount,
         },
         advancePayment: {
           couchdbCount: stats.advancePayment.couchdbCount,
           postgresCount: stats.advancePayment.postgresCount,
           totalCount: stats.advancePayment.totalCount,
-          source: stats.advancePayment.source
+          source: stats.advancePayment.source,
+          authoritativeSource: stats.advancePayment.authoritativeSource,
+          ledgerAvailable: stats.advancePayment.ledgerAvailable,
+          mirrorOnlyCount: stats.advancePayment.mirrorOnlyCount,
         },
         consignment: {
           couchdbCount: stats.consignment.couchdbCount,
           postgresCount: stats.consignment.postgresCount,
           totalCount: stats.consignment.totalCount,
-          source: stats.consignment.source
+          source: stats.consignment.source,
+          authoritativeSource: stats.consignment.authoritativeSource,
+          ledgerAvailable: stats.consignment.ledgerAvailable,
+          mirrorOnlyCount: stats.consignment.mirrorOnlyCount,
         },
         summary: {
           totalLCs: stats.lc.totalCount,
@@ -118,7 +130,10 @@ router.get('/lc', authMiddleware, async (req: Request, res: Response) => {
         couchdbCount: result.couchdbCount,
         postgresCount: result.postgresCount,
         totalCount: result.totalCount,
-        source: result.source
+        source: result.source,
+        authoritativeSource: result.authoritativeSource,
+        ledgerAvailable: result.ledgerAvailable,
+        mirrorOnlyCount: result.mirrorOnlyCount,
       },
       timestamp: new Date().toISOString()
     });
@@ -150,7 +165,10 @@ router.get('/advance-payments', authMiddleware, async (req: Request, res: Respon
         couchdbCount: result.couchdbCount,
         postgresCount: result.postgresCount,
         totalCount: result.totalCount,
-        source: result.source
+        source: result.source,
+        authoritativeSource: result.authoritativeSource,
+        ledgerAvailable: result.ledgerAvailable,
+        mirrorOnlyCount: result.mirrorOnlyCount,
       },
       timestamp: new Date().toISOString()
     });
@@ -182,7 +200,10 @@ router.get('/consignments', authMiddleware, async (req: Request, res: Response) 
         couchdbCount: result.couchdbCount,
         postgresCount: result.postgresCount,
         totalCount: result.totalCount,
-        source: result.source
+        source: result.source,
+        authoritativeSource: result.authoritativeSource,
+        ledgerAvailable: result.ledgerAvailable,
+        mirrorOnlyCount: result.mirrorOnlyCount,
       },
       timestamp: new Date().toISOString()
     });
@@ -214,7 +235,10 @@ router.get('/documentary-collections', authMiddleware, async (req: Request, res:
         couchdbCount: result.couchdbCount,
         postgresCount: result.postgresCount,
         totalCount: result.totalCount,
-        source: result.source
+        source: result.source,
+        authoritativeSource: result.authoritativeSource,
+        ledgerAvailable: result.ledgerAvailable,
+        mirrorOnlyCount: result.mirrorOnlyCount,
       },
       timestamp: new Date().toISOString()
     });
@@ -448,7 +472,10 @@ router.get('/contracts', authMiddleware, async (req: Request, res: Response) => 
         couchdbCount: result.couchdbCount,
         postgresCount: result.postgresCount,
         totalCount: result.totalCount,
-        source: result.source
+        source: result.source,
+        authoritativeSource: result.authoritativeSource,
+        ledgerAvailable: result.ledgerAvailable,
+        mirrorOnlyCount: result.mirrorOnlyCount,
       },
       timestamp: new Date().toISOString()
     });
@@ -479,7 +506,10 @@ router.get('/shipments', authMiddleware, async (req: Request, res: Response) => 
         couchdbCount: result.couchdbCount,
         postgresCount: result.postgresCount,
         totalCount: result.totalCount,
-        source: result.source
+        source: result.source,
+        authoritativeSource: result.authoritativeSource,
+        ledgerAvailable: result.ledgerAvailable,
+        mirrorOnlyCount: result.mirrorOnlyCount,
       },
       timestamp: new Date().toISOString()
     });
@@ -510,7 +540,10 @@ router.get('/forex', authMiddleware, async (req: Request, res: Response) => {
         couchdbCount: result.couchdbCount,
         postgresCount: result.postgresCount,
         totalCount: result.totalCount,
-        source: result.source
+        source: result.source,
+        authoritativeSource: result.authoritativeSource,
+        ledgerAvailable: result.ledgerAvailable,
+        mirrorOnlyCount: result.mirrorOnlyCount,
       },
       timestamp: new Date().toISOString()
     });
@@ -541,7 +574,10 @@ router.get('/customs', authMiddleware, async (req: Request, res: Response) => {
         couchdbCount: result.couchdbCount,
         postgresCount: result.postgresCount,
         totalCount: result.totalCount,
-        source: result.source
+        source: result.source,
+        authoritativeSource: result.authoritativeSource,
+        ledgerAvailable: result.ledgerAvailable,
+        mirrorOnlyCount: result.mirrorOnlyCount,
       },
       timestamp: new Date().toISOString()
     });
@@ -579,7 +615,10 @@ router.get('/payments', authMiddleware, async (req: Request, res: Response) => {
         couchdbCount: result.couchdbCount,
         postgresCount: result.postgresCount,
         totalCount: result.totalCount,
-        source: result.source
+        source: result.source,
+        authoritativeSource: result.authoritativeSource,
+        ledgerAvailable: result.ledgerAvailable,
+        mirrorOnlyCount: result.mirrorOnlyCount,
       },
       timestamp: new Date().toISOString()
     });
@@ -616,7 +655,10 @@ router.get('/declarations', authMiddleware, async (req: Request, res: Response) 
         couchdbCount: result.couchdbCount,
         postgresCount: result.postgresCount,
         totalCount: result.totalCount,
-        source: result.source
+        source: result.source,
+        authoritativeSource: result.authoritativeSource,
+        ledgerAvailable: result.ledgerAvailable,
+        mirrorOnlyCount: result.mirrorOnlyCount,
       },
       timestamp: new Date().toISOString()
     });
@@ -647,7 +689,10 @@ router.get('/ecx-lots', authMiddleware, async (req: Request, res: Response) => {
         couchdbCount: result.couchdbCount,
         postgresCount: result.postgresCount,
         totalCount: result.totalCount,
-        source: result.source
+        source: result.source,
+        authoritativeSource: result.authoritativeSource,
+        ledgerAvailable: result.ledgerAvailable,
+        mirrorOnlyCount: result.mirrorOnlyCount,
       },
       timestamp: new Date().toISOString()
     });
@@ -678,7 +723,10 @@ router.get('/exporters', authMiddleware, async (req: Request, res: Response) => 
         couchdbCount: result.couchdbCount,
         postgresCount: result.postgresCount,
         totalCount: result.totalCount,
-        source: result.source
+        source: result.source,
+        authoritativeSource: result.authoritativeSource,
+        ledgerAvailable: result.ledgerAvailable,
+        mirrorOnlyCount: result.mirrorOnlyCount,
       },
       timestamp: new Date().toISOString()
     });

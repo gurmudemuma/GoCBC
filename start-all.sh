@@ -770,17 +770,27 @@ check_prerequisites() {
     fi
     export COUCHDB_PASSWORD="$COUCHDB_VALUE"
 
-    # The compose API loads Fabric connection settings from this file.
-    # It is gitignored (untracked since the secrets cleanup), so a pull /
-    # reset that moves the branch can DELETE the host's copy — the compose
-    # file then fails hard on the missing env_file. If it is gone, try to
-    # recover it from the local git history first, and do the same for
-    # api/.env.blockchain (the two files are identical). If neither is
-    # recoverable, warn with the manual steps; compose will fail at the
-    # env_file, so the user must restore from their backup.
+    # Compose needs a local Fabric connection profile. Prefer the
+    # non-secret development template on a fresh checkout; retain the
+    # history recovery path for existing machines that still need their
+    # previous local configuration.
     for _bc_file in ".env.blockchain.fixed" ".env.blockchain"; do
         if [ -f "$API_DIR/$_bc_file" ]; then
             log_verbose "Fabric env file api/$_bc_file exists"
+            continue
+        fi
+        if [ "$_bc_file" = ".env.blockchain.fixed" ] &&
+            [ -s "$API_DIR/.env.blockchain.fixed.example" ]; then
+            cp "$API_DIR/.env.blockchain.fixed.example" "$API_DIR/.env.blockchain.fixed"
+            chmod 600 "$API_DIR/.env.blockchain.fixed"
+            write_success "Created api/.env.blockchain.fixed from the local development connection template"
+            continue
+        fi
+        if [ "$_bc_file" = ".env.blockchain" ] &&
+            [ -s "$API_DIR/.env.blockchain.fixed" ]; then
+            cp "$API_DIR/.env.blockchain.fixed" "$API_DIR/.env.blockchain"
+            chmod 600 "$API_DIR/.env.blockchain"
+            log_verbose "Created the legacy local Fabric env file from api/.env.blockchain.fixed"
             continue
         fi
         _recovered=false
@@ -1035,6 +1045,24 @@ start_blockchain_network() {
     # CRITICAL: Create configuration files BEFORE starting containers
     # (called once — an earlier duplicate second call was removed;
     # both functions are idempotent, so the extra call only wasted time)
+    if [ ! -f "$SCRIPTS_DIR/ensure-local-fabric-crypto.sh" ]; then
+        write_error "Local Fabric identity bootstrap script not found: $SCRIPTS_DIR/ensure-local-fabric-crypto.sh"
+        return 1
+    fi
+    write_step "Ensuring local Fabric identities are ready..."
+    if ! bash "$SCRIPTS_DIR/ensure-local-fabric-crypto.sh"; then
+        write_error "Local Fabric identities could not be verified or generated safely"
+        return 1
+    fi
+    if [ ! -f "$SCRIPTS_DIR/generate-local-chaincode-tls.sh" ]; then
+        write_error "Local CCAAS TLS generator not found: $SCRIPTS_DIR/generate-local-chaincode-tls.sh"
+        return 1
+    fi
+    write_step "Ensuring local CCAAS TLS material exists..."
+    if ! bash "$SCRIPTS_DIR/generate-local-chaincode-tls.sh"; then
+        write_error "Failed to verify or generate local CCAAS TLS material"
+        return 1
+    fi
     ensure_peer_configuration
     setup_external_builders
     
@@ -2492,7 +2520,9 @@ check_ipfs_and_nginx() {
 ################################################################################
 
 main() {
-    clear
+    if [ -t 1 ] && [ -n "${TERM:-}" ]; then
+        clear
+    fi
     
     echo ""
     echo -e "${COLOR_CYAN}${COLOR_BOLD}"

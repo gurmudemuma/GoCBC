@@ -3406,9 +3406,12 @@ func (c *CoffeeContract) GetHistory(ctx contractapi.TransactionContextInterface,
 }
 
 func loadChaincodeTLSProperties() (shim.TLSProperties, error) {
-	// Check if TLS should be disabled
+	isProduction := os.Getenv("NODE_ENV") == "production"
 	disableTLS := os.Getenv("CHAINCODE_TLS_DISABLED")
 	if disableTLS == "true" {
+		if isProduction {
+			return shim.TLSProperties{}, fmt.Errorf("CHAINCODE_TLS_DISABLED=true is forbidden in production")
+		}
 		log.Printf("⚠️  TLS disabled for chaincode server (CHAINCODE_TLS_DISABLED=true)")
 		return shim.TLSProperties{Disabled: true}, nil
 	}
@@ -3422,12 +3425,19 @@ func loadChaincodeTLSProperties() (shim.TLSProperties, error) {
 		keyPath = "/run/secrets/chaincode-server-key.pem"
 	}
 
-	// Check if cert files exist before trying to read them
-	if _, err := os.Stat(certPath); os.IsNotExist(err) {
+	// Development may run without chaincode TLS material; production must fail
+	// closed rather than silently accepting plaintext peer connections.
+	if _, err := os.Stat(certPath); err != nil {
+		if isProduction {
+			return shim.TLSProperties{}, fmt.Errorf("production chaincode TLS certificate is unavailable at %s: %w", certPath, err)
+		}
 		log.Printf("⚠️  TLS certificate not found at %s, disabling TLS", certPath)
 		return shim.TLSProperties{Disabled: true}, nil
 	}
-	if _, err := os.Stat(keyPath); os.IsNotExist(err) {
+	if _, err := os.Stat(keyPath); err != nil {
+		if isProduction {
+			return shim.TLSProperties{}, fmt.Errorf("production chaincode TLS private key is unavailable at %s: %w", keyPath, err)
+		}
 		log.Printf("⚠️  TLS key not found at %s, disabling TLS", keyPath)
 		return shim.TLSProperties{Disabled: true}, nil
 	}
@@ -3471,6 +3481,9 @@ func main() {
 		// Create TLS properties
 		tlsProperties, err := loadChaincodeTLSProperties()
 		if err != nil {
+			if os.Getenv("NODE_ENV") == "production" {
+				log.Fatalf("Production chaincode TLS configuration failed: %v", err)
+			}
 			log.Printf("⚠️  Warning: TLS configuration failed, proceeding with TLS disabled: %v", err)
 			tlsProperties = shim.TLSProperties{Disabled: true}
 		}

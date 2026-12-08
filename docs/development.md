@@ -8,6 +8,20 @@
 
 **Linux and macOS:** primary automation is Bash (`start-all.sh`); macOS users need Bash 4+ because several operational scripts use Bash 4 features. **Windows:** use Git Bash or WSL2 for Bash scripts, or launch them from PowerShell through the dispatcher. See [linux.md](./linux.md) for setup details.
 
+On first startup, `start-all.sh` creates local Fabric identities only when
+the corresponding Compose ledger containers and volumes do not exist. If
+keys are missing for an existing ledger, it stops rather than replacing those
+identities; restore their matching backup or explicitly reset the development
+network yourself. It also creates the ignored local API Fabric connection
+file from [api/.env.blockchain.fixed.example](../api/.env.blockchain.fixed.example)
+and prepares local CCAAS TLS material.
+
+Before updating an existing checkout to a revision that removes the previously
+tracked generated identities, back up `blockchain/organizations/` outside the
+repository and restore it after the update. Existing ledger volumes require
+their original matching identity material; the startup guard will refuse to
+replace missing identities when it detects those volumes.
+
 ## Start / stop
 
 ```bash

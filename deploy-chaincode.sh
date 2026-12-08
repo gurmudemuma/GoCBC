@@ -59,6 +59,14 @@ PKG_CONN_ADDR=$(portable_json_field "$CHAINCODE_DIR/connection.json" address 2>/
 PKG_CONN_HOST="${PKG_CONN_ADDR%%:*}"
 PKG_CONN_PORT="${PKG_CONN_ADDR##*:}"
 PKG_CONN_TLS=$(portable_json_field "$CHAINCODE_DIR/connection.json" tls_required 2>/dev/null || echo "unknown")
+CHAINCODE_TLS_ROOT_CERT_FILE="${CHAINCODE_TLS_ROOT_CERT_FILE:-$REPO_ROOT/blockchain/ha-local/crypto/chaincode-tls/ca.crt}"
+if [ "$PKG_CONN_TLS" = "true" ]; then
+    if [ ! -s "$CHAINCODE_TLS_ROOT_CERT_FILE" ]; then
+        echo -e "${RED}✗ TLS is required but the CCAAS root certificate is missing: ${CHAINCODE_TLS_ROOT_CERT_FILE}${NC}"
+        echo -e "${YELLOW}  Generate local-only TLS material with scripts/generate-local-chaincode-tls.sh or set CHAINCODE_TLS_ROOT_CERT_FILE to the production-approved public root certificate.${NC}"
+        exit 1
+    fi
+fi
 
 # Endorsement policy: NONE of approveformyorg, checkcommitreadiness or
 # commit passes --signature-policy in this script, so all three use the
@@ -344,7 +352,22 @@ EOF
 # silently drop the shipped indexes (rate + repatriation, F2/F3 seq 24)
 # and the allocate/repatriation queries would fall back to full scans.
 # This must match the live seq-24 package, which ships all 10 indexes.
-cp connection.json code-temp/
+if [ "$PKG_CONN_TLS" = "true" ]; then
+    node - "$CHAINCODE_DIR/connection.json" "$CHAINCODE_TLS_ROOT_CERT_FILE" "$CHAINCODE_DIR/code-temp/connection.json" <<'NODE'
+const fs = require('fs');
+const [connectionPath, rootCertPath, outputPath] = process.argv.slice(2);
+const connection = JSON.parse(fs.readFileSync(connectionPath, 'utf8'));
+const rootCert = fs.readFileSync(rootCertPath, 'utf8');
+if (!rootCert.includes('-----BEGIN CERTIFICATE-----')) {
+  throw new Error(`CCAAS root certificate is not PEM encoded: ${rootCertPath}`);
+}
+connection.tls_required = true;
+connection.root_cert = rootCert;
+fs.writeFileSync(outputPath, `${JSON.stringify(connection, null, 2)}\n`, { mode: 0o600 });
+NODE
+else
+    cp connection.json code-temp/
+fi
 if [ -d "$CHAINCODE_DIR/META-INF" ]; then
     cp -r "$CHAINCODE_DIR/META-INF" code-temp/META-INF
     tar -czf pkg-temp/code.tar.gz -C code-temp connection.json META-INF
@@ -775,89 +798,72 @@ echo ""
 echo -e "${YELLOW}Approving chaincode for all organizations...${NC}"
 echo ""
 
-# ECTA
-echo -e "${YELLOW}Approving for ECTA...${NC}"
-docker exec \
-    -e CORE_PEER_LOCALMSPID=ECTAMSP \
-    -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
-    peer0.ecta.cecbs.et peer lifecycle chaincode approveformyorg \
-    -o orderer.cecbs.et:7050 --ordererTLSHostnameOverride orderer.cecbs.et \
-    --tls --cafile /var/hyperledger/orderer-tls/tlsca.cecbs.et-cert.pem \
-    --channelID coffeechannel --name coffee --version ${VERSION} --package-id "$PACKAGE_ID" --sequence ${SEQUENCE} 2>&1 | grep -E "committed with status|Error" || true
-echo -e "${GREEN}✓ ECTA approved${NC}"
+approve_for_org() {
+    local peer="$1"
+    local msp="$2"
+    local domain="$3"
+    local label="$4"
+    local output
 
-# ECX
-echo -e "${YELLOW}Approving for ECX...${NC}"
-docker exec \
-    -e CORE_PEER_LOCALMSPID=ECXMSP \
-    -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecx.cecbs.et/msp \
-    peer0.ecx.cecbs.et peer lifecycle chaincode approveformyorg \
-    -o orderer.cecbs.et:7050 --ordererTLSHostnameOverride orderer.cecbs.et \
-    --tls --cafile /var/hyperledger/orderer-tls/tlsca.cecbs.et-cert.pem \
-    --channelID coffeechannel --name coffee --version ${VERSION} --package-id "$PACKAGE_ID" --sequence ${SEQUENCE} 2>&1 | grep -E "committed with status|Error" || true
-echo -e "${GREEN}✓ ECX approved${NC}"
+    echo -e "${YELLOW}Approving for ${label}...${NC}"
+    if output=$(docker exec \
+        -e CORE_PEER_LOCALMSPID="$msp" \
+        -e CORE_PEER_MSPCONFIGPATH="/etc/hyperledger/fabric/users/Admin@${domain}.cecbs.et/msp" \
+        "$peer" peer lifecycle chaincode approveformyorg \
+        -o orderer.cecbs.et:7050 --ordererTLSHostnameOverride orderer.cecbs.et \
+        --tls --cafile /var/hyperledger/orderer-tls/tlsca.cecbs.et-cert.pem \
+        --channelID coffeechannel --name coffee --version "$VERSION" \
+        --package-id "$PACKAGE_ID" --sequence "$SEQUENCE" 2>&1); then
+        echo "$output"
+        echo -e "${GREEN}✓ ${label} approval command succeeded${NC}"
+    else
+        local status=$?
+        echo -e "${RED}✗ ${label} approval failed (exit ${status})${NC}"
+        echo "$output"
+        return "$status"
+    fi
+}
 
-# Banks
-echo -e "${YELLOW}Approving for Banks...${NC}"
-docker exec \
-    -e CORE_PEER_LOCALMSPID=BanksMSP \
-    -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@banks.cecbs.et/msp \
-    peer0.banks.cecbs.et peer lifecycle chaincode approveformyorg \
-    -o orderer.cecbs.et:7050 --ordererTLSHostnameOverride orderer.cecbs.et \
-    --tls --cafile /var/hyperledger/orderer-tls/tlsca.cecbs.et-cert.pem \
-    --channelID coffeechannel --name coffee --version ${VERSION} --package-id "$PACKAGE_ID" --sequence ${SEQUENCE} 2>&1 | grep -E "committed with status|Error" || true
-echo -e "${GREEN}✓ Banks approved${NC}"
-
-# NBE
-echo -e "${YELLOW}Approving for NBE...${NC}"
-docker exec \
-    -e CORE_PEER_LOCALMSPID=NBEMSP \
-    -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@nbe.cecbs.et/msp \
-    peer0.nbe.cecbs.et peer lifecycle chaincode approveformyorg \
-    -o orderer.cecbs.et:7050 --ordererTLSHostnameOverride orderer.cecbs.et \
-    --tls --cafile /var/hyperledger/orderer-tls/tlsca.cecbs.et-cert.pem \
-    --channelID coffeechannel --name coffee --version ${VERSION} --package-id "$PACKAGE_ID" --sequence ${SEQUENCE} 2>&1 | grep -E "committed with status|Error" || true
-echo -e "${GREEN}✓ NBE approved${NC}"
-
-# Customs
-echo -e "${YELLOW}Approving for Customs...${NC}"
-docker exec \
-    -e CORE_PEER_LOCALMSPID=CustomsMSP \
-    -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@customs.cecbs.et/msp \
-    peer0.customs.cecbs.et peer lifecycle chaincode approveformyorg \
-    -o orderer.cecbs.et:7050 --ordererTLSHostnameOverride orderer.cecbs.et \
-    --tls --cafile /var/hyperledger/orderer-tls/tlsca.cecbs.et-cert.pem \
-    --channelID coffeechannel --name coffee --version ${VERSION} --package-id "$PACKAGE_ID" --sequence ${SEQUENCE} 2>&1 | grep -E "committed with status|Error" || true
-echo -e "${GREEN}✓ Customs approved${NC}"
-
-# Shipping
-echo -e "${YELLOW}Approving for Shipping...${NC}"
-docker exec \
-    -e CORE_PEER_LOCALMSPID=ShippingMSP \
-    -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@shipping.cecbs.et/msp \
-    peer0.shipping.cecbs.et peer lifecycle chaincode approveformyorg \
-    -o orderer.cecbs.et:7050 --ordererTLSHostnameOverride orderer.cecbs.et \
-    --tls --cafile /var/hyperledger/orderer-tls/tlsca.cecbs.et-cert.pem \
-    --channelID coffeechannel --name coffee --version ${VERSION} --package-id "$PACKAGE_ID" --sequence ${SEQUENCE} 2>&1 | grep -E "committed with status|Error" || true
-echo -e "${GREEN}✓ Shipping approved${NC}"
+approve_for_org peer0.ecta.cecbs.et ECTAMSP ecta ECTA || exit 1
+approve_for_org peer0.ecx.cecbs.et ECXMSP ecx ECX || exit 1
+approve_for_org peer0.banks.cecbs.et BanksMSP banks Banks || exit 1
+approve_for_org peer0.nbe.cecbs.et NBEMSP nbe NBE || exit 1
+approve_for_org peer0.customs.cecbs.et CustomsMSP customs Customs || exit 1
+approve_for_org peer0.shipping.cecbs.et ShippingMSP shipping Shipping || exit 1
 
 echo ""
 
 # Check commit readiness
 echo -e "${YELLOW}Checking commit readiness...${NC}"
-# No --signature-policy here, deliberately: approveformyorg/commit
-# below also omit it, so the check asks about the definition that was
-# actually approved (channel default policy). Passing AND(all 6) here
-# made the host log report all-6-false while the commit succeeded
-# (proven live on native, 2026-11-20, seq-28 experiment — see the
-# comment at the top of this script). The check is informational: the
-# commit below is the real gate, and it fails honestly if approvals
-# are short. A false here is therefore a warning, not an exit.
-READINESS_OUT=$(docker exec peer0.ecta.cecbs.et peer lifecycle chaincode checkcommitreadiness \
-    --channelID coffeechannel --name coffee --version ${VERSION} --sequence ${SEQUENCE} --output json 2>&1)
+# No --signature-policy here: approveformyorg and commit omit it too, so this
+# checks exactly the channel-default definition approved by every member.
+# Approval commits can take a short time to reach the lifecycle state used by
+# the readiness query. Do not send a commit proposal while peers still report
+# partial approvals: the peers can simulate different lifecycle state and
+# return mismatched proposal payloads.
+READINESS_READY=0
+READINESS_OUT=""
+for attempt in $(seq 1 12); do
+    READINESS_OUT=$(docker exec peer0.ecta.cecbs.et peer lifecycle chaincode checkcommitreadiness \
+        --channelID coffeechannel --name coffee --version "${VERSION}" --sequence "${SEQUENCE}" --output json 2>&1)
+    if [ $? -eq 0 ] && READINESS_RESULT=$(READINESS_JSON="$READINESS_OUT" node -e '
+        const result = JSON.parse(process.env.READINESS_JSON);
+        const members = ["BanksMSP", "CustomsMSP", "ECTAMSP", "ECXMSP", "NBEMSP", "ShippingMSP"];
+        process.stdout.write(members.every((msp) => result.approvals?.[msp] === true) ? "ready" : "pending");
+    ' 2>/dev/null) && [ "$READINESS_RESULT" = "ready" ]; then
+        READINESS_READY=1
+        break
+    fi
+    if [ "$attempt" -lt 12 ]; then
+        echo -e "${YELLOW}  Member approvals are not all visible yet (attempt ${attempt}/12); retrying in 5s...${NC}"
+        sleep 5
+    fi
+done
 echo "$READINESS_OUT" | grep -A10 "approvals" || echo "$READINESS_OUT"
-if echo "$READINESS_OUT" | grep -q "false"; then
-    echo -e "${YELLOW}  ⚠ Readiness shows at least one org not yet approved for v${VERSION} seq ${SEQUENCE} (channel-default definition) — the commit below may fail; check the approvals above.${NC}"
+if [ "$READINESS_READY" -ne 1 ]; then
+    echo -e "${RED}✗ Lifecycle commit aborted: all six consortium member approvals were not confirmed for v${VERSION} seq ${SEQUENCE}.${NC}"
+    echo -e "${YELLOW}  No chaincode commit was submitted. Resolve the member approval state and rerun the deployment.${NC}"
+    exit 1
 fi
 
 echo ""

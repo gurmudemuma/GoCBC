@@ -40,10 +40,9 @@ export interface ChaincodeResponse {
   endorsement?: {
     policyStatus?: 'NOT_RESOLVED' | 'RESOLVED';
     policySource?: string;
-    requestedOrganizations: string[];
+    eligibleOrganizations?: string[];
     actualOrganizations?: string[];
     verifiedFromLedger: boolean;
-    allRequestedOrganizationsEndorsed?: boolean;
   };
 }
 
@@ -905,15 +904,11 @@ export class FabricService {
           argumentCount: args.length,
         });
 
-        // Ask Gateway to route the proposal to peers from every consortium MSP.
-        // This selects candidate endorsing organizations; the committed chaincode
-        // definition's endorsement policy is what determines which endorsements
-        // are required for a transaction to be VALID. Report actual endorsers from
-        // the committed envelope below instead of assuming every requested MSP signed.
+        // Let Gateway discovery select the endorsers required by the committed
+        // chaincode policy. Do not make every consortium MSP a client-side
+        // availability requirement; peers receive committed blocks independently
+        // of which organizations endorse the transaction.
         const transaction = contract.createTransaction(functionName);
-        // ✅ CRITICAL FIX: Re-enable setEndorsingOrganizations to ensure all 6 peers endorse
-        // Without this, only 1-2 peers get the state update, causing "does not exist" errors
-        transaction.setEndorsingOrganizations(...CONSORTIUM_PEER_MSPS);
         const txId = transaction.getTransactionId();
         attemptTxId = txId;
         
@@ -954,12 +949,10 @@ export class FabricService {
             },
             endorsement: {
               policyStatus: 'NOT_RESOLVED',
-              policySource: 'Committed channel chaincode definition; not included in the transaction envelope',
-              requestedOrganizations: CONSORTIUM_PEER_MSPS,
+              policySource: 'Committed channel chaincode endorsement policy; transaction validation determines whether its requirements were met',
+              eligibleOrganizations: CONSORTIUM_PEER_MSPS,
               actualOrganizations: committedDetails.endorsers.map((endorser) => endorser.mspId),
               verifiedFromLedger: true,
-              allRequestedOrganizationsEndorsed: CONSORTIUM_PEER_MSPS.every((mspId) =>
-                committedDetails.endorsers.some((endorser) => endorser.mspId === mspId)),
             },
           };
         }
@@ -997,13 +990,11 @@ export class FabricService {
             outcome: 'VALID',
           },
           endorsement: {
-            policyStatus: 'NOT_RESOLVED',
-            policySource: 'Committed channel chaincode definition; not included in the transaction envelope',
-            requestedOrganizations: CONSORTIUM_PEER_MSPS,
+            policyStatus: committedDetails?.validationStatus === 'VALID' ? 'RESOLVED' : 'NOT_RESOLVED',
+            policySource: 'Committed channel chaincode endorsement policy; transaction validation determines whether its requirements were met',
+            eligibleOrganizations: CONSORTIUM_PEER_MSPS,
             actualOrganizations: committedDetails?.endorsers.map((endorser) => endorser.mspId),
             verifiedFromLedger: !!committedDetails,
-            allRequestedOrganizationsEndorsed: !!committedDetails && CONSORTIUM_PEER_MSPS.every((mspId) =>
-              committedDetails.endorsers.some((endorser) => endorser.mspId === mspId)),
           },
         };
 
@@ -1043,13 +1034,11 @@ export class FabricService {
               outcome: isValid ? 'VALID' : 'INVALID',
             },
             endorsement: {
-              policyStatus: 'NOT_RESOLVED',
-              policySource: 'Committed channel chaincode definition; not included in the transaction envelope',
-              requestedOrganizations: CONSORTIUM_PEER_MSPS,
+              policyStatus: isValid ? 'RESOLVED' : 'NOT_RESOLVED',
+              policySource: 'Committed channel chaincode endorsement policy; transaction validation determines whether its requirements were met',
+              eligibleOrganizations: CONSORTIUM_PEER_MSPS,
               actualOrganizations: committedDetails.endorsers.map((endorser) => endorser.mspId),
               verifiedFromLedger: true,
-              allRequestedOrganizationsEndorsed: CONSORTIUM_PEER_MSPS.every((mspId) =>
-                committedDetails.endorsers.some((endorser) => endorser.mspId === mspId)),
             },
           };
         }

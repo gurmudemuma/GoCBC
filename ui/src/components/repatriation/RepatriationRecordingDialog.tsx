@@ -31,6 +31,19 @@ interface RepatriationRecord {
   convertedAmount: number;
 }
 
+interface PendingForexRepatriation {
+  id: number;
+  forexAllocationId: string;
+  contractId?: string;
+  exporterId?: string;
+  lcId?: string;
+  currency: string;
+  repatriationAmount: number;
+  repatriationDate: string;
+  bankReference: string;
+  bankCertificate: string;
+}
+
 interface Props {
   open: boolean;
   onClose: () => void;
@@ -38,8 +51,9 @@ interface Props {
 }
 
 const RepatriationRecordingDialog: React.FC<Props> = ({ open, onClose, onSuccess }) => {
-  const { showSuccess, showError } = useNotification();
+  const { showSuccess, showError, showWarning } = useNotification();
   const [records, setRecords] = useState<RepatriationRecord[]>([]);
+  const [pendingForexRequests, setPendingForexRequests] = useState<PendingForexRepatriation[]>([]);
   const [selected, setSelected] = useState<RepatriationRecord | null>(null);
   const [exchangeRate, setExchangeRate] = useState<number | null>(null);
   const [repatriatedAmount, setRepatriatedAmount] = useState('');
@@ -48,6 +62,7 @@ const RepatriationRecordingDialog: React.FC<Props> = ({ open, onClose, onSuccess
   const [bankCertificate, setBankCertificate] = useState('');
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [syncingHistoryId, setSyncingHistoryId] = useState<number | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -55,15 +70,21 @@ const RepatriationRecordingDialog: React.FC<Props> = ({ open, onClose, onSuccess
     const fetchRecords = async () => {
       setLoading(true);
       try {
-        const response = await apiFetch('/repatriation', { method: 'GET', headers: getAuthHeaders() });
-        const result = await response.json();
+        const [response, pendingResponse] = await Promise.all([
+          apiFetch('/repatriation', { method: 'GET', headers: getAuthHeaders() }),
+          apiFetch('/repatriation/forex-history', { method: 'GET', headers: getAuthHeaders() }),
+        ]);
+        const [result, pendingResult] = await Promise.all([response.json(), pendingResponse.json()]);
         if (!active) return;
+        if (!response.ok || !result.success) throw new Error(result.error || 'Could not load ledger repatriations');
+        if (!pendingResponse.ok || !pendingResult.success) throw new Error(pendingResult.error || 'Could not load pending NBE requests');
         const eligible = (result.data || []).filter((item: RepatriationRecord) =>
           ['PENDING', 'PARTIAL', 'OVERDUE'].includes(String(item.status).toUpperCase())
         );
         setRecords(eligible);
+        setPendingForexRequests(pendingResult.data || []);
       } catch (error) {
-        if (active) showError('Error', 'Could not load repatriation records');
+        if (active) showError('Error', error instanceof Error ? error.message : 'Could not load repatriation records');
       } finally {
         if (active) setLoading(false);
       }
@@ -71,6 +92,34 @@ const RepatriationRecordingDialog: React.FC<Props> = ({ open, onClose, onSuccess
     void fetchRecords();
     return () => { active = false; };
   }, [open]);
+
+  const handleSyncForexRequest = async (request: PendingForexRepatriation) => {
+    setSyncingHistoryId(request.id);
+    try {
+      const response = await apiFetch(`/repatriation/forex-history/${request.id}/sync`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        showError('Ledger submission failed', result.error?.message || result.error || 'Could not submit repatriation to the ledger');
+        return;
+      }
+      if (result.data?.blockchainSynced) {
+        showSuccess('Submitted', `Repatriation ${result.data.repatriationId} was submitted using your bank identity.`);
+      } else {
+        showWarning('Still pending', result.data?.blockchainWarning || 'The ledger did not confirm the repatriation. Retry after resolving the issue.');
+      }
+      const pendingResponse = await apiFetch('/repatriation/forex-history', { method: 'GET', headers: getAuthHeaders() });
+      const pendingResult = await pendingResponse.json();
+      if (pendingResponse.ok && pendingResult.success) setPendingForexRequests(pendingResult.data || []);
+      if (result.data?.blockchainSynced) onSuccess();
+    } catch (error) {
+      showError('Ledger submission failed', error instanceof Error ? error.message : 'Could not submit repatriation to the ledger');
+    } finally {
+      setSyncingHistoryId(null);
+    }
+  };
 
   useEffect(() => {
     if (!open || !selected) {
@@ -172,6 +221,48 @@ const RepatriationRecordingDialog: React.FC<Props> = ({ open, onClose, onSuccess
         }}
       >
         <Box sx={{ pt: 2 }}>
+          {pendingForexRequests.length > 0 && (
+            <Box sx={{ mb: 3 }}>
+              <Alert severity="warning" sx={{ mb: 1.5 }}>
+                NBE-submitted requests are not consortium records until a bank member submits them with their own bank identity.
+              </Alert>
+              {pendingForexRequests.map((request) => (
+                <Box
+                  key={request.id}
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 2,
+                    p: 1.5,
+                    mb: 1,
+                    border: '1px solid',
+                    borderColor: 'divider',
+                    borderRadius: 1.5,
+                  }}
+                >
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography variant="body2" fontWeight={600}>
+                      {request.forexAllocationId} · {request.currency} {Number(request.repatriationAmount).toLocaleString()}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {request.exporterId || 'Exporter not linked'} · SWIFT {request.bankReference} · Evidence {request.bankCertificate}
+                    </Typography>
+                  </Box>
+                  <Button
+                    variant="contained"
+                    size="small"
+                    disabled={syncingHistoryId !== null}
+                    onClick={() => void handleSyncForexRequest(request)}
+                    startIcon={syncingHistoryId === request.id ? <CircularProgress size={14} /> : undefined}
+                  >
+                    {syncingHistoryId === request.id ? 'Submitting…' : 'Submit as bank'}
+                  </Button>
+                </Box>
+              ))}
+              <Divider sx={{ my: 2 }} />
+            </Box>
+          )}
           <Alert severity="info" sx={{ mb: 2 }}>
             Record the actual foreign-currency retention and conversion amounts with their bank evidence. NBE policy and the exchange rate are verified against ledger state.
           </Alert>

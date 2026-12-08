@@ -70,7 +70,7 @@ services:
       - CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE=cecbs-network
       - FABRIC_LOGGING_SPEC=INFO
       - CORE_PEER_TLS_ENABLED=true
-      - CORE_PEER_CHAINCODE_TLS_ENABLED=false
+      - CORE_PEER_CHAINCODE_TLS_ENABLED=true
       - CORE_PEER_PROFILE_ENABLED=false
       - CORE_PEER_TLS_CERT_FILE=/etc/hyperledger/fabric/tls/server.crt
       - CORE_PEER_TLS_KEY_FILE=/etc/hyperledger/fabric/tls/server.key
@@ -136,7 +136,7 @@ services:
       - CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE=cecbs-network
       - FABRIC_LOGGING_SPEC=INFO
       - CORE_PEER_TLS_ENABLED=true
-      - CORE_PEER_CHAINCODE_TLS_ENABLED=false
+      - CORE_PEER_CHAINCODE_TLS_ENABLED=true
       - CORE_PEER_PROFILE_ENABLED=false
       - CORE_PEER_TLS_CERT_FILE=/etc/hyperledger/fabric/tls/server.crt
       - CORE_PEER_TLS_KEY_FILE=/etc/hyperledger/fabric/tls/server.key
@@ -201,7 +201,7 @@ services:
       - CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE=cecbs-network
       - FABRIC_LOGGING_SPEC=INFO
       - CORE_PEER_TLS_ENABLED=true
-      - CORE_PEER_CHAINCODE_TLS_ENABLED=false
+      - CORE_PEER_CHAINCODE_TLS_ENABLED=true
       - CORE_PEER_PROFILE_ENABLED=false
       - CORE_PEER_TLS_CERT_FILE=/etc/hyperledger/fabric/tls/server.crt
       - CORE_PEER_TLS_KEY_FILE=/etc/hyperledger/fabric/tls/server.key
@@ -266,7 +266,7 @@ services:
       - CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE=cecbs-network
       - FABRIC_LOGGING_SPEC=INFO
       - CORE_PEER_TLS_ENABLED=true
-      - CORE_PEER_CHAINCODE_TLS_ENABLED=false
+      - CORE_PEER_CHAINCODE_TLS_ENABLED=true
       - CORE_PEER_PROFILE_ENABLED=false
       - CORE_PEER_TLS_CERT_FILE=/etc/hyperledger/fabric/tls/server.crt
       - CORE_PEER_TLS_KEY_FILE=/etc/hyperledger/fabric/tls/server.key
@@ -330,7 +330,7 @@ services:
       - CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE=cecbs-network
       - FABRIC_LOGGING_SPEC=INFO
       - CORE_PEER_TLS_ENABLED=true
-      - CORE_PEER_CHAINCODE_TLS_ENABLED=false
+      - CORE_PEER_CHAINCODE_TLS_ENABLED=true
       - CORE_PEER_PROFILE_ENABLED=false
       - CORE_PEER_TLS_CERT_FILE=/etc/hyperledger/fabric/tls/server.crt
       - CORE_PEER_TLS_KEY_FILE=/etc/hyperledger/fabric/tls/server.key
@@ -395,7 +395,7 @@ services:
       - CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE=cecbs-network
       - FABRIC_LOGGING_SPEC=INFO
       - CORE_PEER_TLS_ENABLED=true
-      - CORE_PEER_CHAINCODE_TLS_ENABLED=false
+      - CORE_PEER_CHAINCODE_TLS_ENABLED=true
       - CORE_PEER_PROFILE_ENABLED=false
       - CORE_PEER_TLS_CERT_FILE=/etc/hyperledger/fabric/tls/server.crt
       - CORE_PEER_TLS_KEY_FILE=/etc/hyperledger/fabric/tls/server.key
@@ -462,8 +462,8 @@ services:
     image: coffee-chaincode:1
     environment:
       - CHAINCODE_SERVER_ADDRESS=0.0.0.0:9999
-      - CORE_CHAINCODE_ID_NAME=coffee:d8f8569c3b7013cb15b5dfb6a894bcaa50bf68cc07baf5626e88e417b56b9008
-      - CHAINCODE_TLS_DISABLED=true
+      - CORE_CHAINCODE_ID_NAME=coffee:14ef6fc622f4652d0ca0ccfc640b2d65117bd93e2c4a50b1ecc3eedb8e9ffb06
+      - NODE_ENV=development
       - CHAINCODE_TLS_CERT_FILE=/certs/tls/server.crt
       - CHAINCODE_TLS_KEY_FILE=/certs/tls/server.key
       - CORE_CHAINCODE_LOGGING_LEVEL=DEBUG
@@ -474,7 +474,7 @@ services:
     ports:
       - "9999:9999"
     volumes:
-      - ./chaincodes/coffee/tls:/certs/tls
+      - ./blockchain/ha-local/crypto/chaincode-tls:/certs/tls:ro
     networks:
       - cecbs
     restart: unless-stopped

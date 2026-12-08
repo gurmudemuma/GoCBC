@@ -13,6 +13,7 @@ import { logAuditBestEffort } from '../utils/auditBestEffort';
 import { fetchLedgerRepatriationMap, healRepatriationRow, backfillRepatriation } from '../utils/healLedger';
 import { validateBankAccount, validateBIC } from '../utils/fieldValidation';
 import notificationService from '../services/notificationService';
+import { syncForexRepatriationToChain } from '../services/forexRepatriationSyncService';
 
 /** Field validation 2026-11-16: account must fit the named bank (CBE: 13 digits, 1000…). */
 const bankAccountValidator = (bankField?: string) => (value: unknown, { req }: any) => {
@@ -97,6 +98,41 @@ router.get('/', authMiddleware, requireRole(['BANKS', 'BANK', 'BANK_ADMIN', 'BAN
       success: false, 
       error: error.message 
     });
+  }
+});
+
+// GET /api/v1/repatriation/forex-history — NBE-submitted requests awaiting bank ledger action.
+router.get('/forex-history', authMiddleware, requireRole(['BANKS', 'BANK', 'BANK_ADMIN', 'BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER', 'BANK OFFICER']), async (_req, res) => {
+  try {
+    const records = await postgresDb.all(`
+      SELECT
+        r.id,
+        r.forex_allocation_id AS "forexAllocationId",
+        f.contract_id AS "contractId",
+        f.exporter_id AS "exporterId",
+        f.lc_number AS "lcId",
+        COALESCE(f.currency, 'USD') AS currency,
+        r.repatriation_amount AS "repatriationAmount",
+        r.repatriation_date::text AS "repatriationDate",
+        r.bank_reference AS "bankReference",
+        r.bank_certificate AS "bankCertificate",
+        r.status,
+        r.blockchain_synced AS "blockchainSynced",
+        r.blockchain_warning AS "blockchainWarning",
+        r.created_at AS "createdAt"
+      FROM forex_repatriations r
+      LEFT JOIN forex_allocations f
+        ON f.allocation_id = r.forex_allocation_id
+        OR f.forex_id = r.forex_allocation_id
+        OR CAST(f.id AS TEXT) = r.forex_allocation_id
+      WHERE r.blockchain_synced = FALSE
+        AND r.status = 'PENDING'
+      ORDER BY r.created_at ASC, r.id ASC
+    `);
+    return res.json({ success: true, data: records, count: records.length, source: 'postgres_pending_requests' });
+  } catch (error: any) {
+    logger.error('[REPATRIATION] Failed to load bank-actionable forex repatriation requests:', error);
+    return res.status(500).json({ success: false, error: error.message || 'Failed to load pending bank repatriation requests' });
   }
 });
 
@@ -305,7 +341,7 @@ router.post('/initiate', authMiddleware, requireRole(['BANKS', 'BANK', 'BANK_ADM
     // as whatever org the previous concurrent request connected as
     // (cb12f0b4 precedent). submitTransactionAs throws on chain failure,
     // exactly like submitTransaction did here.
-    const result = await fabricService.submitTransactionAs('BanksMSP', 'InitiateRepatriation',
+    const result = await fabricService.invokeChaincode('InitiateRepatriation', [
       repatriationId,
       paymentId,
       contractId,
@@ -316,8 +352,8 @@ router.post('/initiate', authMiddleware, requireRole(['BANKS', 'BANK', 'BANK_ADM
       fcyAccountNumber,
       fcyBank,
       fcyBankBIC,
-      shipmentDate
-    );
+      shipmentDate,
+    ]);
 
     if (!result.success) {
       logger.error(`[REPATRIATION] ❌ Failed to initiate: ${result.error}`);
@@ -414,6 +450,99 @@ function repatFailureStatus(error: string): number | null {
   return null;
 }
 
+// Submit a pending NBE forex-repatriation request using the authenticated
+// bank user's own Fabric identity. Failed or partially completed attempts
+// stay pending and can be retried safely using the evidence reference.
+router.post('/forex-history/:historyId/sync', authMiddleware, requireRole(['BANKS', 'BANK', 'BANK_ADMIN', 'BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER', 'BANK OFFICER']), [
+  param('historyId').isInt({ min: 1 }).withMessage('Forex repatriation history ID must be a positive integer'),
+], validateRequest, async (req, res) => {
+  try {
+    const historyId = Number(req.params.historyId);
+    const history = await postgresDb.get(
+      `SELECT id, forex_allocation_id, repatriation_amount, bank_reference,
+              bank_certificate, blockchain_synced
+       FROM forex_repatriations
+       WHERE id = $1`,
+      [historyId],
+    );
+    if (!history) {
+      return res.status(404).json({ success: false, error: 'Pending forex repatriation request not found' });
+    }
+    if (history.blockchain_synced) {
+      return res.status(409).json({ success: false, error: 'Forex repatriation request is already synchronized' });
+    }
+    if (!history.bank_reference || !history.bank_certificate || Number(history.repatriation_amount) <= 0) {
+      return res.status(409).json({ success: false, error: 'Pending request is missing valid amount or bank evidence' });
+    }
+
+    const allocation = await postgresDb.get(
+      `SELECT * FROM forex_allocations
+       WHERE allocation_id = $1 OR forex_id = $1 OR CAST(id AS TEXT) = $1
+       ORDER BY created_at DESC LIMIT 1`,
+      [history.forex_allocation_id],
+    );
+    if (!allocation) {
+      return res.status(404).json({ success: false, error: 'Forex allocation linked to this request was not found' });
+    }
+
+    const sync = await syncForexRepatriationToChain(fabricService, postgresDb, allocation, {
+      forexId: String(history.forex_allocation_id),
+      repatriationId: `REP-FOREX-${history.id}`,
+      repatriationAmount: Number(history.repatriation_amount),
+      bankReference: String(history.bank_reference),
+      bankCertificate: String(history.bank_certificate),
+    });
+    const txId = sync.initiateTxId || sync.txId || null;
+
+    await postgresDb.run(
+      `UPDATE forex_repatriations
+       SET repatriation_id = COALESCE($1, repatriation_id),
+           status = $2,
+           blockchain_synced = $3,
+           blockchain_tx_id = COALESCE($4, blockchain_tx_id),
+           blockchain_warning = $5,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $6`,
+      [sync.repatriationId || null, sync.synced ? 'COMPLETED' : 'PENDING', sync.synced, txId, sync.warning || null, historyId],
+    );
+
+    if (sync.synced && sync.repatriationId) {
+      try {
+        const ledgerRecord = await fabricService.evaluateTransaction('ReadRepatriation', sync.repatriationId);
+        if (ledgerRecord.success && ledgerRecord.data) {
+          await backfillRepatriation(ledgerRecord.data, (req as any).user);
+          await mirrorRepatriationFromLedger(sync.repatriationId, (req as any).user);
+        }
+      } catch (error: any) {
+        logger.warn(`[REPATRIATION] Ledger write succeeded, but mirror refresh failed for ${sync.repatriationId}: ${error.message}`);
+      }
+    }
+
+    await logAuditBestEffort(req, {
+      entityType: 'REPATRIATION',
+      entityId: sync.repatriationId || String(historyId),
+      action: sync.synced ? 'BANK_SYNC_FOREX_REPATRIATION' : 'BANK_SYNC_FOREX_REPATRIATION_RETRY',
+      blockchainTxId: txId || undefined,
+      metadata: { historyId, forexId: history.forex_allocation_id, blockchainSynced: sync.synced, warning: sync.warning || null },
+    }, `forex repatriation history ${historyId} bank ledger sync`);
+
+    return res.status(sync.synced ? 200 : 202).json({
+      success: true,
+      data: {
+        historyId,
+        repatriationId: sync.repatriationId || null,
+        status: sync.synced ? 'COMPLETED' : 'PENDING',
+        blockchainSynced: sync.synced,
+        ...(txId ? { blockchainTxId: txId } : {}),
+        ...(sync.warning ? { blockchainWarning: sync.warning } : {}),
+      },
+    });
+  } catch (error: any) {
+    logger.error('[REPATRIATION] Failed to submit pending forex repatriation:', error);
+    return res.status(500).json({ success: false, error: error.message || 'Failed to sync forex repatriation' });
+  }
+});
+
 router.post('/:id/record', authMiddleware, requireRole(['BANKS', 'BANK', 'BANK_ADMIN', 'BANK OFFICER']), [
   param('id').notEmpty().withMessage('Repatriation ID is required'),
   body('repatriatedAmount').isFloat({ min: 0 }).withMessage('Repatriated amount must be 0 or greater'),
@@ -446,14 +575,14 @@ router.post('/:id/record', authMiddleware, requireRole(['BANKS', 'BANK', 'BANK_A
 
     logger.info(`[REPATRIATION] 💰 Recording repatriation: ${id}`);
 
-    const result = await fabricService.submitTransactionAs('BanksMSP', 'RecordRepatriation',
+    const result = await fabricService.invokeChaincode('RecordRepatriation', [
       id,
       String(repatriatedAmount),
       String(convertedAmount),
       String(exchangeRate),
       swiftReference || '',
-      bankCertificate || ''
-    );
+      bankCertificate || '',
+    ]);
 
     if (!result.success) {
       logger.error(`[REPATRIATION] ❌ Failed to record: ${result.error}`);

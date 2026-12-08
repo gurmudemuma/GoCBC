@@ -10,6 +10,9 @@ export interface DataSourceStats {
   postgresCount: number;
   totalCount: number;
   source: 'couchdb' | 'postgres' | 'both';
+  authoritativeSource: 'fabric';
+  ledgerAvailable: true;
+  mirrorOnlyCount: number;
   mergedData: any[];
 }
 
@@ -40,7 +43,10 @@ export class DualSourceDataService {
     // 1. Fetch from CouchDB (blockchain state)
     try {
       const result = await this.fabricService.queryChaincode('QueryAllLCs', []);
-      if (result.success && result.data) {
+      if (!result.success) {
+        throw new Error(result.error || 'Ledger query failed');
+      }
+      if (result.data) {
         if (Array.isArray(result.data)) {
           couchdbData.push(...result.data);
         } else {
@@ -49,7 +55,8 @@ export class DualSourceDataService {
       }
       logger.info(`[DUAL-SOURCE] CouchDB LCs: ${couchdbData.length}`);
     } catch (error) {
-      logger.warn('[DUAL-SOURCE] Failed to fetch LCs from CouchDB:', error);
+      logger.error('[DUAL-SOURCE] Failed to fetch authoritative LCs from Fabric:', error);
+      throw new Error(`Could not fetch authoritative letters of credit from Fabric: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     // 2. Fetch from PostgreSQL (application database)
@@ -73,6 +80,9 @@ export class DualSourceDataService {
       totalCount: merged.length,
       source: couchdbData.length > 0 && postgresData.length > 0 ? 'both' : 
               couchdbData.length > 0 ? 'couchdb' : 'postgres',
+      authoritativeSource: 'fabric',
+      ledgerAvailable: true,
+      mirrorOnlyCount: this.countMirrorOnly(couchdbData, postgresData, 'lcId', 'lc_id'),
       mergedData: merged
     };
   }
@@ -87,7 +97,10 @@ export class DualSourceDataService {
     // 1. Fetch from CouchDB
     try {
       const result = await this.fabricService.queryChaincode('QueryAllAdvancePayments', []);
-      if (result.success && result.data) {
+      if (!result.success) {
+        throw new Error(result.error || 'Ledger query failed');
+      }
+      if (result.data) {
         if (Array.isArray(result.data)) {
           couchdbData.push(...result.data);
         } else {
@@ -96,7 +109,8 @@ export class DualSourceDataService {
       }
       logger.info(`[DUAL-SOURCE] CouchDB Advance Payments: ${couchdbData.length}`);
     } catch (error) {
-      logger.warn('[DUAL-SOURCE] Failed to fetch advance payments from CouchDB:', error);
+      logger.error('[DUAL-SOURCE] Failed to fetch authoritative advance payments from Fabric:', error);
+      throw new Error(`Could not fetch authoritative advance payments from Fabric: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     // 2. Fetch from PostgreSQL
@@ -120,6 +134,9 @@ export class DualSourceDataService {
       totalCount: merged.length,
       source: couchdbData.length > 0 && postgresData.length > 0 ? 'both' : 
               couchdbData.length > 0 ? 'couchdb' : 'postgres',
+      authoritativeSource: 'fabric',
+      ledgerAvailable: true,
+      mirrorOnlyCount: this.countMirrorOnly(couchdbData, postgresData, 'paymentId', 'payment_id'),
       mergedData: merged
     };
   }
@@ -139,7 +156,10 @@ export class DualSourceDataService {
     // 1. Fetch from CouchDB (blockchain state)
     try {
       const result = await this.fabricService.queryChaincode('QueryAllPayments', []);
-      if (result.success && result.data) {
+      if (!result.success) {
+        throw new Error(result.error || 'Ledger query failed');
+      }
+      if (result.data) {
         if (Array.isArray(result.data)) {
           couchdbData.push(...result.data);
         } else {
@@ -148,7 +168,8 @@ export class DualSourceDataService {
       }
       logger.info(`[DUAL-SOURCE] CouchDB Payments: ${couchdbData.length}`);
     } catch (error) {
-      logger.warn('[DUAL-SOURCE] Failed to fetch payments from CouchDB:', error);
+      logger.error('[DUAL-SOURCE] Failed to fetch authoritative payments from Fabric:', error);
+      throw new Error(`Could not fetch authoritative payments from Fabric: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     // 2. Fetch from PostgreSQL (application database)
@@ -172,6 +193,9 @@ export class DualSourceDataService {
       totalCount: merged.length,
       source: couchdbData.length > 0 && postgresData.length > 0 ? 'both' : 
               couchdbData.length > 0 ? 'couchdb' : 'postgres',
+      authoritativeSource: 'fabric',
+      ledgerAvailable: true,
+      mirrorOnlyCount: this.countMirrorOnly(couchdbData, postgresData, 'paymentId', 'payment_id'),
       mergedData: merged
     };
   }
@@ -186,7 +210,10 @@ export class DualSourceDataService {
     // 1. Fetch from CouchDB
     try {
       const result = await this.fabricService.queryChaincode('QueryAllConsignments', []);
-      if (result.success && result.data) {
+      if (!result.success) {
+        throw new Error(result.error || 'Ledger query failed');
+      }
+      if (result.data) {
         if (Array.isArray(result.data)) {
           couchdbData.push(...result.data);
         } else {
@@ -195,7 +222,8 @@ export class DualSourceDataService {
       }
       logger.info(`[DUAL-SOURCE] CouchDB Consignments: ${couchdbData.length}`);
     } catch (error) {
-      logger.warn('[DUAL-SOURCE] Failed to fetch consignments from CouchDB:', error);
+      logger.error('[DUAL-SOURCE] Failed to fetch authoritative consignments from Fabric:', error);
+      throw new Error(`Could not fetch authoritative consignments from Fabric: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     // 2. Fetch from PostgreSQL
@@ -220,6 +248,9 @@ export class DualSourceDataService {
       totalCount: merged.length,
       source: couchdbData.length > 0 && postgresData.length > 0 ? 'both' : 
               couchdbData.length > 0 ? 'couchdb' : 'postgres',
+      authoritativeSource: 'fabric',
+      ledgerAvailable: true,
+      mirrorOnlyCount: this.countMirrorOnly(couchdbData, postgresData, 'consignmentId', 'consignment_id'),
       mergedData: merged
     };
   }
@@ -234,7 +265,10 @@ export class DualSourceDataService {
     // 1. Fetch from CouchDB
     try {
       const result = await this.fabricService.queryChaincode('QueryAllCollections', []);
-      if (result.success && result.data) {
+      if (!result.success) {
+        throw new Error(result.error || 'Ledger query failed');
+      }
+      if (result.data) {
         if (Array.isArray(result.data)) {
           couchdbData.push(...result.data);
         } else {
@@ -243,7 +277,8 @@ export class DualSourceDataService {
       }
       logger.info(`[DUAL-SOURCE] CouchDB Documentary Collections: ${couchdbData.length}`);
     } catch (error) {
-      logger.warn('[DUAL-SOURCE] Failed to fetch collections from CouchDB:', error);
+      logger.error('[DUAL-SOURCE] Failed to fetch authoritative collections from Fabric:', error);
+      throw new Error(`Could not fetch authoritative documentary collections from Fabric: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     // 2. Fetch from PostgreSQL
@@ -267,6 +302,9 @@ export class DualSourceDataService {
       totalCount: merged.length,
       source: couchdbData.length > 0 && postgresData.length > 0 ? 'both' : 
               couchdbData.length > 0 ? 'couchdb' : 'postgres',
+      authoritativeSource: 'fabric',
+      ledgerAvailable: true,
+      mirrorOnlyCount: this.countMirrorOnly(couchdbData, postgresData, 'collectionId', 'collection_id'),
       mergedData: merged
     };
   }
@@ -280,7 +318,10 @@ export class DualSourceDataService {
 
     try {
       const result = await this.fabricService.queryChaincode('QueryAllContracts', []);
-      if (result.success && result.data) {
+      if (!result.success) {
+        throw new Error(result.error || 'Ledger query failed');
+      }
+      if (result.data) {
         if (Array.isArray(result.data)) {
           couchdbData.push(...result.data);
         } else {
@@ -288,7 +329,8 @@ export class DualSourceDataService {
         }
       }
     } catch (error) {
-      logger.warn('[DUAL-SOURCE] Failed to fetch contracts from CouchDB:', error);
+      logger.error('[DUAL-SOURCE] Failed to fetch authoritative contracts from Fabric:', error);
+      throw new Error(`Could not fetch authoritative contracts from Fabric: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     try {
@@ -305,6 +347,9 @@ export class DualSourceDataService {
       totalCount: merged.length,
       source: couchdbData.length > 0 && postgresData.length > 0 ? 'both' : 
               couchdbData.length > 0 ? 'couchdb' : 'postgres',
+      authoritativeSource: 'fabric',
+      ledgerAvailable: true,
+      mirrorOnlyCount: this.countMirrorOnly(couchdbData, postgresData, 'contractId', 'contract_id'),
       mergedData: merged
     };
   }
@@ -324,7 +369,8 @@ export class DualSourceDataService {
       couchdbData.push(...shipments);
       logger.info(`[DUAL-SOURCE] ✅ Fetched ${shipments.length} shipments from blockchain (CouchDB direct)`);
     } catch (error) {
-      logger.warn('[DUAL-SOURCE] Failed to fetch shipments from CouchDB:', error);
+      logger.error('[DUAL-SOURCE] Failed to fetch authoritative shipments from CouchDB:', error);
+      throw new Error(`Could not fetch authoritative shipments from CouchDB: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     try {
@@ -341,6 +387,9 @@ export class DualSourceDataService {
       totalCount: merged.length,
       source: couchdbData.length > 0 && postgresData.length > 0 ? 'both' : 
               couchdbData.length > 0 ? 'couchdb' : 'postgres',
+      authoritativeSource: 'fabric',
+      ledgerAvailable: true,
+      mirrorOnlyCount: this.countMirrorOnly(couchdbData, postgresData, 'shipmentId', 'shipment_id'),
       mergedData: merged
     };
   }
@@ -354,7 +403,10 @@ export class DualSourceDataService {
 
     try {
       const result = await this.fabricService.queryChaincode('QueryAllForex', []);
-      if (result.success && result.data) {
+      if (!result.success) {
+        throw new Error(result.error || 'Ledger query failed');
+      }
+      if (result.data) {
         if (Array.isArray(result.data)) {
           couchdbData.push(...result.data);
         } else {
@@ -362,7 +414,8 @@ export class DualSourceDataService {
         }
       }
     } catch (error) {
-      logger.warn('[DUAL-SOURCE] Failed to fetch forex from CouchDB:', error);
+      logger.error('[DUAL-SOURCE] Failed to fetch authoritative forex from Fabric:', error);
+      throw new Error(`Could not fetch authoritative forex allocations from Fabric: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     try {
@@ -379,6 +432,9 @@ export class DualSourceDataService {
       totalCount: merged.length,
       source: couchdbData.length > 0 && postgresData.length > 0 ? 'both' : 
               couchdbData.length > 0 ? 'couchdb' : 'postgres',
+      authoritativeSource: 'fabric',
+      ledgerAvailable: true,
+      mirrorOnlyCount: this.countMirrorOnly(couchdbData, postgresData, 'forexId', 'forex_id'),
       mergedData: merged
     };
   }
@@ -392,7 +448,10 @@ export class DualSourceDataService {
 
     try {
       const result = await this.fabricService.queryChaincode('QueryAllCustomsDeclarations', []);
-      if (result.success && result.data) {
+      if (!result.success) {
+        throw new Error(result.error || 'Ledger query failed');
+      }
+      if (result.data) {
         if (Array.isArray(result.data)) {
           couchdbData.push(...result.data);
         } else {
@@ -400,7 +459,8 @@ export class DualSourceDataService {
         }
       }
     } catch (error) {
-      logger.warn('[DUAL-SOURCE] Failed to fetch customs declarations from CouchDB:', error);
+      logger.error('[DUAL-SOURCE] Failed to fetch authoritative customs declarations from Fabric:', error);
+      throw new Error(`Could not fetch authoritative customs declarations from Fabric: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     try {
@@ -417,6 +477,9 @@ export class DualSourceDataService {
       totalCount: merged.length,
       source: couchdbData.length > 0 && postgresData.length > 0 ? 'both' : 
               couchdbData.length > 0 ? 'couchdb' : 'postgres',
+      authoritativeSource: 'fabric',
+      ledgerAvailable: true,
+      mirrorOnlyCount: this.countMirrorOnly(couchdbData, postgresData, 'declarationId', 'declaration_id'),
       mergedData: merged
     };
   }
@@ -430,7 +493,10 @@ export class DualSourceDataService {
 
     try {
       const result = await this.fabricService.queryChaincode('QueryAllECXLots', []);
-      if (result.success && result.data) {
+      if (!result.success) {
+        throw new Error(result.error || 'Ledger query failed');
+      }
+      if (result.data) {
         if (Array.isArray(result.data)) {
           couchdbData.push(...result.data);
         } else {
@@ -438,7 +504,8 @@ export class DualSourceDataService {
         }
       }
     } catch (error) {
-      logger.warn('[DUAL-SOURCE] Failed to fetch ECX lots from CouchDB:', error);
+      logger.error('[DUAL-SOURCE] Failed to fetch authoritative ECX lots from Fabric:', error);
+      throw new Error(`Could not fetch authoritative ECX lots from Fabric: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     try {
@@ -455,6 +522,9 @@ export class DualSourceDataService {
       totalCount: merged.length,
       source: couchdbData.length > 0 && postgresData.length > 0 ? 'both' : 
               couchdbData.length > 0 ? 'couchdb' : 'postgres',
+      authoritativeSource: 'fabric',
+      ledgerAvailable: true,
+      mirrorOnlyCount: this.countMirrorOnly(couchdbData, postgresData, 'lotNumber', 'lot_number'),
       mergedData: merged
     };
   }
@@ -468,7 +538,10 @@ export class DualSourceDataService {
 
     try {
       const result = await this.fabricService.queryChaincode('QueryAllExporters', []);
-      if (result.success && result.data) {
+      if (!result.success) {
+        throw new Error(result.error || 'Ledger query failed');
+      }
+      if (result.data) {
         if (Array.isArray(result.data)) {
           couchdbData.push(...result.data);
         } else {
@@ -476,7 +549,8 @@ export class DualSourceDataService {
         }
       }
     } catch (error) {
-      logger.warn('[DUAL-SOURCE] Failed to fetch exporters from CouchDB:', error);
+      logger.error('[DUAL-SOURCE] Failed to fetch authoritative exporters from Fabric:', error);
+      throw new Error(`Could not fetch authoritative exporters from Fabric: ${error instanceof Error ? error.message : String(error)}`);
     }
 
     try {
@@ -493,6 +567,9 @@ export class DualSourceDataService {
       totalCount: merged.length,
       source: couchdbData.length > 0 && postgresData.length > 0 ? 'both' : 
               couchdbData.length > 0 ? 'couchdb' : 'postgres',
+      authoritativeSource: 'fabric',
+      ledgerAvailable: true,
+      mirrorOnlyCount: this.countMirrorOnly(couchdbData, postgresData, 'exporterId', 'exporter_id'),
       mergedData: merged
     };
   }
@@ -618,9 +695,26 @@ export class DualSourceDataService {
     return { shipments };
   }
 
+  private countMirrorOnly(
+    ledgerArray: any[],
+    postgresArray: any[],
+    ledgerKey: string,
+    postgresKey: string,
+  ): number {
+    const ledgerKeys = new Set(ledgerArray
+      .map((item) => item[ledgerKey] || item.Key || item.key)
+      .filter(Boolean)
+      .map(String));
+    return postgresArray.filter((item) => {
+      const key = item[postgresKey] || item[ledgerKey];
+      return key && !ledgerKeys.has(String(key));
+    }).length;
+  }
+
   /**
-   * Merge two arrays by key, preferring CouchDB data (blockchain source of truth)
-   * Deduplicates by matching CouchDB key with PostgreSQL key
+   * Return only ledger records as consortium state. PostgreSQL may enrich
+   * metadata for matching IDs, but must never override ledger fields or
+   * introduce a mirror-only row into the authoritative result.
    */
   private mergeByKey(
     couchdbArray: any[], 
@@ -628,43 +722,17 @@ export class DualSourceDataService {
     couchdbKey: string, 
     postgresKey: string
   ): any[] {
-    const merged = new Map<string, any>();
-
-    // First, add all CouchDB records (blockchain is source of truth)
-    for (const item of couchdbArray) {
+    const mirrorKeys = new Set(postgresArray
+      .map((item) => item[postgresKey] || item[couchdbKey])
+      .filter(Boolean)
+      .map(String));
+    return couchdbArray.map((item) => {
       const key = item[couchdbKey] || item.Key || item.key;
-      if (key) {
-        merged.set(key, { ...item, _source: 'couchdb' });
-      }
-    }
-
-    // Then, add PostgreSQL records if not already in CouchDB
-    for (const item of postgresArray) {
-      const key = item[postgresKey] || item[couchdbKey];
-      if (key && !merged.has(key)) {
-        // Convert snake_case to camelCase for consistency
-        const normalized = this.normalizeKeys(item);
-        merged.set(key, { ...normalized, _source: 'postgres' });
-      } else if (key && merged.has(key)) {
-        // Merge postgres data into existing couchdb record
-        const existing = merged.get(key);
-        merged.set(key, { ...existing, ...this.normalizeKeys(item), _source: 'both' });
-      }
-    }
-
-    return Array.from(merged.values());
-  }
-
-  /**
-   * Convert snake_case to camelCase
-   */
-  private normalizeKeys(obj: any): any {
-    const normalized: any = {};
-    for (const key in obj) {
-      const camelKey = key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
-      normalized[camelKey] = obj[key];
-    }
-    return normalized;
+      return {
+        ...item,
+        _source: key && mirrorKeys.has(String(key)) ? 'both' : 'couchdb',
+      };
+    });
   }
 }
 

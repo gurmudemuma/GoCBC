@@ -359,6 +359,17 @@ func (c *CoffeeContract) RecordRepatriation(ctx contractapi.TransactionContextIn
 	if repatriatedAmount < 0 || convertedAmount < 0 || repatriatedAmount+convertedAmount <= 0 {
 		return fmt.Errorf("RecordRepatriation: amounts must be non-negative and at least one must be positive")
 	}
+	if strings.TrimSpace(swiftReference) == "" || strings.TrimSpace(bankCertificate) == "" {
+		return fmt.Errorf("RecordRepatriation: SWIFT reference and bank certificate are required evidence")
+	}
+	normalizedSwiftReference := strings.ToUpper(strings.TrimSpace(swiftReference))
+	normalizedBankCertificate := strings.ToUpper(strings.TrimSpace(bankCertificate))
+	for _, entry := range repatriation.RepatriationEntries {
+		if strings.ToUpper(strings.TrimSpace(entry.SWIFTReference)) == normalizedSwiftReference &&
+			strings.ToUpper(strings.TrimSpace(entry.BankCertificate)) == normalizedBankCertificate {
+			return fmt.Errorf("RecordRepatriation: bank evidence has already been recorded")
+		}
+	}
 	if repatriation.RepatriatedAmount+repatriatedAmount > repatriation.RequiredRetention+0.0001 || repatriation.ConvertedAmount+convertedAmount > repatriation.RequiredConversion+0.0001 {
 		return fmt.Errorf("RecordRepatriation: recorded amounts exceed the active policy requirements")
 	}
@@ -371,9 +382,6 @@ func (c *CoffeeContract) RecordRepatriation(ctx contractapi.TransactionContextIn
 	}
 	if exchangeRate <= 0 || math.Abs(exchangeRate-rate.MidRate) > 0.0001 {
 		return fmt.Errorf("RecordRepatriation: submitted exchange rate does not match the active ledger rate")
-	}
-	if strings.TrimSpace(swiftReference) == "" || strings.TrimSpace(bankCertificate) == "" {
-		return fmt.Errorf("RecordRepatriation: SWIFT reference and bank certificate are required evidence")
 	}
 	now, err := repatriationTransactionTime(ctx)
 	if err != nil {

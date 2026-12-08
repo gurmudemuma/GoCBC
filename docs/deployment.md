@@ -1,6 +1,6 @@
 # Deployment
 
-Production layout for CECBS: **Next.js UI (3000)**, **Node API (3001)**, **IPFS (5001 API / 8080 gateway)**, optional **Hyperledger Fabric** from `docker-compose-fabric.yml`, fronted by **nginx**.
+The checked-in `docker-compose-fabric.yml` is a local development/demo stack, not a production topology. It runs one orderer, keeps all member peers in one Compose network, and uses generated local cryptogen identities. CCAAS peer-to-chaincode traffic uses TLS with a local-only trust root. Production must be deployed under consortium members' operational control with independent failure domains, managed identity, secrets, storage, and network boundaries.
 
 ## Local and demo stack
 
@@ -36,6 +36,48 @@ Standalone CouchDB maintenance and diagnostic scripts also require
 | `scripts/generate-crypto.sh`, `generate-artifacts.sh`, `create-channel.sh`, `join-peers-to-channel.sh` | Network bootstrap |
 
 Chaincode build and deploy targets `chaincodes/coffee/` on channel `coffeechannel` (see `docs/chaincode.md`).
+
+### Production Fabric requirements
+
+- Use a Raft ordering service with at least three consenters on independent hosts/failure domains. Five consenters are appropriate where the consortium requires tolerance of two unavailable nodes.
+- Each member operates and controls its own peer, MSP and CouchDB; do not copy member private keys, production ledger data, or admin wallets into the development network.
+- Use organization-operated Fabric CAs and approved registrar identities. Do not use locally generated cryptogen development identities or expose CA private keys to the API.
+- Require authenticated per-user Fabric identities, encrypted wallet storage, TLS for peer/orderer/CCAAS connections, and secrets from the deployment secret manager. Production chaincode startup now fails if TLS is disabled or its certificate/key are missing.
+- Keep database, CouchDB, Redis, IPFS admin APIs, Fabric peer/orderer admin ports, and chaincode ports on private networks. The API must fail startup/readiness if Fabric is unavailable or fewer than the configured consenters are reachable.
+- Production API startup requires `FABRIC_REQUIRED=true`, `FABRIC_REQUIRE_USER_IDENTITIES=true`, `FABRIC_DEV_LOCAL_MSP_IDENTITIES=false`, `FABRIC_MIN_ORDERER_CONSENTERS >= 3`, an explicit non-local PostgreSQL `DATABASE_URL`, a fresh `KEY_PASSPHRASE`, and a fresh 64-hex-character `DOCUMENT_ENCRYPTION_KEY`. JWT, wallet encryption, CA, TLS, and database secrets must come from the deployment secret manager; example values are rejected.
+
+The local HA acceptance script `scripts/run-local-raft-ha.sh` uses the isolated
+`docker-compose-fabric-ha-local.yml` overlay to exercise a three-consenter
+Raft channel and commit a channel update with one orderer offline. It does not
+change `coffeechannel`, production identities, or simulate independent physical
+failure domains. Treat it as a development acceptance test, not production
+certification. Run it with the regular development Fabric network already
+started:
+
+```bash
+bash scripts/run-local-raft-ha.sh
+```
+
+The regular development `coffeechannel` can exercise encrypted CCAAS
+connections. `start-all.sh` ensures the dedicated local chaincode TLS
+certificate exists before starting the development stack. For a standalone
+chaincode deployment, generate or verify the local certificate first; the
+deployment packages the matching public root:
+
+```bash
+bash scripts/generate-local-chaincode-tls.sh
+bash deploy-chaincode.sh
+```
+
+The private development keys and generated HA state are ignored by Git. Never
+use those local keys in production; production lifecycle packages must carry
+the owning consortium's approved CCAAS server trust root, while the service
+receives its matching certificate/key from the production secret manager.
+
+Production deployment remains a coordinated consortium operation: each member
+must provision its own hosts, CA-issued identities, TLS roots, firewall rules,
+backups, monitoring, and lifecycle approvals. The local Compose files are not
+a production deployment mechanism.
 
 ## Nginx reverse proxy
 

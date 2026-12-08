@@ -30,9 +30,10 @@ func seedShipment(t *testing.T, stub *shimtest.MockStub, id string) {
 }
 func TestEUDRSubmitReadVerifyQuery(t *testing.T) {
 	stub := newTestStub(t)
-	setTestCreator(t, stub, "ExporterMSP")
+	setTestCreator(t, stub, "ECTAMSP")
 
-	// Submit -> 200. No shipment needs to exist: due diligence is
+	// Exporter submissions are represented by the ECTA API identity at
+	// the Fabric boundary. No shipment needs to exist: due diligence is
 	// about the farm plot (see eudr.go).
 	code, payload := invoke(t, stub, "SubmitEUDRDueDiligence", "DD-EC-1", "SHIP-EC-1", "EXP-EC-1",
 		eudrGeoJSON, "12.5", "Yirgacheffe Farm", "Yirgacheffe, SNNPR",
@@ -117,6 +118,35 @@ func TestEUDRSubmitReadVerifyQuery(t *testing.T) {
 	}
 }
 
+func TestEUDRMutationsRequireECTAMSP(t *testing.T) {
+	stub := newTestStub(t)
+	setTestCreator(t, stub, "BanksMSP")
+
+	code, payload := invokeFull(t, stub, "SubmitEUDRDueDiligence", "DD-EC-AUTH", "SHIP-EC-AUTH", "EXP-EC-1",
+		eudrGeoJSON, "12.5", "Yirgacheffe Farm", "Yirgacheffe, SNNPR",
+		"true", "true", "2026-09-15", "DOCUMENTED", eudrDocsJSON)
+	if code == 200 || !strings.Contains(payload, "unauthorized") {
+		t.Fatalf("non-ECTA submit: %d %s, want unauthorized", code, payload)
+	}
+
+	setTestCreator(t, stub, "ECTAMSP")
+	code, payload = invoke(t, stub, "SubmitEUDRDueDiligence", "DD-EC-AUTH", "SHIP-EC-AUTH", "EXP-EC-1",
+		eudrGeoJSON, "12.5", "Yirgacheffe Farm", "Yirgacheffe, SNNPR",
+		"true", "true", "2026-09-15", "DOCUMENTED", eudrDocsJSON)
+	if code != 200 {
+		t.Fatalf("ECTA submit: %d %s", code, payload)
+	}
+
+	setTestCreator(t, stub, "NBEMSP")
+	code, payload = invokeFull(t, stub, "VerifyEUDRCompliance", "DD-EC-AUTH", "NBE Officer", "true", "unauthorized verification")
+	if code == 200 || !strings.Contains(payload, "unauthorized") {
+		t.Fatalf("non-ECTA verification: %d %s, want unauthorized", code, payload)
+	}
+	if got := readStatus(t, stub, "ReadEUDRDueDiligence", "DD-EC-AUTH"); got != EUDRStatusSubmitted {
+		t.Fatalf("record status after unauthorized verification: %q, want %s", got, EUDRStatusSubmitted)
+	}
+}
+
 func TestEUDRVerifyRejectAndReverifyRefused(t *testing.T) {
 	stub := newTestStub(t)
 	setTestCreator(t, stub, "ECTAMSP")
@@ -148,7 +178,7 @@ func TestEUDRVerifyRejectAndReverifyRefused(t *testing.T) {
 
 func TestEUDRErrors(t *testing.T) {
 	stub := newTestStub(t)
-	setTestCreator(t, stub, "ExporterMSP")
+	setTestCreator(t, stub, "ECTAMSP")
 
 	submit := func(id, geo, plot, defFree, legal, harvest string) (int32, string) {
 		return invokeFull(t, stub, "SubmitEUDRDueDiligence", id, "SHIP-EC-ERR", "EXP-EC-1",

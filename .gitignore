@@ -72,6 +72,15 @@ postgres-data/
 wallet/
 **/wallet/
 *.id
+# Generated local Fabric identities, private keys, and local HA test state.
+# Back up blockchain/organizations outside the checkout before updating an
+# existing network: checkout may remove previously tracked generated certs,
+# and its ledger requires the matching identity material to keep working.
+blockchain/ha-local/
+blockchain/organizations/
+**/priv_sk
+**/*.key
+**/*-key.pem
 
 # Cache
 .cache/

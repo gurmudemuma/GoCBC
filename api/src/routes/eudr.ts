@@ -8,9 +8,16 @@ import { logAuditBestEffort } from '../utils/auditBestEffort';
 import { validateRequest } from '../middleware/validation';
 import { authMiddleware, requireRole } from '../middleware/auth';
 import { body, param } from 'express-validator';
+import { DatabaseService } from '../services/databaseService';
 
 const router = express.Router();
 const fabricService = FabricService.getInstance();
+const postgresDb = DatabaseService.getInstance();
+const ECTA_ROLES = ['ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER', 'ECTA_OFFICER'];
+
+function isEctaRole(role: unknown): boolean {
+  return ECTA_ROLES.includes(String(role || '').toUpperCase()) || String(role || '').toUpperCase() === 'ADMIN';
+}
 
 /**
  * @swagger
@@ -31,7 +38,7 @@ const fabricService = FabricService.getInstance();
  */
 router.post('/due-diligence',
   authMiddleware,
-  requireRole('EXPORTER', 'ECTA', 'ECTA_ADMIN'),
+  requireRole('EXPORTER', ...ECTA_ROLES),
   [
     body('dueDiligenceID').notEmpty().withMessage('Due diligence ID is required'),
     body('shipmentID').notEmpty().withMessage('Shipment ID is required'),
@@ -59,6 +66,24 @@ router.post('/due-diligence',
         landRights,
         documents,
       } = req.body;
+      const user = (req as any).user;
+
+      if (String(user?.role || '').toUpperCase() === 'EXPORTER') {
+        const account = await postgresDb.get(
+          `SELECT exporter_id, username
+           FROM users
+           WHERE id = $1 AND UPPER(role) = 'EXPORTER'`,
+          [user?.userId]
+        );
+        const accountExporterId = String(account?.exporter_id || account?.username || '').trim();
+        if (!accountExporterId || accountExporterId.toLowerCase() !== String(exporterID).trim().toLowerCase()) {
+          return res.status(403).json({
+            success: false,
+            error: { code: 'EXPORTER_OWNERSHIP_REQUIRED', message: 'Exporters may submit due diligence only for their own exporter account' },
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
 
       logger.info(`[EUDR] Submitting due diligence: ${dueDiligenceID}`);
 
@@ -167,17 +192,16 @@ router.post('/:dueDiligenceID/verify',
   authMiddleware,
   [
     param('dueDiligenceID').notEmpty(),
-    body('verifiedBy').notEmpty().withMessage('Verifier name is required'),
     body('verified').isBoolean().withMessage('Verification result must be boolean'),
   ],
   validateRequest,
   async (req, res) => {
     try {
       const { dueDiligenceID } = req.params;
-      const { verifiedBy, verified, verificationNotes } = req.body;
+      const { verified, verificationNotes } = req.body;
 
       const user = (req as any).user;
-      if (user?.role !== 'ECTA') {
+      if (!isEctaRole(user?.role)) {
         return res.status(403).json({
           success: false,
           error: { code: 'FORBIDDEN', message: 'Only ECTA can verify EUDR compliance' },
@@ -189,7 +213,7 @@ router.post('/:dueDiligenceID/verify',
 
       const result = await fabricService.invokeChaincode('VerifyEUDRCompliance', [
         dueDiligenceID,
-        verifiedBy,
+        user.username || 'ECTA Officer',
         verified.toString(),
         verificationNotes || 'Verification completed',
       ]);
@@ -245,21 +269,26 @@ router.get('/',
       logger.info('[EUDR] Fetching all due diligence records...');
 
       const result = await fabricService.queryChaincode('QueryAllEUDRRecords', []);
+      if (!result.success) {
+        logger.error('[EUDR] Ledger query failed:', result.error);
+        return res.status(503).json({
+          success: false,
+          error: { code: 'LEDGER_QUERY_FAILED', message: 'EUDR records could not be retrieved from the ledger' },
+          timestamp: new Date().toISOString(),
+        });
+      }
 
-      // Always return success with empty array if no data
       res.json({
         success: true,
-        data: result.success ? (result.data || []) : [],
-        count: result.success ? (Array.isArray(result.data) ? result.data.length : 0) : 0,
+        data: result.data || [],
+        count: Array.isArray(result.data) ? result.data.length : 0,
         timestamp: new Date().toISOString(),
       });
     } catch (error: any) {
       logger.error('[EUDR] Error fetching due diligence records:', error);
-      // Still return success with empty array on error
-      res.json({
-        success: true,
-        data: [],
-        count: 0,
+      res.status(503).json({
+        success: false,
+        error: { code: 'LEDGER_UNAVAILABLE', message: 'EUDR records could not be retrieved from the ledger' },
         timestamp: new Date().toISOString(),
       });
     }
@@ -280,19 +309,26 @@ router.get('/statements',
       logger.info('[EUDR] Fetching EUDR statements...');
 
       const result = await fabricService.queryChaincode('QueryAllEUDRRecords', []);
+      if (!result.success) {
+        logger.error('[EUDR] Statement ledger query failed:', result.error);
+        return res.status(503).json({
+          success: false,
+          error: { code: 'LEDGER_QUERY_FAILED', message: 'EUDR statements could not be retrieved from the ledger' },
+          timestamp: new Date().toISOString(),
+        });
+      }
 
       res.json({
         success: true,
-        data: result.success ? (result.data || []) : [],
-        count: result.success ? (Array.isArray(result.data) ? result.data.length : 0) : 0,
+        data: result.data || [],
+        count: Array.isArray(result.data) ? result.data.length : 0,
         timestamp: new Date().toISOString(),
       });
     } catch (error: any) {
       logger.error('[EUDR] Error fetching statements:', error);
-      res.json({
-        success: true,
-        data: [],
-        count: 0,
+      res.status(503).json({
+        success: false,
+        error: { code: 'LEDGER_UNAVAILABLE', message: 'EUDR statements could not be retrieved from the ledger' },
         timestamp: new Date().toISOString(),
       });
     }
