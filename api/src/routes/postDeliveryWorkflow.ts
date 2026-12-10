@@ -57,6 +57,13 @@ function failureResponse(result: { error?: string; status?: number; code?: strin
  */
 router.get('/:shipmentId/status',
   authMiddleware,
+  requireRole(
+    'EXPORTER',
+    'BANKS', 'BANK', 'BANK_ADMIN', 'BANK_MAKER', 'BANK_CHECKER', 'BANK_APPROVER', 'BANK OFFICER',
+    'NBE', 'NBE_ADMIN', 'NBE_OFFICER', 'NBE_APPROVER',
+    'ECTA', 'ECTA_ADMIN', 'ECTA_OFFICER', 'ECTA_APPROVER', 'ECTA_SUPERVISOR', 'ECTA_INSPECTOR',
+    'ADMIN'
+  ),
   [param('shipmentId').notEmpty().withMessage('Shipment ID is required')],
   validateRequest,
   async (req: Request, res: Response) => {
@@ -74,6 +81,22 @@ router.get('/:shipmentId/status',
           },
           timestamp: new Date().toISOString()
         });
+      }
+      const user = (req as any).user || {};
+      const role = String(user.role || '').toUpperCase();
+      if (role === 'EXPORTER') {
+        const requesterExporterId = String(user.exporterId || user.username || '').trim().toLowerCase();
+        const statusExporterId = String((status as any).exporterId || '').trim().toLowerCase();
+        if (!requesterExporterId || !statusExporterId || requesterExporterId !== statusExporterId) {
+          return res.status(403).json({
+            success: false,
+            error: {
+              code: 'FORBIDDEN',
+              message: 'Exporters can only view post-delivery workflow for their own shipments',
+            },
+            timestamp: new Date().toISOString(),
+          });
+        }
       }
 
       res.json({
@@ -134,7 +157,7 @@ router.post('/:shipmentId/lc-settlement', authMiddleware, requireRole('BANKS', '
 );
 router.post('/:shipmentId/ecta-audit',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER', 'ECTA_OFFICER'),
   [
     param('shipmentId').notEmpty().withMessage('Shipment ID is required'),
     body('auditResult').isIn(['PASSED', 'FAILED']).withMessage('Audit result must be PASSED or FAILED'),
@@ -194,7 +217,7 @@ router.post('/:shipmentId/ecta-audit',
  */
 router.post('/:shipmentId/close-contract',
   authMiddleware,
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER', 'ECTA_OFFICER'),
   [param('shipmentId').notEmpty().withMessage('Shipment ID is required')],
   validateRequest,
   async (req: Request, res: Response) => {

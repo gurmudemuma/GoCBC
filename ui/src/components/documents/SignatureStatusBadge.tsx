@@ -11,6 +11,7 @@ import {
   Info as InfoIcon,
 } from '@mui/icons-material';
 import axios from 'axios';
+import { API_BASE_URL } from '@/config/api.config';
 
 interface SignatureStatusBadgeProps {
   documentId: string;
@@ -47,11 +48,12 @@ const SignatureStatusBadge: React.FC<SignatureStatusBadgeProps> = ({
       setLoading(true);
       setError(null);
 
-      const token = localStorage.getItem('authToken');
+      const token = typeof window !== 'undefined' ? localStorage.getItem('authToken') : null;
       const response = await axios.get(
-        `http://localhost:3001/api/v1/documents/${documentId}/signatures`,
+        `${API_BASE_URL}/documents/${documentId}/signatures`,
         {
-          headers: { Authorization: `Bearer ${token}` },
+          withCredentials: true,
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
         }
       );
 

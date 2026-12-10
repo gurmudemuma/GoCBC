@@ -291,6 +291,93 @@ router.get('/lots', authMiddleware, async (req: Request, res: Response) => {
   }
 });
 
+// GET /api/v1/ecx/lot-intake-requests — contracts whose LC reached
+// FOREX_ALLOCATED and should now enter ECX lot intake workflow.
+router.get(
+  '/lot-intake-requests',
+  authMiddleware,
+  requireRole('ECX', 'ECX_ADMIN', 'ECX_OPERATOR', 'ECX_APPROVER', 'ADMIN'),
+  async (_req: Request, res: Response) => {
+    try {
+      const rows = await dbService.all(
+        `SELECT
+           lc.lc_id,
+           lc.lc_number,
+           lc.contract_id,
+           lc.exporter_id,
+           e.company_name AS exporter_name,
+           lc.amount,
+           lc.currency,
+           lc.status,
+           lc.request_date,
+           lc.issue_date,
+           lc.expiry_date,
+           MAX(COALESCE(lc.updated_at, lc.created_at)) AS sort_ts,
+           COALESCE(c.buyer_name, c.buyer_id, '') AS buyer_name,
+           c.buyer_country,
+           c.payment_method,
+           COUNT(DISTINCT el.lot_id) FILTER (WHERE COALESCE(el.status, '') <> 'REJECTED') AS lot_count
+         FROM letters_of_credit lc
+         LEFT JOIN contracts c ON c.contract_id = lc.contract_id
+         LEFT JOIN exporters e ON e.exporter_id = lc.exporter_id
+         LEFT JOIN ecx_lots el
+           ON (
+             el.contract_id = lc.contract_id
+             OR (
+               el.contract_id IS NULL
+               AND el.exporter_id = lc.exporter_id
+               AND el.receipt_date >= COALESCE(lc.request_date, lc.issue_date, lc.created_at)
+             )
+           )
+         WHERE UPPER(COALESCE(lc.status, '')) = 'FOREX_ALLOCATED'
+         GROUP BY
+           lc.lc_id, lc.lc_number, lc.contract_id, lc.exporter_id, e.company_name, lc.amount, lc.currency,
+           lc.status, lc.request_date, lc.issue_date, lc.expiry_date,
+           c.buyer_name, c.buyer_id, c.buyer_country, c.payment_method
+         ORDER BY sort_ts DESC`
+      );
+
+      const data = rows.map((r: any) => {
+        const lotCount = Number(r.lot_count || 0);
+        return {
+          lcId: r.lc_id,
+          lcNumber: r.lc_number || '',
+          contractId: r.contract_id,
+          exporterId: r.exporter_id,
+          exporterName: r.exporter_name || '',
+          buyerName: r.buyer_name || '',
+          buyerCountry: r.buyer_country || '',
+          paymentMethod: r.payment_method || '',
+          amount: r.amount != null ? Number(r.amount) : null,
+          currency: r.currency || 'USD',
+          lcStatus: r.status,
+          requestDate: r.request_date,
+          issueDate: r.issue_date,
+          expiryDate: r.expiry_date,
+          lotCount,
+          intakeStatus: lotCount > 0 ? 'IN_PROGRESS' : 'PENDING_INTAKE',
+        };
+      });
+
+      return res.json({
+        success: true,
+        data,
+        count: data.length,
+        pendingIntakeCount: data.filter((d: any) => d.intakeStatus === 'PENDING_INTAKE').length,
+        source: 'postgresql',
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err: any) {
+      logger.error('[ECX] Error loading lot intake requests:', err);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'INTERNAL_ERROR', message: err.message || 'Could not load lot intake requests' },
+        timestamp: new Date().toISOString(),
+      });
+    }
+  }
+);
+
 const isPendingDeploy = (error?: string) =>
   !!error && (error.includes('not found in contract') || error.includes('Function') && error.includes('not found'));
 
@@ -308,6 +395,7 @@ router.post('/lots', authMiddleware, requireRole('ECX_OPERATOR', 'ECX_APPROVER')
     body('bags').optional().isInt({ min: 1 }).withMessage('Number of bags must be a whole number of at least 1'),
     body('processingMethod').notEmpty().isIn(['Washed', 'Natural', 'Honey']).withMessage('Processing method must be Washed, Natural or Honey'),
     body('warehouseId').optional().isIn(['WH-ADDIS-01', 'WH-ADDIS-02', 'WH-DIRE-01', 'WH-AWA-01', 'WH-JIM-01']).withMessage('Warehouse must be an ECX-certified warehouse'),
+    body('contractId').optional().isString().trim().notEmpty().withMessage('Contract ID must be a non-empty string when provided'),
   ],
   validateRequest,
   requireServiceCharge((req) => ({
@@ -317,7 +405,7 @@ router.post('/lots', authMiddleware, requireRole('ECX_OPERATOR', 'ECX_APPROVER')
   })),
   async (req: Request, res: Response) => {
     try {
-      const { ecxLotNumber, exporterId, exporterName, warehouseId, origin, subRegion, quantity, bags, processingMethod, harvestSeason } = req.body;
+      const { ecxLotNumber, exporterId, exporterName, warehouseId, origin, subRegion, quantity, bags, processingMethod, harvestSeason, contractId } = req.body;
       const lotId = `LOT_${Date.now()}`;
       // ecxLotNumber must never reach the chaincode call as undefined:
       // fabric-common's proposal builder calls args[i].toString() on every
@@ -346,8 +434,8 @@ router.post('/lots', authMiddleware, requireRole('ECX_OPERATOR', 'ECX_APPROVER')
             `INSERT INTO ecx_lots (
                lot_id, lot_number, exporter_id, exporter_name, warehouse_id,
                origin, sub_region, quantity, bags, processing_method,
-               harvest_season, status, receipt_date, created_at, updated_at
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'WAREHOUSED', NOW(), NOW(), NOW())
+               harvest_season, contract_id, status, receipt_date, created_at, updated_at
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'WAREHOUSED', NOW(), NOW(), NOW())
              ON CONFLICT (lot_id) DO NOTHING`,
             [
               lotId,
@@ -361,6 +449,7 @@ router.post('/lots', authMiddleware, requireRole('ECX_OPERATOR', 'ECX_APPROVER')
               bags || Math.ceil(Number(quantity) / 60),
               processingMethod,
               harvestSeason || '2025/2026',
+              contractId || null,
             ]
           );
         } catch (mirrorError: any) {

@@ -77,7 +77,7 @@ import { normalizeNotificationRole } from '@/services/liveSocket';
 export { normalizeNotificationRole };
 import { PortalDialog } from '@/components/shared/portal/PortalDialog';
 import { PortalOrgKey } from '@/components/shared/portal/PortalBrand';
-import { portalSlugFromPath, resolvePortalTabUrl } from '@/utils/portalTabNames';
+import { isPortalTabIndexSupported, portalSlugFromPath, resolvePortalTabUrl } from '@/utils/portalTabNames';
 
 interface NotificationCenterProps {
   userRole: string;
@@ -138,9 +138,8 @@ function formatAbsoluteTime(date: Date): string {
 
 // ---------------------------------------------------------------------------
 // Tab resolution: entity type -> portal + tab index for the viewer's role.
-// Verified against the actual portal tab lists (ECTA 0-10, ECX 0-3,
-// Exporter 0-7, Banks hierarchy incl. tabIndex 10 = All LCs, NBE 0-8,
-// Customs 0-7, Shipping 0-10) and api/src/routes/search.ts hrefFor.
+// Verified against the current portal tab lists and
+// utils/portalTabNames (including compatibility aliases for moved/removed tabs).
 // A backend actionUrl that points at the VIEWER's own portal is
 // honoured — numeric ?tab= verbatim, named ?tab= resolved to its
 // numeric index through utils/portalTabNames (per-portal: `contracts`
@@ -212,7 +211,10 @@ export function resolveNotificationDestination(
       if (url.pathname.startsWith('/portals/') && tabParam !== null) {
         const urlPortal = portalSlugFromPath(url.pathname);
         if (urlPortal && urlPortal === portal) {
-          if (/^\d+$/.test(tabParam)) return row.actionUrl;
+          if (/^\d+$/.test(tabParam)) {
+            const parsed = parseInt(tabParam, 10);
+            if (isPortalTabIndexSupported(portal, parsed)) return row.actionUrl;
+          }
           const resolved = resolvePortalTabUrl(row.actionUrl);
           if (resolved) return resolved;
         }
@@ -242,12 +244,12 @@ export function resolveNotificationDestination(
       return portalRoot;
     case 'permit':
       if (role === 'EXPORTER') return '/portals/exporter?tab=3';
-      if (role === 'ECTA' || role === 'ADMIN') return '/portals/ecta?tab=6';
+      if (role === 'ECTA' || role === 'ADMIN') return '/portals/ecta?tab=3';
       return portalRoot;
     case 'lc':
       if (role === 'EXPORTER') return '/portals/exporter?tab=5';
       if (role === 'NBE') return '/portals/nbe?tab=1';
-      if (role === 'BANKS' || role === 'ADMIN') return '/portals/banks?tab=10';
+      if (role === 'BANKS' || role === 'ADMIN') return '/portals/banks?tab=0';
       if (role === 'ECTA') return '/portals/ecta?tab=2';
       return portalRoot;
     case 'forex':
@@ -675,7 +677,7 @@ const NotificationCenter: React.FC<NotificationCenterProps> = ({ userRole }) => 
           onClick={handleOpen}
           sx={{
             '&:hover': { backgroundColor: 'rgba(255, 255, 255, 0.1)' },
-            ...(userRole === 'BANKS' && {
+            ...(baseRole === 'BANKS' && {
               color: '#FFD700', // Golden for Banks
             }),
           }}
@@ -683,7 +685,7 @@ const NotificationCenter: React.FC<NotificationCenterProps> = ({ userRole }) => 
           <Badge badgeContent={unreadCount} color="error" max={99}>
             <Notifications
               fontSize="small"
-              sx={userRole === 'BANKS' ? { color: '#FFD700' } : { color: '#ffffff' }}
+              sx={baseRole === 'BANKS' ? { color: '#FFD700' } : { color: '#ffffff' }}
             />
           </Badge>
         </IconButton>

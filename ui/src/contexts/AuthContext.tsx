@@ -419,40 +419,67 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   // Helper function to get portal route based on role
   const getPortalRoute = (role: string): string => {
-    // ECTA roles
-    if (['ECTA', 'Quality Inspector', 'Lab Analyst', 'Phytosanitary Officer', 'License Officer', 'Permit Officer', 'ECTA Officer'].includes(role)) {
-      return '/portals/ecta';
-    }
-    // ECX roles
-    if (['ECX', 'Grading Officer', 'Warehouse Officer', 'Registration Officer', 'Release Officer', 'ECX Officer'].includes(role)) {
-      return '/portals/ecx';
-    }
-    // NBE roles
-    if (['NBE', 'NBE Officer', 'Forex Officer', 'Screening Officer', 'Compliance Officer', 'Exchange Rate Officer', 'Settlement Officer'].includes(role)) {
-      return '/portals/nbe';
-    }
-    // Banks roles
-    if (['BANKS', 'BANK_APPROVER', 'BANK_MAKER', 'BANK_CHECKER', 'BANK OFFICER', 'Bank Officer', 'Branch Manager', 'Trade Finance Officer', 'Credit Analyst', 'LC Officer', 'FOREX OFFICER', 'Forex Officer'].includes(role)) {
-      return '/portals/banks';
-    }
-    // Customs roles
-    if (['CUSTOMS', 'Customs Officer', 'Inspection Officer', 'Clearance Officer', 'Risk Analyst', 'ASYCUDA Officer', 'Duty Assessment Officer'].includes(role)) {
-      return '/portals/customs';
-    }
-    // Shipping roles
-    if (['SHIPPING', 'Logistics Officer', 'Documentation Officer', 'Operations Manager', 'Shipping Coordinator', 'Freight Forwarder'].includes(role)) {
-      return '/portals/shipping';
-    }
-    // Exporter
-    if (role === 'EXPORTER') {
-      return '/portals/exporter';
-    }
-    // Admin
-    if (role === 'ADMIN') {
-      return '/admin';
-    }
-    // Default fallback
-    return '/portals/ecta';
+    const normalizedRole = String(role || '').toUpperCase();
+
+    const portalRoutes: Record<string, string> = {
+      ECTA: '/portals/ecta',
+      ECTA_APPROVER: '/portals/ecta',
+      ECTA_OFFICER: '/portals/ecta',
+      ECX: '/portals/ecx',
+      ECX_APPROVER: '/portals/ecx',
+      ECX_OPERATOR: '/portals/ecx',
+      NBE: '/portals/nbe',
+      NBE_APPROVER: '/portals/nbe',
+      NBE_ANALYST: '/portals/nbe',
+      'NBE OFFICER': '/portals/nbe',
+      BANKS: '/portals/banks',
+      BANK_APPROVER: '/portals/banks',
+      BANK_MAKER: '/portals/banks',
+      BANK_CHECKER: '/portals/banks',
+      'BANK OFFICER': '/portals/banks',
+      'FOREX OFFICER': '/portals/banks',
+      CUSTOMS: '/portals/customs',
+      CUSTOMS_APPROVER: '/portals/customs',
+      CUSTOMS_INSPECTOR: '/portals/customs',
+      SHIPPING: '/portals/shipping',
+      SHIPPING_APPROVER: '/portals/shipping',
+      SHIPPING_OPERATOR: '/portals/shipping',
+      EXPORTER: '/portals/exporter',
+      ADMIN: '/admin',
+      // Backward-compatible legacy labels
+      'QUALITY INSPECTOR': '/portals/ecta',
+      'LAB ANALYST': '/portals/ecta',
+      'PHYTOSANITARY OFFICER': '/portals/ecta',
+      'LICENSE OFFICER': '/portals/ecta',
+      'PERMIT OFFICER': '/portals/ecta',
+      'ECTA OFFICER': '/portals/ecta',
+      'GRADING OFFICER': '/portals/ecx',
+      'WAREHOUSE OFFICER': '/portals/ecx',
+      'REGISTRATION OFFICER': '/portals/ecx',
+      'RELEASE OFFICER': '/portals/ecx',
+      'ECX OFFICER': '/portals/ecx',
+      'SCREENING OFFICER': '/portals/nbe',
+      'COMPLIANCE OFFICER': '/portals/nbe',
+      'EXCHANGE RATE OFFICER': '/portals/nbe',
+      'SETTLEMENT OFFICER': '/portals/nbe',
+      'BRANCH MANAGER': '/portals/banks',
+      'TRADE FINANCE OFFICER': '/portals/banks',
+      'CREDIT ANALYST': '/portals/banks',
+      'LC OFFICER': '/portals/banks',
+      'CUSTOMS OFFICER': '/portals/customs',
+      'INSPECTION OFFICER': '/portals/customs',
+      'CLEARANCE OFFICER': '/portals/customs',
+      'RISK ANALYST': '/portals/customs',
+      'ASYCUDA OFFICER': '/portals/customs',
+      'DUTY ASSESSMENT OFFICER': '/portals/customs',
+      'LOGISTICS OFFICER': '/portals/shipping',
+      'DOCUMENTATION OFFICER': '/portals/shipping',
+      'OPERATIONS MANAGER': '/portals/shipping',
+      'SHIPPING COORDINATOR': '/portals/shipping',
+      'FREIGHT FORWARDER': '/portals/shipping',
+    };
+
+    return portalRoutes[normalizedRole] || '/portals/ecta';
   };
 
   const logout = () => {

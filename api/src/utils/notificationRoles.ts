@@ -18,19 +18,15 @@
 export function normalizeNotificationRole(role: string | undefined | null): string | null {
   if (!role) return null;
   const r = String(role).trim().toUpperCase();
-  if (r === 'BANK' || r === 'BANK_ADMIN' || r === 'BANK OFFICER' || r === 'FOREX OFFICER') return 'BANKS';
-  // These specialized portal roles can act on ECTA workflow items and
-  // subscribe to the canonical ECTA notification audience.
-  if ([
-    'ECTA_ADMIN', 'ECTA_SUPERVISOR', 'ECTA_INSPECTOR', 'ECTA SUPERVISOR', 'ECTA INSPECTOR',
-    'ECTA OFFICER', 'QUALITY INSPECTOR', 'QUALITY_INSPECTOR', 'LAB ANALYST', 'LAB_ANALYST',
-    'LICENSE OFFICER', 'LICENSE_OFFICER', 'PERMIT OFFICER', 'PERMIT_OFFICER',
-  ].includes(r)) return 'ECTA';
-  if (r === 'ECX_ADMIN') return 'ECX';
-  if (r === 'NBE_ADMIN' || r === 'NBE OFFICER') return 'NBE';
-  if (r === 'CUSTOMS_ADMIN') return 'CUSTOMS';
-  if (r === 'SHIPPING_ADMIN') return 'SHIPPING';
-  if (r === 'SUPER_ADMIN') return 'ADMIN';
-  if (r.endsWith('_ADMIN') || r.endsWith('_OFFICER')) return r.replace(/_(ADMIN|OFFICER)$/, '');
-  return r;
+  const normalized = r.replace(/\s+/g, '_');
+  if (normalized === 'SUPER_ADMIN') return 'ADMIN';
+  if (normalized === 'ADMIN') return 'ADMIN';
+  if (normalized === 'EXPORTER') return 'EXPORTER';
+  if (normalized === 'BANKS' || normalized === 'BANK' || normalized.startsWith('BANK') || normalized === 'FOREX_OFFICER') return 'BANKS';
+  if (normalized === 'ECTA' || normalized.startsWith('ECTA_') || normalized === 'QUALITY_INSPECTOR' || normalized === 'LAB_ANALYST' || normalized === 'LICENSE_OFFICER' || normalized === 'PERMIT_OFFICER') return 'ECTA';
+  if (normalized === 'ECX' || normalized.startsWith('ECX_')) return 'ECX';
+  if (normalized === 'NBE' || normalized.startsWith('NBE_')) return 'NBE';
+  if (normalized === 'CUSTOMS' || normalized.startsWith('CUSTOMS_')) return 'CUSTOMS';
+  if (normalized === 'SHIPPING' || normalized.startsWith('SHIPPING_')) return 'SHIPPING';
+  return normalized;
 }

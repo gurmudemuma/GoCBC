@@ -18,7 +18,7 @@
 // lives on, following the precedent in NotificationCenter's
 // resolveNotificationDestination entity table:
 //   - ECTA `shipments` -> 3 Quality Control (shipments are inspected there)
-//   - ECTA `permits`   -> 6 Pre-shipment Inspection
+//   - ECTA `permits`   -> 3 Quality Control (pre-shipment tab removed)
 //   - Exporter `quality` / `permits` -> 3 Shipments (per-shipment)
 //   - Banks `contracts` -> 0 Payment Methods (lists all LCs; no contracts tab)
 //   - NBE `contracts`   -> 1 LC Monitoring (closest home for contract/LC rows)
@@ -41,17 +41,20 @@ export const PORTAL_TAB_NAMES: Record<PortalSlug, Record<string, number>> = {
     'sales-contracts': 2, contracts: 2,
     'quality-control': 3, quality: 3, shipments: 3,
     'license-renewals': 4, renewals: 4,
-    analytics: 5,
-    'pre-shipment-inspection': 6, permits: 6,
+    analytics: 12,
+    // Legacy names kept for backwards compatibility after tab removal.
+    'pre-shipment-inspection': 3, permits: 3,
     'post-delivery-audits': 9, audits: 9,
     'phytosanitary-certificates': 10, phytosanitary: 10,
     // 7 (User Management) and 8 (Audit Trail) are RESERVED redirects to
     // Settings — they intentionally have no name mapping here.
   },
   ecx: {
-    'coffee-lots': 0, lots: 0,
-    'market-prices': 1, prices: 1,
+    'lot-intake': 0, intake: 0,
+    'coffee-lots': 1, lots: 1,
+    'market-prices': 11, prices: 11,
     'grading-standards': 2, grading: 2,
+    'service-charges': 12, charges: 12,
   },
   exporter: {
     dashboard: 0,
@@ -60,7 +63,7 @@ export const PORTAL_TAB_NAMES: Record<PortalSlug, Record<string, number>> = {
     shipments: 3, quality: 3, permits: 3,
     customs: 4,
     'lc-payments': 5, payments: 5, lc: 5,
-    reports: 6,
+    reports: 12,
   },
   nbe: {
     'forex-monitoring': 0, forex: 0,
@@ -69,7 +72,7 @@ export const PORTAL_TAB_NAMES: Record<PortalSlug, Record<string, number>> = {
     'swift-monitoring': 3, swift: 3, 'swift-messages': 3,
     'forex-repatriation': 4, repatriation: 4,
     'policy-compliance': 5, compliance: 5, policy: 5,
-    analytics: 6,
+    analytics: 12,
     'payment-release': 9, payments: 9,
   },
   banks: {
@@ -79,7 +82,7 @@ export const PORTAL_TAB_NAMES: Record<PortalSlug, Record<string, number>> = {
     'payment-release': 3, payments: 3,
     'swift-messages': 4, swift: 4,
     'lc-settlements': 5, settlements: 5,
-    analytics: 6,
+    analytics: 12,
     'lc-discrepancies': 9, discrepancies: 9,
     // 7 (User Management), 8 (Audit Trail) and 10 (All LCs, removed)
     // intentionally have no name mapping — numeric handling of those
@@ -126,6 +129,13 @@ export function resolvePortalTabIndex(portal: string, raw: string | null | undef
   if (!map) return null;
   const hit = map[normalizeTabName(value)];
   return typeof hit === 'number' ? hit : null;
+}
+
+/** Returns true when an index exists in the current tab map for a portal. */
+export function isPortalTabIndexSupported(portal: string, index: number): boolean {
+  const map = PORTAL_TAB_NAMES[portal as PortalSlug];
+  if (!map) return false;
+  return Object.values(map).includes(index);
 }
 
 /** Portal slug from a `/portals/<slug>` path, or null. */

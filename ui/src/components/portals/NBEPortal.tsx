@@ -28,7 +28,6 @@ import {
   CurrencyExchange,
   Assignment,
   Visibility,
-  Download,
   Warning,
   DirectionsBoat,
   FlightTakeoff,
@@ -42,7 +41,6 @@ import {
 import { GridColDef } from '@mui/x-data-grid';
 import api, { formatDate, formatCurrency } from '@/utils/api';
 import { couchDBService } from '@/services/couchdbService';
-import { TestBlockchainButton } from '@/components/TestBlockchainButton';
 import { PortalShell, PortalTabBar, PortalTabPanel, PortalKpiCard, PortalCard, PrimaryButton, SecondaryButton, GhostButton, PortalDialog, PortalField, PortalDataGrid, StatusChip, getPortalBrand } from '@/components/shared/portal';
 import { extractTxId, shortTxId } from '@/utils/txId';
 import { bankAccountHelperText, validateBankAccount } from '@/utils/fieldValidation';
@@ -50,6 +48,7 @@ import { SalesContract } from '@/types';
 import { DocumentValidationDialog } from './DocumentValidationDialog';
 import CertificateDownloadButton from '@/components/shared/CertificateDownloadButton';
 import { apiFetch } from '@/config/api.config';
+import { normalizeRole, roleMatches } from '@/utils/roleNormalization';
 import SWIFTMonitoringWrapper from '@/components/nbe/SWIFTMonitoringWrapper';
 import { useTabFromQuery } from '@/hooks/useTabFromQuery';
 import { usePortalLiveRefresh, type LiveNotificationRow } from '@/utils/useLiveNotifications';
@@ -108,6 +107,9 @@ interface ForexAllocation {
   exchangeRate: number;
   officialRate: number;
   retentionRate: number;
+  retentionPercentage?: number;
+  retentionAmountUsd?: number;
+  fcyAccountNumber?: string;
   retentionStatus?: string;
   transportMode?: TransportMode;
   status: 'REQUESTED' | 'CONFIRMED' | 'APPROVED' | 'ALLOCATED' | 'UTILIZED' | 'REJECTED'; // APPROVED is the legacy value the pre-fix NBE approve route wrote (042b8b7); allocateForex treats it as CONFIRMED; REJECTED is assigned by chaincode RejectForex (forex.go)
@@ -260,6 +262,8 @@ const NBEPortal: React.FC = () => {
   const [confirmedSettlements, setConfirmedSettlements] = useState<any[]>([]);
   const [loadingConfirmedSettlements, setLoadingConfirmedSettlements] = useState(false);
   const [confirmedSettlementsLedgerReady, setConfirmedSettlementsLedgerReady] = useState(false);
+  const [paymentDetailsDialogOpen, setPaymentDetailsDialogOpen] = useState(false);
+  const [selectedPaymentDetails, setSelectedPaymentDetails] = useState<any>(null);
   const [convertDialogOpen, setConvertDialogOpen] = useState(false);
   const [convertingRetention, setConvertingRetention] = useState(false);
   const [convertTarget, setConvertTarget] = useState<any>(null);
@@ -359,6 +363,11 @@ const NBEPortal: React.FC = () => {
     }
   };
 
+  const openPaymentDetails = (payment: any) => {
+    setSelectedPaymentDetails(payment);
+    setPaymentDetailsDialogOpen(true);
+  };
+
   const handleConfirmSettlement = async (payment: any) => {
     const paymentId = payment.paymentId || payment.PaymentID || payment.payment_id;
     try {
@@ -386,8 +395,13 @@ const NBEPortal: React.FC = () => {
     const status = String(payment.status || payment.Status || '').toUpperCase();
     const retentionUsd = Number(payment.retainedAmount ?? payment.RetainedAmount ?? 0);
     const retentionRate = Number(payment.retentionRate ?? payment.RetentionRate ?? 0);
+    const proceedsReleased = Boolean(payment.retentionReleased ?? payment.RetentionReleased);
     if (status !== 'CONFIRMED' || !(retentionUsd > 0) || !(retentionRate > 0)) {
       setApprovalNotification({ open: true, success: false, message: 'Retention conversion needs an NBE-confirmed settlement with a retention amount recorded on the ledger.' });
+      return;
+    }
+    if (!proceedsReleased) {
+      setApprovalNotification({ open: true, success: false, message: 'Record proceeds release first, then convert retention.' });
       return;
     }
     const paymentId = payment.paymentId || payment.PaymentID || payment.payment_id;
@@ -633,8 +647,8 @@ const NBEPortal: React.FC = () => {
         console.log(`[NBE] ✅ Loaded ${blockchainForex.length} forex from API (blockchain source)`);
         
         const forexData = blockchainForex.map((forex: any) => {
-          const status = forex.status || 'REQUESTED';
-          const isAllocated = status === 'ALLOCATED';
+          const status = String(forex.status || 'REQUESTED').toUpperCase();
+          const hasAllocationTerms = ['ALLOCATED', 'UTILIZED'].includes(status);
           
           return {
             forexId: forex.forexId || '',
@@ -644,15 +658,18 @@ const NBEPortal: React.FC = () => {
             requestedAmount: Number(forex.requestedAmount || 0),
             allocatedAmount: Number(forex.allocatedAmount || 0),
             currency: forex.currency || 'USD',
-            exchangeRate: isAllocated ? Number(forex.exchangeRate || 0) : 0,
+            exchangeRate: hasAllocationTerms ? Number(forex.exchangeRate || 0) : 0,
             officialRate: Number(forex.exchangeRate || 0),
-            retentionRate: isAllocated ? Number(forex.retentionRate || 0) : 0,
+            retentionRate: hasAllocationTerms ? Number(forex.retentionRate || 0) : 0,
+            retentionPercentage: Number(forex.retentionPercentage || 0),
+            retentionAmountUsd: Number(forex.retentionAmountUsd || 0),
+            fcyAccountNumber: String(forex.fcyAccountNumber || ''),
             retentionStatus: forex.retentionStatus || '',
             status: status,
             requestDate: forex.requestDate || forex.createdAt || new Date().toISOString(),
             approvalDate: forex.allocationDate || null,
             allocationDate: forex.allocationDate || null,
-            expiryDate: isAllocated ? (forex.expiryDate || new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString()) : null,
+            expiryDate: hasAllocationTerms ? (forex.expiryDate || new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString()) : null,
             nbeOfficer: forex.nbeOfficer || null,
             nbeApprovalRef: forex.nbeApprovalRef || null,
             verifiedBy: forex.verifiedBy || null,
@@ -1182,7 +1199,8 @@ const NBEPortal: React.FC = () => {
   // Define role-based tab access for NBE
   const getRoleBasedTabs = () => {
     const userRole = user?.role || '';
-    const isSuperAdmin = userRole === 'ADMIN';
+    const normalizedUserRole = normalizeRole(userRole);
+    const isSuperAdmin = normalizedUserRole === 'ADMIN';
     
     const allTabs = [
       // Operational Tabs (like Banks Portal)
@@ -1190,25 +1208,24 @@ const NBEPortal: React.FC = () => {
       // - NBE OFFICER: Broad monitoring and operational oversight
       // - NBE_ANALYST: Analytics and reporting
       // - NBE_APPROVER: Full supervisory access
-      { index: 0, label: `Forex Monitoring`, icon: <CurrencyExchange sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER'] },
-      { index: 1, label: `LC Monitoring`, icon: <AccountBalance sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER'] },
-      { index: 2, label: `Exchange Rates`, icon: <TrendingUp sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER'] },
-      { index: 3, label: 'SWIFT Monitoring', icon: <FlightTakeoff sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER'] },
-      { index: 4, label: 'Forex Allocation Repatriation', icon: <CheckCircle sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER'] },
-      { index: 5, label: 'Policy & Compliance', icon: <Gavel sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER'] },
+      { index: 0, label: 'Forex Monitoring', icon: <CurrencyExchange sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'NBE_ADMIN', 'ADMIN', 'NBE OFFICER'] },
+      { index: 1, label: 'LC Monitoring', icon: <AccountBalance sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'NBE_ADMIN', 'ADMIN', 'NBE OFFICER'] },
+      { index: 3, label: 'SWIFT Monitoring', icon: <FlightTakeoff sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'NBE_ADMIN', 'ADMIN', 'NBE OFFICER'] },
+      { index: 4, label: 'Forex Repatriation', icon: <CheckCircle sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'NBE_ADMIN', 'ADMIN', 'NBE OFFICER'] },
+      { index: 5, label: 'Policy & Compliance', icon: <Gavel sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'NBE_ADMIN', 'ADMIN', 'NBE OFFICER'] },
       // Analytics & Admin Tabs
-      { index: 6, label: 'Analytics', icon: <Assessment sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER', 'NBE_ANALYST'] },
+      { index: 12, label: 'Analytics', icon: <Assessment sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'NBE_ADMIN', 'ADMIN', 'NBE OFFICER', 'NBE_ANALYST'] },
       // User Management (7) and Audit Trail (8) used to be tabs here.
       // They moved to the account menu (Settings → User Management /
       // System Management, /settings?section=users | system); the
       // ?tab= redirect below keeps old deep-links working. Indices 7–8
       // stay RESERVED (not reused): Payment Release keeps 9, so an old
       // ?tab=7/?tab=8 link can never be mistaken for it.
-      { index: 9, label: 'Payment Release', icon: <AttachMoney sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'ADMIN', 'NBE OFFICER'] },
+      { index: 9, label: 'Payment Release', icon: <AttachMoney sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'NBE_ADMIN', 'ADMIN', 'NBE OFFICER'] },
     ];
     
     if (isSuperAdmin) return allTabs;
-    return allTabs.filter(tab => tab.roles.includes(userRole));
+    return allTabs.filter((tab) => roleMatches(normalizedUserRole, tab.roles));
   };
   
   const visibleTabs = getRoleBasedTabs();
@@ -1222,6 +1239,8 @@ const NBEPortal: React.FC = () => {
   // ?tab=<index> deep-link from global search results. Old links to the
   // moved tabs (7 User Management, 8 Audit Trail) redirect to Settings.
   useTabFromQuery(setTabValue, visibleTabs.map((tab) => tab.index), {
+    2: '/settings?section=system',
+    6: '/portals/nbe?tab=12',
     7: '/settings?section=users',
     8: '/settings?section=system',
   }, 'nbe');
@@ -1306,14 +1325,18 @@ const NBEPortal: React.FC = () => {
     { field: 'exporterId', headerName: 'Exporter', width: 130 },
     {
       field: 'requestedAmount',
-      headerName: 'Requested',
-      width: 120,
+      headerName: 'Requested (USD)',
+      width: 140,
+      headerAlign: 'right',
+      align: 'right',
       renderCell: (params) => formatCurrency(params.value, params.row.currency),
     },
     {
       field: 'allocatedAmount',
-      headerName: 'Allocated',
-      width: 120,
+      headerName: 'Allocated (USD)',
+      width: 140,
+      headerAlign: 'right',
+      align: 'right',
       renderCell: (params) => {
         if (params.value > 0) {
           return formatCurrency(params.value, params.row.currency);
@@ -1323,8 +1346,10 @@ const NBEPortal: React.FC = () => {
     },
     { 
       field: 'exchangeRate', 
-      headerName: 'Rate (ETB)', 
-      width: 110,
+      headerName: 'Rate (ETB/USD)', 
+      width: 125,
+      headerAlign: 'right',
+      align: 'right',
       renderCell: (params) => {
         if (params.row.status === 'REQUESTED' || params.value === 0) {
           return <Typography variant="body2" color="text.secondary">Pending</Typography>;
@@ -1335,8 +1360,10 @@ const NBEPortal: React.FC = () => {
     },
     {
       field: 'retentionRate',
-      headerName: 'Retention',
-      width: 100,
+      headerName: 'Retention (%)',
+      width: 110,
+      headerAlign: 'right',
+      align: 'right',
       renderCell: (params) => {
         if (params.row.status === 'REQUESTED' || params.value === 0) {
           return <Typography variant="body2" color="text.secondary">-</Typography>;
@@ -1361,103 +1388,148 @@ const NBEPortal: React.FC = () => {
     {
       field: 'actions',
       headerName: 'Actions',
-      width: 200,
+      width: 300,
       sortable: false,
       filterable: false,
       disableColumnMenu: true,
       renderCell: (params) => (
-        <Box onClick={(e) => e.stopPropagation()} sx={{ display: 'flex', gap: 0.5 }}>
+        <Box
+          onClick={(e) => e.stopPropagation()}
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 0.75,
+            width: '100%',
+            overflow: 'hidden',
+          }}
+        >
           <Tooltip title="View Forex Details">
             <IconButton 
               size="small"
               color="primary"
+              sx={{
+                border: '1px solid #d9e1ec',
+                borderRadius: 1,
+                bgcolor: '#fff',
+                '&:hover': { bgcolor: '#f6f9fc' },
+              }}
               onClick={(e) => {
                 e.stopPropagation();
                 setSelectedForex(params.row);
+                const row = params.row as any;
+                setValidationData({
+                  entityId: row.forexId || 'N/A',
+                  entityType: 'FOREX ALLOCATION',
+                  title: `Forex Allocation Details - ${row.forexId || 'N/A'}`,
+                  summary: [
+                    { label: 'Forex ID', value: String(row.forexId || 'N/A') },
+                    { label: 'Contract ID', value: String(row.contractId || 'N/A') },
+                    { label: 'Exporter ID', value: String(row.exporterId || 'N/A') },
+                    { label: 'LC ID', value: String(row.lcId || 'Pending Allocation') },
+                    { label: 'Status', value: String(row.status || 'UNKNOWN') },
+                    { label: 'Requested Amount', value: formatCurrency(Number(row.requestedAmount || 0), row.currency || 'USD') },
+                    { label: 'Allocated Amount', value: Number(row.allocatedAmount || 0) > 0 ? formatCurrency(Number(row.allocatedAmount || 0), row.currency || 'USD') : 'Not allocated yet' },
+                    { label: 'Exchange Rate (ETB)', value: Number(row.exchangeRate || 0) > 0 ? Number(row.exchangeRate).toFixed(2) : 'Pending' },
+                    { label: 'Retention Rate', value: Number(row.retentionRate || 0) > 0 ? `${row.retentionRate}%` : 'Pending' },
+                    { label: 'Request Date', value: row.requestDate ? formatDate(row.requestDate) : 'N/A' },
+                    { label: 'Approval Date', value: row.approvalDate ? formatDate(row.approvalDate) : 'Pending' },
+                    { label: 'Expiry Date', value: row.expiryDate ? formatDate(row.expiryDate) : 'Not set' },
+                    { label: 'NBE Officer', value: String(row.nbeOfficer || 'N/A') },
+                    { label: 'NBE Approval Ref', value: String(row.nbeApprovalRef || 'N/A') },
+                  ],
+                  prerequisites: [
+                    {
+                      label: 'Contract Approval',
+                      status: ['CONFIRMED', 'APPROVED', 'ALLOCATED', 'UTILIZED'].includes(String(row.status || '').toUpperCase()) ? 'PASSED' : 'WARNING',
+                      details: 'Forex allocation can proceed only after contract and LC workflows are complete.',
+                    },
+                    {
+                      label: 'Retention Policy',
+                      status: Number(row.retentionRate || 0) > 0 ? 'PASSED' : 'WARNING',
+                      details: Number(row.retentionRate || 0) > 0 ? `Retention policy applied at ${row.retentionRate}%.` : 'Retention policy has not been applied yet.',
+                    },
+                  ],
+                  documents: [],
+                  additionalInfo: 'This is a read-only ledger monitoring view for NBE forex allocation records.',
+                });
+                setValidationDialogOpen(true);
               }}
             >
               <Visibility />
             </IconButton>
           </Tooltip>
           {params.row.status === 'REQUESTED' && (
-            <Tooltip title="Confirm Forex Request">
-              <IconButton 
-                size="small"
-                sx={{ 
-                  color: '#1976d2',
-                  '&:hover': { bgcolor: 'rgba(25, 118, 210, 0.08)' }
-                }}
-                onClick={async (e) => {
-                  e.stopPropagation();
-                  try {
-                    // Confirm the forex request (REQUESTED → CONFIRMED)
-                    const token = localStorage.getItem('authToken');
-                    const response = await fetch(`/api/v1/forex/${params.row.forexId}/confirm`, {
-                      method: 'POST',
-                      headers: {
-                        'Authorization': `Bearer ${token}`,
-                        'Content-Type': 'application/json'
-                      },
-                      body: JSON.stringify({
-                        confirmedBy: JSON.parse(localStorage.getItem('user') || '{}').username || 'NBE Officer'
-                      })
+            <SecondaryButton
+              brand="NBE"
+              size="small"
+              onClick={async (e: any) => {
+                e.stopPropagation();
+                try {
+                  // Confirm the forex request (REQUESTED -> CONFIRMED)
+                  const token = localStorage.getItem('authToken');
+                  const response = await fetch(`/api/v1/forex/${params.row.forexId}/confirm`, {
+                    method: 'POST',
+                    headers: {
+                      'Authorization': `Bearer ${token}`,
+                      'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                      confirmedBy: JSON.parse(localStorage.getItem('user') || '{}').username || 'NBE Officer'
+                    })
+                  });
+                  const result = await response.json();
+                  if (result.success) {
+                    setApprovalNotification({
+                      open: true,
+                      success: true,
+                      message: `Forex request ${params.row.forexId} confirmed. Allocate button is now active.`
                     });
-                    const result = await response.json();
-                    if (result.success) {
-                      setApprovalNotification({
-                        open: true,
-                        success: true,
-                        message: `Forex request ${params.row.forexId} confirmed. Allocate button is now active.`
-                      });
-                      await loadData();
-                    } else {
-                      setApprovalNotification({
-                        open: true,
-                        success: false,
-                        message: result.error?.message || 'Failed to confirm forex request'
-                      });
-                    }
-                  } catch (error: any) {
+                    await loadData();
+                  } else {
                     setApprovalNotification({
                       open: true,
                       success: false,
-                      message: error.message || 'Failed to confirm forex request'
+                      message: result.error?.message || 'Failed to confirm forex request'
                     });
                   }
-                }}
-              >
-                <CheckCircle />
-              </IconButton>
-            </Tooltip>
+                } catch (error: any) {
+                  setApprovalNotification({
+                    open: true,
+                    success: false,
+                    message: error.message || 'Failed to confirm forex request'
+                  });
+                }
+              }}
+            >
+              Confirm
+            </SecondaryButton>
           )}
           {/* Allocate: CONFIRMED, or legacy APPROVED (pre-fix NBE approve wrote APPROVED; allocateForex accepts it as CONFIRMED). APPROVED rows otherwise have no next action in the portal. */}
           {['CONFIRMED', 'APPROVED'].includes(params.row.status) && (
-            <Tooltip title="Allocate Forex">
-              <IconButton 
-                size="small"
-                color="success"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const activeRate = exchangeRates.find(rate => rate.currency === params.row.currency && rate.status === 'ACTIVE');
-                  setForexForm(prev => ({
-                    ...prev,
-                    allocatedAmount: String(params.row.requestedAmount || ''),
-                    exchangeRate: activeRate?.midRate ? String(activeRate.midRate) : '',
-                    retentionRate: coffeeRetentionPolicy ? String(coffeeRetentionPolicy.retentionRate) : '',
-                  }));
-                  setSelectedForex(params.row);
-                  setForexDialogOpen(true);
-                }}
-              >
-                <CheckCircle />
-              </IconButton>
-            </Tooltip>
+            <PrimaryButton
+              brand="NBE"
+              size="small"
+              onClick={(e: any) => {
+                e.stopPropagation();
+                const activeRate = exchangeRates.find(rate => rate.currency === params.row.currency && rate.status === 'ACTIVE');
+                setForexForm(prev => ({
+                  ...prev,
+                  allocatedAmount: String(params.row.requestedAmount || ''),
+                  exchangeRate: activeRate?.midRate ? String(activeRate.midRate) : '',
+                  retentionRate: coffeeRetentionPolicy ? String(coffeeRetentionPolicy.retentionRate) : '',
+                }));
+                setSelectedForex(params.row);
+                setForexDialogOpen(true);
+              }}
+            >
+              Allocate
+            </PrimaryButton>
           )}
-          {/* Record Retention — slice-6 fix: ALLOCATED/UTILIZED rows had no
-              way to record retention (POST /retention/:forexId/retention). */}
-          {['ALLOCATED', 'UTILIZED'].includes(params.row.status) && (
+          {/* Record Retention is an allocation-stage action only. Once a forex
+              row is UTILIZED, retention progression is enforced in settlement. */}
+          {['ALLOCATED', 'UTILIZED'].includes(String(params.row.status || '').toUpperCase()) && (
             <>
-              {params.row.status === 'ALLOCATED' && (
+              {String(params.row.status || '').toUpperCase() === 'ALLOCATED' && (
                 <CertificateDownloadButton
                   data={{
                     type: 'FOREX_ALLOCATION',
@@ -1474,7 +1546,6 @@ const NBEPortal: React.FC = () => {
                       forexId: params.row.forexId,
                       contractId: params.row.contractId,
                       lcId: params.row.lcId,
-                      requestedAmount: params.row.requestedAmount,
                       allocatedAmount: params.row.allocatedAmount,
                       currency: params.row.currency,
                       exchangeRate: params.row.exchangeRate,
@@ -1488,11 +1559,27 @@ const NBEPortal: React.FC = () => {
                   label="Download Forex Allocation Certificate"
                 />
               )}
-              <Tooltip title="Record Retention">
-                <IconButton
+              {(() => {
+                const forexStatus = String(params.row.status || '').toUpperCase();
+                const retentionStatus = String(params.row.retentionStatus || '').toUpperCase();
+                const retentionRecorded =
+                  // UTILIZED means settlement-side forex usage completed; do not
+                  // keep prompting allocation-level retention recording.
+                  forexStatus === 'UTILIZED' ||
+                  retentionStatus === 'COMPLIED' ||
+                  Number(params.row.retentionPercentage || 0) > 0 ||
+                  Number(params.row.retentionAmountUsd || 0) > 0 ||
+                  String(params.row.fcyAccountNumber || '').trim().length > 0;
+                return retentionRecorded;
+              })() ? (
+                <Chip size="small" color="success" label="Retention Recorded" />
+              ) : String(params.row.status || '').toUpperCase() === 'UTILIZED' ? (
+                <Chip size="small" variant="outlined" label="Handled in settlement" />
+              ) : (
+                <GhostButton
+                  brand="NBE"
                   size="small"
-                  color="primary"
-                  onClick={(e) => {
+                  onClick={(e: any) => {
                     e.stopPropagation();
                     setRetentionForm({
                       forexId: params.row.forexId,
@@ -1504,9 +1591,9 @@ const NBEPortal: React.FC = () => {
                     setRetentionDialogOpen(true);
                   }}
                 >
-                  <Assignment />
-                </IconButton>
-              </Tooltip>
+                  Record Retention
+                </GhostButton>
+              )}
             </>
           )}
         </Box>
@@ -1531,7 +1618,14 @@ const NBEPortal: React.FC = () => {
       field: 'status',
       headerName: 'Record Status',
       minWidth: 135,
-      renderCell: (params) => <StatusChip status={params.value || 'PENDING'} />,
+      renderCell: (params) => {
+        const rawStatus = String(params.value || 'PENDING').toUpperCase();
+        const ledgerSynced = Boolean(params.row?.blockchainSynced);
+        if (!ledgerSynced && rawStatus === 'PENDING') {
+          return <Chip size="small" label="RECORDED" sx={{ bgcolor: '#e8f5e9', color: '#1b5e20', border: '1px solid #a5d6a7', fontWeight: 700 }} />;
+        }
+        return <Chip size="small" label={rawStatus} variant="outlined" />;
+      },
     },
     {
       field: 'blockchainSynced',
@@ -1541,7 +1635,7 @@ const NBEPortal: React.FC = () => {
         <Chip
           size="small"
           color={params.value ? 'success' : 'warning'}
-          label={params.value ? 'LEDGER SYNCED' : 'SYNC PENDING'}
+          label={params.value ? 'LEDGER SYNCED' : 'AWAITING BANK SUBMISSION'}
         />
       ),
     },
@@ -1552,12 +1646,12 @@ const NBEPortal: React.FC = () => {
       renderCell: (params) => params.value ? <BlockchainTxChip txId={params.value} /> : '—',
     },
   ];
+
   return (
     <PortalShell
       brand="NBE"
       title="NBE Portal"
       subtitle="National Bank of Ethiopia"
-      actions={<TestBlockchainButton />}
     >
 
       {/* Compact KPI Cards - Clean design like ECX Portal */}
@@ -1576,15 +1670,15 @@ const NBEPortal: React.FC = () => {
             // Forex Monitoring - KPIs change based on filter/sub-tab
             forexSubTab === 0 ? [
               // All Forex
-              { icon: <Assignment />, label: 'Total Forex Requests', value: forexAllocations.length, color: BRAND_COLOR, onClick: () => setForexSubTab(0) },
-              { icon: <CheckCircle />, label: 'Allocated', value: forexAllocations.filter(f => f.status === 'ALLOCATED').length, color: '#4caf50', onClick: () => setForexSubTab(1) },
+              { icon: <Assignment />, label: 'Total Forex Records', value: forexAllocations.length, color: BRAND_COLOR, onClick: () => setForexSubTab(0) },
+              { icon: <CheckCircle />, label: 'Allocated', value: forexAllocations.filter(f => ['ALLOCATED', 'UTILIZED'].includes(String(f.status || '').toUpperCase())).length, color: '#4caf50', onClick: () => setForexSubTab(1) },
               { icon: <Warning />, label: 'Requested', value: forexAllocations.filter(f => f.status === 'REQUESTED').length, color: '#ff9800', onClick: () => setForexSubTab(2) },
               { icon: <TrendingUp />, label: 'Total Value (M USD)', value: `$${(forexAllocations.reduce((sum, f) => sum + (f.allocatedAmount || f.requestedAmount || 0), 0) / 1000000).toFixed(1)}M`, color: '#2196f3' },
             ] : forexSubTab === 1 ? [
               // Allocated Forex
-              { icon: <CheckCircle />, label: 'Allocated', value: forexAllocations.filter(f => f.status === 'ALLOCATED').length, color: '#4caf50', onClick: () => setForexSubTab(1) },
-              { icon: <AttachMoney />, label: 'Allocated Amount', value: `$${(forexAllocations.filter(f => f.status === 'ALLOCATED').reduce((sum, f) => sum + (f.allocatedAmount || 0), 0) / 1000000).toFixed(1)}M`, color: '#4caf50' },
-              { icon: <TrendingUp />, label: 'Avg Retention', value: forexAllocations.filter(f => f.status === 'ALLOCATED' && f.retentionRate > 0).length > 0 ? `${Math.round(forexAllocations.filter(f => f.status === 'ALLOCATED' && f.retentionRate > 0).reduce((sum, f) => sum + f.retentionRate, 0) / forexAllocations.filter(f => f.status === 'ALLOCATED' && f.retentionRate > 0).length)}%` : 'Unavailable', color: '#2196f3' },
+              { icon: <CheckCircle />, label: 'Allocated', value: forexAllocations.filter(f => ['ALLOCATED', 'UTILIZED'].includes(String(f.status || '').toUpperCase())).length, color: '#4caf50', onClick: () => setForexSubTab(1) },
+              { icon: <AttachMoney />, label: 'Allocated Amount', value: `$${(forexAllocations.filter(f => ['ALLOCATED', 'UTILIZED'].includes(String(f.status || '').toUpperCase())).reduce((sum, f) => sum + (f.allocatedAmount || 0), 0) / 1000000).toFixed(1)}M`, color: '#4caf50' },
+              { icon: <TrendingUp />, label: 'Avg Retention', value: forexAllocations.filter(f => ['ALLOCATED', 'UTILIZED'].includes(String(f.status || '').toUpperCase()) && f.retentionRate > 0).length > 0 ? `${Math.round(forexAllocations.filter(f => ['ALLOCATED', 'UTILIZED'].includes(String(f.status || '').toUpperCase()) && f.retentionRate > 0).reduce((sum, f) => sum + f.retentionRate, 0) / forexAllocations.filter(f => ['ALLOCATED', 'UTILIZED'].includes(String(f.status || '').toUpperCase()) && f.retentionRate > 0).length)}%` : 'Unavailable', color: '#2196f3' },
               { icon: <Assignment />, label: 'Back to All', value: forexAllocations.length, color: BRAND_COLOR, onClick: () => setForexSubTab(0) },
             ] : [
               // Requested Forex
@@ -1634,7 +1728,7 @@ const NBEPortal: React.FC = () => {
             { icon: <TrendingUp />, label: 'Current Retention Rate', value: coffeeRetentionPolicy ? `${coffeeRetentionPolicy.retentionRate}%` : 'Unavailable', color: '#2196f3' },
             { icon: <CheckCircle />, label: 'Retention Compliant', value: forexAllocations.filter(f => ['ALLOCATED', 'UTILIZED'].includes(f.status) && f.retentionStatus === 'COMPLIED').length, color: '#4caf50' },
             { icon: <Warning />, label: 'Review Required', value: forexAllocations.filter(f => ['ALLOCATED', 'UTILIZED'].includes(f.status) && ['PENDING', 'NON_COMPLIANT'].includes(f.retentionStatus || '')).length, color: '#ff9800' },
-          ] : tabValue === 6 ? (
+          ] : tabValue === 12 ? (
             // Analytics Tab - KPIs change based on sub-tab (Overview, Trends, Breakdown)
             analyticsSubTab === 0 ? [
               // Overview - Show summary of all entities
@@ -2061,33 +2155,24 @@ const NBEPortal: React.FC = () => {
           onChange={(e, newValue) => setTabValue(newValue)}
           tabs={visibleTabs.map((tab) => ({
             value: tab.index,
-            label:
-              tab.index === 0 ? `${tab.label} (${forexAllocations.length})` :
-              tab.index === 1 ? `${tab.label} (${lettersOfCredit.length})` :
-              tab.label,
-            icon: tab.icon,
+            label: tab.label,
           }))}
         />
 
         <PortalTabPanel value={tabValue} index={0}>
-          <Box display="flex" justifyContent="flex-end" alignItems="center" mb={3} px={3} pt={3}>
-            <Box display="flex" gap={2}>
-              <SecondaryButton brand="NBE" startIcon={<Download />}>
-                Export Report
-              </SecondaryButton>
-            </Box>
-          </Box>
-
           <Box sx={{ bgcolor: 'white', px: 3, pb: 3 }}>
             <PortalDataGrid
               brand="NBE"
-              rows={forexSubTab === 1 ? forexAllocations.filter(f => f.status === 'ALLOCATED') : forexSubTab === 2 ? forexAllocations.filter(f => f.status === 'REQUESTED') : forexAllocations}
+              rows={forexSubTab === 1 ? forexAllocations.filter(f => ['ALLOCATED', 'UTILIZED'].includes(String(f.status || '').toUpperCase())) : forexSubTab === 2 ? forexAllocations.filter(f => f.status === 'REQUESTED') : forexAllocations}
               columns={forexColumns}
               getRowId={(row) => row.forexId}
               loading={loading}
-              pageSizeOptions={[10, 25, 50, 100]}
+              disableRowSelectionOnClick
+              rowHeight={52}
+              columnHeaderHeight={48}
+              pageSizeOptions={[5, 10, 25]}
               initialState={{
-                pagination: { paginationModel: { pageSize: 25 } },
+                pagination: { paginationModel: { pageSize: 5 } },
               }}
             />
           </Box>
@@ -2099,9 +2184,6 @@ const NBEPortal: React.FC = () => {
             <Typography variant="h5" fontWeight={600}>
               Letters of Credit Monitoring
             </Typography>
-            <SecondaryButton brand="NBE" startIcon={<Download />}>
-              Export Report
-            </SecondaryButton>
           </Box>
 
           <PortalDataGrid brand="NBE"
@@ -2172,49 +2254,11 @@ const NBEPortal: React.FC = () => {
             disableRowSelectionOnClick
             initialState={{
               pagination: {
-                paginationModel: { page: 0, pageSize: 10 },
+                paginationModel: { page: 0, pageSize: 5 },
               },
             }}
-            pageSizeOptions={[10, 25, 50]}
+            pageSizeOptions={[5, 10, 25]}
           />
-        </PortalTabPanel>
-
-        <PortalTabPanel value={tabValue} index={2}>
-          <Box display="flex" justifyContent="flex-end" alignItems="center" mb={3}>
-            <Box display="flex" gap={2}>
-              <SecondaryButton brand="NBE" startIcon={<Download />}>
-                Export Rates
-              </SecondaryButton>
-              <PrimaryButton brand="NBE" startIcon={<Add />} onClick={() => setRateDialogOpen(true)}>
-                Update Rates
-              </PrimaryButton>
-            </Box>
-          </Box>
-
-          <Grid container spacing={3}>
-            {exchangeRates.map((rate) => (
-              <Grid item xs={12} md={4} key={rate.rateId}>
-                <Card sx={{ 
-                  border: '2px solid',
-                  borderColor: rate.status === 'ACTIVE' ? 'success.main' : 'grey.300',
-                  bgcolor: rate.status === 'ACTIVE' ? '#f1f8e9' : 'grey.100'
-                }}>
-                  <CardContent>
-                    <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
-                      <Typography variant="h4" fontWeight={700}>{rate.currency}</Typography>
-                      <Chip label={rate.status} color={rate.status === 'ACTIVE' ? 'success' : 'default'} size="small" />
-                    </Box>
-                    <Typography variant="h6" color="primary" fontWeight={700}>
-                      {rate.midRate.toFixed(2)} ETB
-                    </Typography>
-                    <Typography variant="caption" color="textSecondary">
-                      Effective: {formatDate(rate.effectiveDate)}
-                    </Typography>
-                  </CardContent>
-                </Card>
-              </Grid>
-            ))}
-          </Grid>
         </PortalTabPanel>
 
         <PortalTabPanel value={tabValue} index={3}>
@@ -2229,10 +2273,6 @@ const NBEPortal: React.FC = () => {
         </PortalTabPanel>
 
         <PortalTabPanel value={tabValue} index={4}>
-          {/* Allocation-level compliance is distinct from a payment settlement. */}
-          <Alert severity="info" sx={{ mb: 2 }}>
-            This tab records forex allocation-level repatriation evidence. For a delivered LC shipment payment, use Payment Release to confirm the settled payment, record proceeds release and retention conversion, then record payment-level repatriation.
-          </Alert>
           <RepatriationManagementTab refreshToken={repatriationRefreshToken} />
           <Box sx={{ mt: 3 }}>
             <PortalCard brand="NBE" title="Forex Allocation Repatriation History">
@@ -2244,7 +2284,7 @@ const NBEPortal: React.FC = () => {
                 loading={loading}
                 autoHeight
                 pageSizeOptions={[5, 10, 25]}
-                initialState={{ pagination: { paginationModel: { pageSize: 10 } } }}
+                initialState={{ pagination: { paginationModel: { pageSize: 5 } } }}
               />
             </PortalCard>
           </Box>
@@ -2413,7 +2453,7 @@ const NBEPortal: React.FC = () => {
           </Grid>
         </PortalTabPanel>
 
-        <PortalTabPanel value={tabValue} index={6}>
+        <PortalTabPanel value={tabValue} index={12}>
           {/* Analytics Tab */}
           <AnalyticsDashboard 
             activeSubTab={analyticsSubTab}
@@ -2429,9 +2469,6 @@ const NBEPortal: React.FC = () => {
               <Typography variant="h6" fontWeight={700}>Payments Awaiting NBE Actions</Typography>
               <Chip size="small" color="warning" label={`${pendingRelease.length} awaiting`} />
             </Box>
-            <Typography variant="body2" color="textSecondary" sx={{ mb: 2 }}>
-              Bank settlement must be complete first. NBE confirms each SETTLED payment, then records the exporter’s non-retained proceeds and converts the policy retention to Birr. Both records must be complete before payment-level forex repatriation.
-            </Typography>
             <Box sx={{ width: '100%' }}>
               <PortalDataGrid
                 brand="NBE"
@@ -2464,8 +2501,11 @@ const NBEPortal: React.FC = () => {
                           {status === 'CONFIRMED' && !released && (
                             <PrimaryButton brand="NBE" size="small" loadingLabel="Recording…" ledgerWrite onClick={() => handleReleasePayment(row)}>Record Proceeds Release</PrimaryButton>
                           )}
-                          {status === 'CONFIRMED' && !converted && (
+                          {status === 'CONFIRMED' && released && !converted && (
                             <GhostButton brand="NBE" size="small" onClick={() => openConvertRetention(row)}>Convert Retention</GhostButton>
+                          )}
+                          {status === 'CONFIRMED' && !released && !converted && (
+                            <Chip size="small" variant="outlined" label="Release required before conversion" />
                           )}
                           {status === 'SETTLED' && <Chip size="small" label="NBE confirmation required" />}
                           {released && <Chip size="small" color="success" label="Proceeds release recorded" />}
@@ -2474,9 +2514,24 @@ const NBEPortal: React.FC = () => {
                       );
                     },
                   },
+                  {
+                    field: 'details',
+                    headerName: 'Details',
+                    minWidth: 96,
+                    sortable: false,
+                    align: 'center',
+                    headerAlign: 'center',
+                    renderCell: (params: any) => (
+                      <Tooltip title="View Payment Details">
+                        <IconButton size="small" onClick={() => openPaymentDetails(params.row)}>
+                          <Visibility fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    ),
+                  },
                 ]}
-                initialState={{ pagination: { paginationModel: { pageSize: 10 } } }}
-                pageSizeOptions={[10, 25, 50]}
+                initialState={{ pagination: { paginationModel: { pageSize: 5 } } }}
+                pageSizeOptions={[5, 10, 25]}
                 autoHeight
               />
             </Box>
@@ -2486,9 +2541,6 @@ const NBEPortal: React.FC = () => {
                 <Typography variant="h6" fontWeight={700}>Confirmed Settlements</Typography>
                 <Chip size="small" color="success" label={`${confirmedSettlements.length} confirmed`} />
               </Box>
-              <Typography variant="body2" color="textSecondary" sx={{ mb: 2 }}>
-                NBE-confirmed settlements remain listed here. After proceeds release and retention conversion are recorded, submit payment-level forex repatriation using the bank evidence here. This action completes the NBE payment milestone for ECTA’s final audit.
-              </Typography>
               {!confirmedSettlementsLedgerReady && !loadingConfirmedSettlements && (
                 <Alert severity="warning" sx={{ mb: 2 }}>
                   The settlement list is not backed by a current Fabric read. Repatriation actions are disabled until the canonical ledger records load.
@@ -2574,9 +2626,24 @@ const NBEPortal: React.FC = () => {
                       );
                     },
                   },
+                  {
+                    field: 'details',
+                    headerName: 'Details',
+                    minWidth: 100,
+                    sortable: false,
+                    align: 'center',
+                    headerAlign: 'center',
+                    renderCell: (params: any) => (
+                      <Tooltip title="View Payment Details">
+                        <IconButton size="small" onClick={() => openPaymentDetails(params.row)}>
+                          <Visibility fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    ),
+                  },
                 ]}
-                initialState={{ pagination: { paginationModel: { pageSize: 10 } } }}
-                pageSizeOptions={[10, 25, 50]}
+                initialState={{ pagination: { paginationModel: { pageSize: 5 } } }}
+                pageSizeOptions={[5, 10, 25]}
                 autoHeight
               />
             </Box>
@@ -2600,6 +2667,60 @@ const NBEPortal: React.FC = () => {
           {approvalNotification.message}
         </Alert>
       </Snackbar>
+      <PortalDialog
+        brand="NBE"
+        open={paymentDetailsDialogOpen && !!selectedPaymentDetails}
+        onClose={() => {
+          setPaymentDetailsDialogOpen(false);
+          setSelectedPaymentDetails(null);
+        }}
+        maxWidth="md"
+        title={<>Payment Details {selectedPaymentDetails ? `— ${selectedPaymentDetails.paymentId || selectedPaymentDetails.PaymentID || selectedPaymentDetails.payment_id || ''}` : ''}</>}
+        actions={(
+          <GhostButton brand="NBE" onClick={() => {
+            setPaymentDetailsDialogOpen(false);
+            setSelectedPaymentDetails(null);
+          }}>
+            Close
+          </GhostButton>
+        )}
+      >
+        {selectedPaymentDetails && (
+          <Grid container spacing={2} sx={{ pt: 1 }}>
+            {(() => {
+              const status = String(selectedPaymentDetails.status || selectedPaymentDetails.Status || '').toUpperCase();
+              const released = Boolean(selectedPaymentDetails.retentionReleased ?? selectedPaymentDetails.RetentionReleased);
+              const converted = Boolean(selectedPaymentDetails.retentionConverted ?? selectedPaymentDetails.RetentionConverted);
+              const repatriated = Number(selectedPaymentDetails.repatriationAmount ?? selectedPaymentDetails.RepatriationAmount ?? 0) > 0;
+              let nextAction = 'Review payment details.';
+              if (status === 'SETTLED') nextAction = 'Next required action: Confirm Settlement.';
+              else if (status === 'CONFIRMED' && !released) nextAction = 'Next required action: Record Proceeds Release.';
+              else if (status === 'CONFIRMED' && released && !converted) nextAction = 'Next required action: Convert Retention.';
+              else if (status === 'CONFIRMED' && released && converted && !repatriated) nextAction = 'Next required action: Record Payment Repatriation.';
+              else if (status === 'CONFIRMED' && repatriated) nextAction = 'NBE payment workflow is complete for this payment.';
+              return (
+                <Grid item xs={12}>
+                  <Alert severity={repatriated ? 'success' : 'info'}>{nextAction}</Alert>
+                </Grid>
+              );
+            })()}
+            <Grid item xs={12} sm={6}><Typography variant="caption" color="textSecondary">Payment ID</Typography><Typography fontWeight={700}>{selectedPaymentDetails.paymentId || selectedPaymentDetails.PaymentID || selectedPaymentDetails.payment_id || 'N/A'}</Typography></Grid>
+            <Grid item xs={12} sm={6}><Typography variant="caption" color="textSecondary">Status</Typography><Typography fontWeight={700}>{selectedPaymentDetails.status || selectedPaymentDetails.Status || 'N/A'}</Typography></Grid>
+            <Grid item xs={12} sm={6}><Typography variant="caption" color="textSecondary">Contract ID</Typography><Typography>{selectedPaymentDetails.contractId || selectedPaymentDetails.ContractID || selectedPaymentDetails.contract_id || 'N/A'}</Typography></Grid>
+            <Grid item xs={12} sm={6}><Typography variant="caption" color="textSecondary">LC ID</Typography><Typography>{selectedPaymentDetails.lcId || selectedPaymentDetails.LCID || selectedPaymentDetails.lc_id || 'N/A'}</Typography></Grid>
+            <Grid item xs={12} sm={6}><Typography variant="caption" color="textSecondary">Exporter ID</Typography><Typography>{selectedPaymentDetails.exporterId || selectedPaymentDetails.ExporterID || selectedPaymentDetails.exporter_id || 'N/A'}</Typography></Grid>
+            <Grid item xs={12} sm={6}><Typography variant="caption" color="textSecondary">Shipment ID</Typography><Typography>{selectedPaymentDetails.shipmentId || selectedPaymentDetails.ShipmentID || selectedPaymentDetails.shipment_id || 'N/A'}</Typography></Grid>
+            <Grid item xs={12} sm={6}><Typography variant="caption" color="textSecondary">Amount</Typography><Typography>{formatCurrency(Number(selectedPaymentDetails.amount ?? selectedPaymentDetails.Amount ?? selectedPaymentDetails.amount_usd ?? 0), selectedPaymentDetails.currency || selectedPaymentDetails.Currency || 'USD')}</Typography></Grid>
+            <Grid item xs={12} sm={6}><Typography variant="caption" color="textSecondary">Confirmation Type</Typography><Typography>{selectedPaymentDetails.confirmationType || selectedPaymentDetails.ConfirmationType || 'N/A'}</Typography></Grid>
+            <Grid item xs={12} sm={6}><Typography variant="caption" color="textSecondary">Confirmed At</Typography><Typography>{formatDate(selectedPaymentDetails.confirmationDate || selectedPaymentDetails.ConfirmationDate)}</Typography></Grid>
+            <Grid item xs={12} sm={6}><Typography variant="caption" color="textSecondary">Confirmation Ref</Typography><Typography>{selectedPaymentDetails.confirmationReference || selectedPaymentDetails.ConfirmationReference || 'N/A'}</Typography></Grid>
+            <Grid item xs={12} sm={6}><Typography variant="caption" color="textSecondary">Proceeds Release</Typography><Typography>{Boolean(selectedPaymentDetails.retentionReleased ?? selectedPaymentDetails.RetentionReleased) ? 'Recorded' : 'Pending'}</Typography></Grid>
+            <Grid item xs={12} sm={6}><Typography variant="caption" color="textSecondary">Retention Conversion</Typography><Typography>{Boolean(selectedPaymentDetails.retentionConverted ?? selectedPaymentDetails.RetentionConverted) ? 'Recorded' : 'Pending'}</Typography></Grid>
+            <Grid item xs={12} sm={6}><Typography variant="caption" color="textSecondary">Repatriation</Typography><Typography>{Number(selectedPaymentDetails.repatriationAmount ?? selectedPaymentDetails.RepatriationAmount ?? 0) > 0 ? `${Number(selectedPaymentDetails.repatriationAmount ?? selectedPaymentDetails.RepatriationAmount ?? 0).toLocaleString()} ${String(selectedPaymentDetails.repatriationCurrency || selectedPaymentDetails.RepatriationCurrency || selectedPaymentDetails.currency || 'USD').toUpperCase()}` : 'Pending'}</Typography></Grid>
+            <Grid item xs={12} sm={6}><Typography variant="caption" color="textSecondary">Repatriation SWIFT Ref</Typography><Typography>{selectedPaymentDetails.repatriationSwiftReference || selectedPaymentDetails.RepatriationSWIFTReference || 'N/A'}</Typography></Grid>
+          </Grid>
+        )}
+      </PortalDialog>
       {/* Convert the exact settled retention amount to Birr after NBE
           confirms the bank settlement. */}
       <PortalDialog

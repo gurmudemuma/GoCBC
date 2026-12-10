@@ -16,6 +16,7 @@ import { assertConsortiumChainSuccess, chainTxId } from '../utils/consortiumLedg
 const router = Router();
 const postgresDb = DatabaseService.getInstance();
 const fabricService = FabricService.getInstance();
+const NBE_ROLE_FAMILY = ['NBE', 'NBE_ADMIN', 'NBE_APPROVER', 'NBE OFFICER'];
 
 /** Repatriation IDs must pass the chaincode ValidateID rule (alphanumerics, '-' and '_' only, max 100 chars). */
 function sanitizeChainId(raw: string): string {
@@ -71,7 +72,7 @@ router.get('/forex', authMiddleware, async (req: Request, res: Response) => {
  * awaiting a successful ledger write. This is deliberately separate from
  * GET /repatriation, which remains the authoritative ledger compliance view.
  */
-router.get('/forex/repatriations', authMiddleware, requireRole('NBE'), async (_req: Request, res: Response) => {
+router.get('/forex/repatriations', authMiddleware, requireRole(...NBE_ROLE_FAMILY), async (_req: Request, res: Response) => {
   try {
     const records = await postgresDb.all(`
       SELECT
@@ -115,7 +116,7 @@ router.get('/forex/repatriations', authMiddleware, requireRole('NBE'), async (_r
  * POST /api/v1/nbe/forex/:forexId/approve
  * Approve forex allocation
  */
-router.post('/forex/:forexId/approve', authMiddleware, requireRole('NBE'), async (req: Request, res: Response) => {
+router.post('/forex/:forexId/approve', authMiddleware, requireRole(...NBE_ROLE_FAMILY), async (req: Request, res: Response) => {
   try {
     const { forexId } = req.params;
     const { approvalNotes } = req.body;
@@ -329,7 +330,7 @@ router.post('/forex/:forexId/approve', authMiddleware, requireRole('NBE'), async
  * POST /api/v1/nbe/forex/:forexId/repatriation
  * Record an NBE repatriation request for a bank member to submit on-ledger.
  */
-router.post('/forex/:forexId/repatriation', authMiddleware, requireRole('NBE'), [
+router.post('/forex/:forexId/repatriation', authMiddleware, requireRole(...NBE_ROLE_FAMILY), [
   // LEG3 M-5: this route had zero validation — an empty body reached the
   // chain sync and failed as a 500. Reject bad input up front.
   param('forexId').notEmpty().withMessage('Forex allocation ID is required'),
@@ -485,7 +486,7 @@ router.get('/lc-monitoring', authMiddleware, async (req: Request, res: Response)
  * Create or update retention account for an exporter
  * Retention accounts hold the mandatory forex percentage that exporters must retain
  */
-router.post('/retention-accounts', authMiddleware, requireRole('NBE'), async (req: Request, res: Response) => {
+router.post('/retention-accounts', authMiddleware, requireRole(...NBE_ROLE_FAMILY), async (req: Request, res: Response) => {
   try {
     const {
       exporterId,
@@ -679,7 +680,7 @@ router.post('/retention-accounts', authMiddleware, requireRole('NBE'), async (re
  * POST /api/v1/nbe/retention-accounts/:accountId/calculate-penalty
  * Calculate penalty for non-compliance with retention requirements
  */
-router.post('/retention-accounts/:accountId/calculate-penalty', authMiddleware, requireRole('NBE'), async (req: Request, res: Response) => {
+router.post('/retention-accounts/:accountId/calculate-penalty', authMiddleware, requireRole(...NBE_ROLE_FAMILY), async (req: Request, res: Response) => {
   try {
     const { accountId } = req.params;
     const {
@@ -1063,7 +1064,7 @@ router.post('/waiver-requests', authMiddleware, async (req: Request, res: Respon
  * GET /api/v1/nbe/compliance-tracking
  * Track overall compliance with retention requirements across all exporters
  */
-router.get('/compliance-tracking', authMiddleware, requireRole('NBE'), async (req: Request, res: Response) => {
+router.get('/compliance-tracking', authMiddleware, requireRole(...NBE_ROLE_FAMILY), async (req: Request, res: Response) => {
   try {
     const { exporterId, status, startDate, endDate } = req.query;
     

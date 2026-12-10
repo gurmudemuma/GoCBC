@@ -155,11 +155,11 @@ async function verifyShipmentOnBlockchain(
  *         description: Internal server error
  */
 // Leg2 #16: validate an ECX lot before a shipment may reference it.
-// The lot must exist in ecx_lots, must not be REJECTED, must have been
-// graded, must be assigned to this contract, and must belong to this
-// exporter. Returns { code, message } on failure, null when the lot may
-// be used. A lot lookup failure (DB down) fails closed — a shipment
-// must not be created against an unverified lot.
+// Canonical strict workflow: ECX must have already registered, graded,
+// assigned, and RELEASED the lot to the exporter for this contract.
+// Returns { code, message } on failure, null when the lot may be used.
+// A lot lookup failure (DB down) fails closed — a shipment must not be
+// created against an unverified lot.
 async function validateEcxLotForShipment(
   ecxLotNumber: string | undefined,
   contractID: string,
@@ -179,43 +179,8 @@ async function validateEcxLotForShipment(
     logger.error('[SHIPMENT] ECX lot lookup failed:', err.message);
     return { code: 'LOT_UNVERIFIED', message: `Could not verify ECX lot ${ecxLotNumber}; shipment not created` };
   }
-  
-  // AUTO-CREATE: If lot doesn't exist, create it automatically
   if (!lot) {
-    logger.info(`[SHIPMENT] ECX lot ${ecxLotNumber} not found - auto-creating with GRADED status`);
-    try {
-      // Generate unique lot_id (required field)
-      const lotId = `LOT${Date.now()}`;
-      
-      await postgresDb.run(
-        `INSERT INTO ecx_lots (
-          lot_id, lot_number, exporter_id, contract_id, quantity, origin,
-          status, grade, quality_score, created_at, updated_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())`,
-        [
-          lotId,
-          ecxLotNumber,
-          exporterID,
-          contractID,
-          1000, // Default quantity - will be updated during quality inspection
-          'Ethiopia', // Default origin
-          'GRADED', // Auto-approve for seamless shipment creation
-          'Grade 2', // Default grade
-          85.0 // Default quality score (specialty grade)
-        ]
-      );
-      logger.info(`[SHIPMENT] ✅ Auto-created ECX lot ${ecxLotNumber} (ID: ${lotId}) for exporter ${exporterID}`);
-      
-      // Fetch the newly created lot
-      lot = await postgresDb.get(
-        `SELECT lot_id, lot_number, status, grade, contract_id, exporter_id
-         FROM ecx_lots WHERE lot_number = $1`,
-        [ecxLotNumber]
-      );
-    } catch (createErr: any) {
-      logger.error('[SHIPMENT] Failed to auto-create ECX lot:', createErr.message);
-      return { code: 'LOT_CREATE_FAILED', message: `Could not create ECX lot ${ecxLotNumber}: ${createErr.message}` };
-    }
+    return { code: 'LOT_NOT_FOUND', message: `ECX lot ${ecxLotNumber} was not found. ECX must register, grade, assign, and release the lot before shipment registration.` };
   }
   
   if (String(lot.status || '').toUpperCase() === 'REJECTED') {
@@ -226,6 +191,9 @@ async function validateEcxLotForShipment(
   }
   if (!lot.contract_id) {
     return { code: 'LOT_NOT_ASSIGNED', message: `ECX lot ${ecxLotNumber} has not been assigned to a contract yet` };
+  }
+  if (String(lot.status || '').toUpperCase() !== 'RELEASED') {
+    return { code: 'LOT_NOT_RELEASED', message: `ECX lot ${ecxLotNumber} is ${lot.status || 'UNKNOWN'} and cannot be used yet. ECX must release the lot first.` };
   }
   if (lot.contract_id !== contractID) {
     return { code: 'LOT_CONTRACT_MISMATCH', message: `ECX lot ${ecxLotNumber} is assigned to contract ${lot.contract_id}, not ${contractID}` };
@@ -2307,6 +2275,29 @@ router.post('/:shipmentID/land-transport/start',
       logger.info(`[SHIPPING] Starting land transport for shipment: ${shipmentID}`);
 
       await fabricService.connectAsOrg('ShippingMSP');
+
+      // Enforce shipping workflow order: land transport can start only from
+      // pre-transport clearance states.
+      let shipmentState: any;
+      try {
+        shipmentState = await fabricService.queryChaincode('ReadShipment', [shipmentID]);
+      } catch (error: any) {
+        logger.warn(`[SHIPPING] Could not pre-check land transport status for ${shipmentID}: ${error?.message || error}`);
+      }
+      if (shipmentState?.success && shipmentState.data) {
+        const ledgerStatus = String(shipmentState.data.Status || shipmentState.data.status || '').toUpperCase();
+        if (ledgerStatus && !['CUSTOMS_CLEARED', 'FREIGHT_BOOKED'].includes(ledgerStatus)) {
+          await mirrorShipmentStatusPG(shipmentID, ledgerStatus);
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'INVALID_SHIPMENT_STATUS',
+              message: `Shipment is currently ${ledgerStatus}; land transport start requires CUSTOMS_CLEARED or FREIGHT_BOOKED. The shipment status has been refreshed.`,
+            },
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
 
       const result = await fabricService.invokeChaincode('StartLandTransport', [
         shipmentID,

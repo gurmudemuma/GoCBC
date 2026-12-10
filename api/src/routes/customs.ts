@@ -2562,7 +2562,9 @@ router.post('/declaration/:declarationId/inspect', authMiddleware,
  */
 router.post('/declaration/:declarationId/complete-inspection',
   authMiddleware,
-  requireRole('CUSTOMS_INSPECTOR'),
+  // Customs approvers can complete inspections from the portal's
+  // "Inspecting" lane; inspectors remain allowed as well.
+  requireRole('CUSTOMS_INSPECTOR', 'CUSTOMS_APPROVER'),
   [
     param('declarationId').notEmpty(),
     // A FAILED result must never complete an inspection: the route moves
@@ -2930,6 +2932,7 @@ router.post('/declaration/:declarationId/clear',
       // `taxes`). That is a chaincode-signature limit, not a dropped
       // value: the PG row carries it.
       const submittedDuty = Number(exportDuty);
+      let effectiveDuty: number | null = null;
       const latestCalc = await postgresDb.get(
         `SELECT basic_duty_amount, total_payable FROM duty_calculations
           WHERE declaration_id = $1 ORDER BY calculation_id DESC LIMIT 1`,
@@ -2937,25 +2940,39 @@ router.post('/declaration/:declarationId/clear',
       );
       if (latestCalc) {
         const calculatedDuty = Number(latestCalc.basic_duty_amount);
-        if (!Number.isFinite(submittedDuty) || submittedDuty <= 0 || Math.abs(submittedDuty - calculatedDuty) > 0.01) {
+        // Source of truth: latest calculated duty for this declaration.
+        // If the UI submits a stale/edited amount, proceed with calculated value.
+        if (!Number.isFinite(calculatedDuty) || calculatedDuty < 0) {
           return res.status(400).json({
             success: false,
             error: {
-              code: 'DUTY_MISMATCH',
-              message: `Submitted export duty ${exportDuty} does not match the calculated duty ETB ${calculatedDuty} for declaration ${declarationId}. Re-run the duty calculation instead of editing the duty.`
+              code: 'DUTY_REQUIRED',
+              message: `Duty calculation for declaration ${declarationId} is invalid. Re-run duty calculation first.`
             },
             timestamp: new Date().toISOString()
           });
         }
+        if (Number.isFinite(submittedDuty) && submittedDuty >= 0 && Math.abs(submittedDuty - calculatedDuty) > 0.01) {
+          logger.warn(`[CUSTOMS] Duty mismatch on clear for ${declarationId}: submitted=${submittedDuty}, calculated=${calculatedDuty}. Using calculated duty.`);
+        }
+        effectiveDuty = calculatedDuty;
       } else if (!Number.isFinite(submittedDuty) || submittedDuty <= 0) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            code: 'DUTY_REQUIRED',
-            message: `A positive export duty is required to clear declaration ${declarationId}. Calculate the duty first.`
-          },
-          timestamp: new Date().toISOString()
-        });
+        const declarationDuty = Number(declaration?.duty_amount);
+        if (Number.isFinite(declarationDuty) && declarationDuty >= 0) {
+          effectiveDuty = declarationDuty;
+          logger.info(`[CUSTOMS] No duty calculation found for ${declarationId}; using stored declaration duty ${declarationDuty}.`);
+        } else {
+          return res.status(400).json({
+            success: false,
+            error: {
+              code: 'DUTY_REQUIRED',
+              message: `A valid export duty is required to clear declaration ${declarationId}. Calculate the duty first.`
+            },
+            timestamp: new Date().toISOString()
+          });
+        }
+      } else {
+        effectiveDuty = submittedDuty;
       }
 
       // Use CustomsService to clear declaration
@@ -2963,7 +2980,7 @@ router.post('/declaration/:declarationId/clear',
         declarationID: declarationId,
         clearanceNumber: clearanceNumber || `CLR-${Date.now()}`,
         clearedBy: clearedBy || user.username,
-        duties: exportDuty || 0,
+        duties: effectiveDuty ?? 0,
         taxes: vatAmount || 0,
         clearanceNotes: clearanceRemarks,
         // The form's clearance details used to be dropped here; they are

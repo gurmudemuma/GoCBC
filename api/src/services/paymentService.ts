@@ -183,12 +183,16 @@ export class PaymentService {
       const payment = ledgerResult.data as any;
       const paymentStatus = String(payment.status || payment.Status || '').toUpperCase();
       const retentionConverted = Boolean(payment.retentionConverted ?? payment.RetentionConverted);
+      const retentionReleased = Boolean(payment.retentionReleased ?? payment.RetentionReleased);
       const retainedAmount = Number(payment.retainedAmount ?? payment.RetainedAmount ?? 0);
       if (retentionConverted) {
         throw new Error(`Retention already converted for payment: ${conversionData.paymentID}`);
       }
       if (paymentStatus !== 'CONFIRMED') {
         throw new Error(`Payment ${conversionData.paymentID} must be CONFIRMED by NBE before retention conversion; current status is ${paymentStatus || 'unknown'}`);
+      }
+      if (!retentionReleased) {
+        throw new Error(`Payment ${conversionData.paymentID} must record proceeds release before retention conversion`);
       }
       if (!Number.isFinite(retainedAmount) || retainedAmount <= 0) {
         throw new Error(`Payment ${conversionData.paymentID} has no settled retention amount to convert`);
@@ -245,7 +249,6 @@ export class PaymentService {
       // of the retained portion. A mirror failure must not make an already
       // committed ledger conversion look like a failed transaction.
       let pgMirrorFailed = false;
-      const retentionReleased = Boolean(payment.retentionReleased ?? payment.RetentionReleased);
       try {
         await this.dbService.run(
           `UPDATE payments

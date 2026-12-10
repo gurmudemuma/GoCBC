@@ -104,19 +104,23 @@ const BlockchainSignatureVerification: React.FC<Props> = ({ entityType, entityId
   const [summary, setSummary] = useState<VerificationSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const getAuthConfig = () => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('authToken') : null;
+    return {
+      withCredentials: true,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
+  };
+
   const loadBlockchainVerification = async () => {
     try {
       setLoading(true);
       setError(null);
 
-      const token = localStorage.getItem('authToken');
-      
       // STEP 1: Fetch document signatures from PostgreSQL
       const docsResponse = await axios.get(
         `${API_BASE_URL}/documents/entity/${entityType}/${entityId}`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
+        getAuthConfig()
       );
 
       const docs = docsResponse.data.success && docsResponse.data.data ? docsResponse.data.data : [];
@@ -128,9 +132,7 @@ const BlockchainSignatureVerification: React.FC<Props> = ({ entityType, entityId
         try {
           const response = await axios.get(
             `${API_BASE_URL}/documents/${doc.document_id}/verify-signatures`,
-            {
-              headers: { Authorization: `Bearer ${token}` },
-            }
+            getAuthConfig()
           );
 
           if (response.data.success && response.data.data.signatures) {
@@ -151,9 +153,7 @@ const BlockchainSignatureVerification: React.FC<Props> = ({ entityType, entityId
       try {
         const entitySigResponse = await axios.get(
           `${API_BASE_URL}/blockchain-signatures/entity/${entityType}/${entityId}`,
-          {
-            headers: { Authorization: `Bearer ${token}` },
-          }
+          getAuthConfig()
         );
 
         if (entitySigResponse.data.success && entitySigResponse.data.data.transactions) {

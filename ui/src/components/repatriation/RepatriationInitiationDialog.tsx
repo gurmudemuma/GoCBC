@@ -49,6 +49,7 @@ interface Payment {
   amount: number;
   currency: string;
   status?: string;
+  repatriationAmount?: number;
 }
 
 interface RepatriationInitiationDialogProps {
@@ -69,6 +70,7 @@ const RepatriationInitiationDialog: React.FC<RepatriationInitiationDialogProps> 
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [alreadyInitiatedPaymentIds, setAlreadyInitiatedPaymentIds] = useState<Set<string>>(new Set());
   const [policy, setPolicy] = useState<{ retentionRate: number; surrenderRate: number } | null>(null);
   const [exchangeRate, setExchangeRate] = useState<number | null>(null);
   
@@ -149,22 +151,38 @@ const RepatriationInitiationDialog: React.FC<RepatriationInitiationDialogProps> 
   const fetchPayments = async () => {
     try {
       setLoading(true);
-      const response = await apiFetch('/payments', {
-        method: 'GET',
-        headers: getAuthHeaders(),
-      });
-      const result = await response.json();
-      
-      if (result.success) {
+      const [paymentsResponse, repatResponse] = await Promise.all([
+        apiFetch('/payments', {
+          method: 'GET',
+          headers: getAuthHeaders(),
+        }),
+        apiFetch('/repatriation', {
+          method: 'GET',
+          headers: getAuthHeaders(),
+        }),
+      ]);
+      const [paymentsResult, repatResult] = await Promise.all([paymentsResponse.json(), repatResponse.json()]);
+
+      const initiatedIds = new Set<string>(
+        (repatResult?.success ? (repatResult.data || []) : [])
+          .map((r: any) => String(r.paymentId || r.PaymentID || '').trim().toUpperCase())
+          .filter((id: string) => id.length > 0)
+      );
+      setAlreadyInitiatedPaymentIds(initiatedIds);
+
+      if (paymentsResult.success) {
         // Filter payments that need repatriation. LEG3 M-11: the
         // chaincode accepts SETTLED or CONFIRMED (repatriation.go) —
         // CONFIRMED is strictly downstream of SETTLED, so a confirmed
         // payment could otherwise never be repatriated. (CONFIRMED only
         // became reachable once M-5 wired the Confirm Settlement UI.)
-        const eligible = result.data.filter((p: Payment) =>
-          p.amount > 0 && ['USD', 'EUR', 'GBP'].includes(String(p.currency).toUpperCase()) &&
-          ['SETTLED', 'CONFIRMED'].includes(String(p.status || '').toUpperCase())
-        );
+        const eligible = paymentsResult.data.filter((p: Payment) => {
+          const statusEligible = ['SETTLED', 'CONFIRMED'].includes(String(p.status || '').toUpperCase());
+          const currencyEligible = ['USD', 'EUR', 'GBP'].includes(String(p.currency).toUpperCase());
+          const notInitiated = !initiatedIds.has(String(p.paymentId || '').trim().toUpperCase());
+          const notAlreadyRepatriated = Number((p as any).repatriationAmount ?? (p as any).RepatriationAmount ?? 0) <= 0;
+          return p.amount > 0 && currencyEligible && statusEligible && notInitiated && notAlreadyRepatriated;
+        });
         setPayments(eligible);
       }
     } catch (error) {
@@ -232,6 +250,18 @@ const RepatriationInitiationDialog: React.FC<RepatriationInitiationDialogProps> 
   const handleSubmit = async () => {
     if (!validate()) {
       showError('Validation Error', 'Please fill in all required fields');
+      return;
+    }
+    if (alreadyInitiatedPaymentIds.has(String(formData.paymentId || '').trim().toUpperCase())) {
+      showError('Duplicate initiation blocked', 'A repatriation has already been initiated for this payment.');
+      return;
+    }
+    const selectedPayment = (preselectedPayment && preselectedPayment.paymentId === formData.paymentId)
+      ? preselectedPayment
+      : payments.find((p) => p.paymentId === formData.paymentId);
+    const alreadyRepatriatedAmount = Number((selectedPayment as any)?.repatriationAmount ?? (selectedPayment as any)?.RepatriationAmount ?? 0);
+    if (alreadyRepatriatedAmount > 0) {
+      showError('Duplicate initiation blocked', 'This payment already has repatriation recorded and cannot be initiated again.');
       return;
     }
 
@@ -404,6 +434,11 @@ const RepatriationInitiationDialog: React.FC<RepatriationInitiationDialogProps> 
                 )}
                 disabled={!!preselectedPayment}
               />
+              {!!formData.paymentId && alreadyInitiatedPaymentIds.has(String(formData.paymentId).trim().toUpperCase()) && (
+                <Alert severity="warning" sx={{ mt: 1 }}>
+                  Repatriation is already initiated for this payment. Use the recording/submission flow instead of initiating again.
+                </Alert>
+              )}
             </Grid>
           </Grid>
 

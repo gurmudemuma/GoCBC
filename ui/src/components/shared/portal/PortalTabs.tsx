@@ -55,6 +55,13 @@ export const PortalTabBar: React.FC<PortalTabBarProps> = ({
   const compactBar = compactScreen && tabs.length > 3;
   const useScrollable = scrollable || longBar || compactBar;
   const useFullWidth = !compactBar && (isParent || (fullWidth && !longBar));
+  const orderedTabs = tabs
+    .map((tab, idx) => ({ tab, resolvedValue: tab.value ?? idx, originalIndex: idx }))
+    .sort((a, b) => {
+      const byValue = a.resolvedValue - b.resolvedValue;
+      if (byValue !== 0) return byValue;
+      return a.originalIndex - b.originalIndex;
+    });
   return (
     <Tabs
       value={value}
@@ -102,13 +109,11 @@ export const PortalTabBar: React.FC<PortalTabBarProps> = ({
           : { height: 3, backgroundColor: b.primary, borderRadius: '3px 3px 0 0' },
       }}
     >
-      {tabs.map((t, i) => (
+      {orderedTabs.map(({ tab: t, resolvedValue }, i) => (
         <Tab
           key={i}
-          value={t.value ?? i}
+          value={resolvedValue}
           label={t.label}
-          icon={t.icon as React.ReactElement | undefined}
-          iconPosition="start"
           disabled={t.disabled}
         />
       ))}

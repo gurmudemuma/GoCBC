@@ -116,7 +116,7 @@ type VariantProps = PortalButtonProps & {
   baseSx: object;
 };
 
-const PortalButtonBase: React.FC<VariantProps> = ({
+const PortalButtonBase = React.forwardRef<HTMLButtonElement, VariantProps>(({
   brand: _brand,
   loading: externalLoading,
   loadingLabel,
@@ -131,13 +131,14 @@ const PortalButtonBase: React.FC<VariantProps> = ({
   color,
   baseSx,
   ...props
-}) => {
+}, ref) => {
   const { pending, elapsed, handleClick } = useButtonPending(externalLoading, onClick);
   const label = pending && loadingLabel ? loadingLabel : children;
   const hint = ledgerWrite ? LEDGER_HINT : undefined;
 
   return (
     <Button
+      ref={ref}
       variant={variant}
       color={color}
       {...props}
@@ -157,12 +158,15 @@ const PortalButtonBase: React.FC<VariantProps> = ({
       ) : null}
     </Button>
   );
-};
+});
 
-export const PrimaryButton: React.FC<PortalButtonProps> = ({ brand, sx, ...props }) => {
+PortalButtonBase.displayName = 'PortalButtonBase';
+
+export const PrimaryButton = React.forwardRef<HTMLButtonElement, PortalButtonProps>(({ brand, sx, ...props }, ref) => {
   const b = getPortalBrand(brand);
   return (
     <PortalButtonBase
+      ref={ref}
       brand={brand}
       variant="contained"
       baseSx={{
@@ -175,12 +179,15 @@ export const PrimaryButton: React.FC<PortalButtonProps> = ({ brand, sx, ...props
       {...props}
     />
   );
-};
+});
 
-export const SecondaryButton: React.FC<PortalButtonProps> = ({ brand, sx, ...props }) => {
+PrimaryButton.displayName = 'PrimaryButton';
+
+export const SecondaryButton = React.forwardRef<HTMLButtonElement, PortalButtonProps>(({ brand, sx, ...props }, ref) => {
   const b = getPortalBrand(brand);
   return (
     <PortalButtonBase
+      ref={ref}
       brand={brand}
       variant="outlined"
       baseSx={{
@@ -194,10 +201,13 @@ export const SecondaryButton: React.FC<PortalButtonProps> = ({ brand, sx, ...pro
       {...props}
     />
   );
-};
+});
 
-export const DangerButton: React.FC<PortalButtonProps> = ({ brand, sx, ...props }) => (
+SecondaryButton.displayName = 'SecondaryButton';
+
+export const DangerButton = React.forwardRef<HTMLButtonElement, PortalButtonProps>(({ brand, sx, ...props }, ref) => (
   <PortalButtonBase
+    ref={ref}
     brand={brand}
     variant="contained"
     color="error"
@@ -205,14 +215,19 @@ export const DangerButton: React.FC<PortalButtonProps> = ({ brand, sx, ...props 
     sx={sx}
     {...props}
   />
-);
+));
 
-export const GhostButton: React.FC<PortalButtonProps> = ({ brand, sx, ...props }) => (
+DangerButton.displayName = 'DangerButton';
+
+export const GhostButton = React.forwardRef<HTMLButtonElement, PortalButtonProps>(({ brand, sx, ...props }, ref) => (
   <PortalButtonBase
+    ref={ref}
     brand={brand}
     variant="text"
     baseSx={{ textTransform: 'none', fontWeight: 600 }}
     sx={sx}
     {...props}
   />
-);
+));
+
+GhostButton.displayName = 'GhostButton';

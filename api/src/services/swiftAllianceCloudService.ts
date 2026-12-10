@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import jwt from 'jsonwebtoken';
 import { DatabaseService } from './databaseService';
+import { isStrictWorkflowMode } from '../utils/runtimeProfile';
 
 export type SwiftTransportMode = 'manual' | 'mock' | 'alliance-cloud';
 export type SwiftEnvironment = 'pilot' | 'live';
@@ -171,6 +172,7 @@ export function getSwiftTransportConfiguration(): SwiftAllianceConfiguration {
   const mode = getMode();
   const mockEnabled = process.env.SWIFT_MOCK_SEND_ENABLED === 'true';
   const mockProductionEnabled = process.env.SWIFT_ALLOW_MOCK_IN_PRODUCTION === 'true';
+  const strictWorkflowMode = isStrictWorkflowMode();
   return {
     mode,
     environment: settings.environment,
@@ -179,14 +181,14 @@ export function getSwiftTransportConfiguration(): SwiftAllianceConfiguration {
     configured: mode === 'alliance-cloud'
       ? settings.configured
       : mode === 'mock'
-        ? mockEnabled && (process.env.NODE_ENV !== 'production' || mockProductionEnabled)
+        ? mockEnabled && (!strictWorkflowMode || mockProductionEnabled)
         : true,
     missingSettings: mode === 'alliance-cloud'
       ? settings.missingSettings
       : mode === 'mock'
         ? [
             ...(!mockEnabled ? ['SWIFT_MOCK_SEND_ENABLED=true'] : []),
-            ...(process.env.NODE_ENV === 'production' && !mockProductionEnabled ? ['SWIFT_ALLOW_MOCK_IN_PRODUCTION=true'] : []),
+            ...(strictWorkflowMode && !mockProductionEnabled ? ['SWIFT_ALLOW_MOCK_IN_PRODUCTION=true'] : []),
           ]
         : [],
     liveTransmissionEnabled: settings.liveTransmissionEnabled,

@@ -7,7 +7,7 @@ import {
   Dialog, DialogTitle, DialogContent, DialogActions, Chip, Divider,
   Alert, Tabs, Tab, FormControl, InputLabel, Select, MenuItem,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  Paper, Tooltip, IconButton, LinearProgress, Snackbar,
+  Paper, Tooltip, IconButton, LinearProgress, Snackbar, TablePagination,
 } from '@mui/material';
 import {
   Add, Warehouse, Assignment, CheckCircle, LocalShipping,
@@ -17,6 +17,7 @@ import {
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, BarChart, Bar } from 'recharts';
 import api, { formatDate, formatCurrency } from '@/utils/api';
+import { normalizeRole, roleMatches } from '@/utils/roleNormalization';
 import { ModernCard, AnimatedButton, DashboardKPI, ThemeToggle } from '@/components/modern';
 import {
   PortalShell, PortalTabBar, PortalTabPanel, PortalKpiCard, PortalCard,
@@ -134,6 +135,24 @@ const ECXPortal: React.FC = () => {
   interface MarketPrice { grade: string; pricePerKg: number; currency?: string; description?: string; }
   interface GradingStandard { grade: string; category?: string; defectCount: string; cupscore: string; moistureContent: string; description?: string; }
   interface ActiveContract { contractId: string; buyerName?: string; status?: string; totalValue?: number; pricePerKg?: number; }
+  interface LotIntakeRequest {
+    lcId: string;
+    lcNumber?: string;
+    contractId: string;
+    exporterId: string;
+    exporterName?: string;
+    buyerName?: string;
+    buyerCountry?: string;
+    paymentMethod?: string;
+    amount?: number | null;
+    currency?: string;
+    lcStatus: string;
+    requestDate?: string;
+    issueDate?: string;
+    expiryDate?: string;
+    lotCount: number;
+    intakeStatus: 'PENDING_INTAKE' | 'IN_PROGRESS';
+  }
   const contractIdOf = (c: any): string => String(c?.contractId || c?.ContractID || c?.contract_id || '');
   const contractLabelOf = (c: any): string => {
     const id = contractIdOf(c);
@@ -157,6 +176,12 @@ const ECXPortal: React.FC = () => {
   const [gradingSampleSize, setGradingSampleSize] = useState<string>('');
   const [gradingLoading, setGradingLoading] = useState(false);
   const [gradingError, setGradingError] = useState<string | null>(null);
+  const [lotIntakeRequests, setLotIntakeRequests] = useState<LotIntakeRequest[]>([]);
+  const [intakePage, setIntakePage] = useState(0);
+  const [intakeRowsPerPage, setIntakeRowsPerPage] = useState(10);
+  const [lotsPage, setLotsPage] = useState(0);
+  const [lotsRowsPerPage, setLotsRowsPerPage] = useState(10);
+  const [selectedIntakeRequest, setSelectedIntakeRequest] = useState<LotIntakeRequest | null>(null);
 
   const loadMarketData = async () => {
     setMarketLoading(true); setMarketError(null);
@@ -245,24 +270,51 @@ const ECXPortal: React.FC = () => {
     err?.response?.data?.error?.message || err?.response?.data?.message || err?.message || 'Request failed';
   const getApiErrorCode = (err: any): string | undefined => err?.response?.data?.error?.code;
 
-  useEffect(() => { if (tabValue === 1) loadMarketData(); if (tabValue === 2) loadGradingStandards(); }, [tabValue]);
+  useEffect(() => {
+    if (tabValue === 2) loadMarketData();
+    if (tabValue === 4) loadGradingStandards();
+  }, [tabValue]);
 
   useEffect(() => { loadData(); }, []);
+
+  const loadLotIntakeRequests = async () => {
+    try {
+      const res = await api.get('/ecx/lot-intake-requests');
+      if (res.data?.success) {
+        setLotIntakeRequests(Array.isArray(res.data.data) ? res.data.data : []);
+      } else {
+        setLotIntakeRequests([]);
+      }
+    } catch {
+      setLotIntakeRequests([]);
+    }
+  };
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const res = await api.get('/ecx/lots');
-      if (res.data?.success) {
-        setLots(res.data.data || []);
-        setAllLots(res.data.data || []);
+      const [lotsRes, intakeRes] = await Promise.allSettled([
+        api.get('/ecx/lots'),
+        api.get('/ecx/lot-intake-requests'),
+      ]);
+
+      if (lotsRes.status === 'fulfilled' && lotsRes.value.data?.success) {
+        setLots(lotsRes.value.data.data || []);
+        setAllLots(lotsRes.value.data.data || []);
       } else {
         setLots([]);
         setAllLots([]);
       }
+
+      if (intakeRes.status === 'fulfilled' && intakeRes.value.data?.success) {
+        setLotIntakeRequests(Array.isArray(intakeRes.value.data.data) ? intakeRes.value.data.data : []);
+      } else {
+        setLotIntakeRequests([]);
+      }
     } catch {
       setLots([]);
       setAllLots([]);
+      setLotIntakeRequests([]);
     } finally {
       setLoading(false);
     }
@@ -284,6 +336,39 @@ const ECXPortal: React.FC = () => {
     const seq = String(Math.floor(Math.random() * 9000) + 1000);
     return `ECX-${code}-${year}-${seq}`;
   };
+
+  const openIntakeForRequest = (row: LotIntakeRequest) => {
+    setPendingIntakeLotNumber('');
+    setSelectedIntakeRequest(row);
+    setIntakeForm((prev) => ({
+      ...prev,
+      exporterId: row.exporterId || prev.exporterId,
+      exporterName: row.exporterName || prev.exporterName,
+    }));
+    setIntakeOpen(true);
+  };
+
+  const maxIntakePage = Math.max(0, Math.ceil(lotIntakeRequests.length / intakeRowsPerPage) - 1);
+  const safeIntakePage = Math.min(intakePage, maxIntakePage);
+  const maxLotsPage = Math.max(0, Math.ceil(lots.length / lotsRowsPerPage) - 1);
+  const safeLotsPage = Math.min(lotsPage, maxLotsPage);
+
+  const paginatedLotIntakeRequests = lotIntakeRequests.slice(
+    safeIntakePage * intakeRowsPerPage,
+    safeIntakePage * intakeRowsPerPage + intakeRowsPerPage
+  );
+  const paginatedLots = lots.slice(
+    safeLotsPage * lotsRowsPerPage,
+    safeLotsPage * lotsRowsPerPage + lotsRowsPerPage
+  );
+
+  useEffect(() => {
+    if (intakePage > maxIntakePage) setIntakePage(maxIntakePage);
+  }, [lotIntakeRequests.length, intakeRowsPerPage, intakePage]);
+
+  useEffect(() => {
+    if (lotsPage > maxLotsPage) setLotsPage(maxLotsPage);
+  }, [lots.length, lotsRowsPerPage, lotsPage]);
 
   // Handle KPI filter for sub-tabs
   const handleKPIFilter = (filterKey: string, kpiTitle: string) => {
@@ -323,6 +408,7 @@ const ECXPortal: React.FC = () => {
         ecxLotNumber, ...intakeForm,
         quantity: qty,
         bags: Number.isFinite(bagsNum) ? bagsNum : Math.ceil(qty / 60),
+        contractId: selectedIntakeRequest?.contractId || undefined,
         // Leg2 #13: the old payload also sent status + warehouseReceiptDate,
         // which POST /ecx/lots never reads — dropped instead of silently
         // discarded. Status is set server-side (WAREHOUSED) and the
@@ -333,6 +419,7 @@ const ECXPortal: React.FC = () => {
         showSuccess('Warehouse Receipt Issued', `Lot ${ecxLotNumber} received at ${intakeForm.warehouseId}`, 'Next: ECX grader will inspect and assign grade within 2 working days.', extractTxId(res));
         setIntakeOpen(false);
         setPendingIntakeLotNumber('');
+        setSelectedIntakeRequest(null);
         setIntakeForm({ exporterId: '', exporterName: '', warehouseId: 'WH-ADDIS-01', origin: '', subRegion: '', quantity: '', bags: '', processingMethod: '', harvestSeason: '2025/2026' });
         loadData();
       } else if (res.data?.error?.code === 'CHAINCODE_UPGRADING') {
@@ -498,23 +585,25 @@ const ECXPortal: React.FC = () => {
   // Define role-based tab access for ECX
   const getRoleBasedTabs = () => {
     const userRole = user?.role || '';
-    const isSuperAdmin = userRole === 'ADMIN';
+    const normalizedUserRole = normalizeRole(userRole);
+    const isSuperAdmin = normalizedUserRole === 'ADMIN';
     
     const allTabs = [
       // Role Segregation:
       // - ECX_OPERATOR: Operational processing
       // - ECX_APPROVER: Full supervisory access
-      { index: 0, label: `Coffee Lots`, icon: <Coffee sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_APPROVER', 'ADMIN', 'ECX_OPERATOR'] },
-      { index: 1, label: 'Market Prices', icon: <TrendingUp sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_APPROVER', 'ADMIN', 'ECX_OPERATOR'] },
-      { index: 2, label: 'Grading Standards', icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_APPROVER', 'ADMIN', 'ECX_OPERATOR'] },
-      { index: 4, label: 'Service Charges', icon: <AttachMoney sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_APPROVER', 'ECX_ADMIN', 'ADMIN'] },
+      { index: 0, label: 'Lot Intake', icon: <Warehouse sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_ADMIN', 'ECX_APPROVER', 'ADMIN', 'ECX_OPERATOR'] },
+      { index: 1, label: `Coffee Lots`, icon: <Coffee sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_ADMIN', 'ECX_APPROVER', 'ADMIN', 'ECX_OPERATOR'] },
+      { index: 2, label: 'Grading Standards', icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_ADMIN', 'ECX_APPROVER', 'ADMIN', 'ECX_OPERATOR'] },
+      { index: 11, label: 'Market Prices', icon: <TrendingUp sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_ADMIN', 'ECX_APPROVER', 'ADMIN', 'ECX_OPERATOR'] },
+      { index: 12, label: 'Service Charges', icon: <AttachMoney sx={{ fontSize: 20 }} />, roles: ['ECX', 'ECX_APPROVER', 'ECX_ADMIN', 'ADMIN'] },
       // User Management used to be tab 3 here. It moved to the account
       // menu (Settings → User Management, /settings?section=users); the
       // ?tab= redirect below keeps old deep-links working.
     ];
     
     if (isSuperAdmin) return allTabs;
-    return allTabs.filter(tab => tab.roles.includes(userRole));
+    return allTabs.filter((tab) => roleMatches(normalizedUserRole, tab.roles));
   };
   
   const visibleTabs = getRoleBasedTabs();
@@ -528,7 +617,10 @@ const ECXPortal: React.FC = () => {
   // ?tab=<index> deep-link from global search results. Old links to the
   // moved User Management tab (3) redirect to Settings.
   useTabFromQuery(setTabValue, visibleTabs.map((tab) => tab.index), {
+    2: '/portals/ecx?tab=11',
     3: '/settings?section=users',
+    4: '/portals/ecx?tab=2',
+    5: '/portals/ecx?tab=12',
   }, 'ecx');
 
   const stats = {
@@ -553,16 +645,16 @@ const ECXPortal: React.FC = () => {
       {/* Dynamic KPI Cards - Compact design like Shipping Portal */}
       <Grid container spacing={2} sx={{ mb: 3 }}>
         {(() => {
-          const kpis: { icon: React.ReactElement; label: string; value: string | number; color: string; filterKey?: string }[] = tabValue === 0 ? [
-            // Tab 0: Lot Management - Show lot status breakdown
+          const kpis: { icon: React.ReactElement; label: string; value: string | number; color: string; filterKey?: string }[] = tabValue === 0 || tabValue === 1 ? [
+            // Tab 0/1: Intake + Lots management status breakdown
             { icon: <Coffee />, label: 'Total Lots', value: allLots.length, color: BRAND_COLOR, filterKey: 'ALL_LOTS' },
             { icon: <Warehouse />, label: 'Warehoused', value: allLots.filter(l => l.status === 'WAREHOUSED').length, color: '#ff9800', filterKey: 'WAREHOUSED' },
             { icon: <CheckCircle />, label: 'Graded', value: allLots.filter(l => l.status === 'GRADED').length, color: '#4caf50', filterKey: 'GRADED' },
             { icon: <Assignment />, label: 'Assigned', value: allLots.filter(l => l.status === 'ASSIGNED').length, color: '#7b1fa2', filterKey: 'ASSIGNED' },
             { icon: <LocalShipping />, label: 'Released', value: allLots.filter(l => l.status === 'RELEASED').length, color: '#2196f3', filterKey: 'RELEASED' },
             { icon: <Cancel />, label: 'Rejected', value: allLots.filter(l => l.status === 'REJECTED').length, color: '#f44336', filterKey: 'REJECTED' },
-          ] : tabValue === 1 ? [
-            // Tab 1: Market Prices — derived from GET /ecx/market, never
+          ] : tabValue === 11 ? [
+            // Tab 11: Market Prices — derived from GET /ecx/market, never
             // hardcoded. No endpoint supplies traded-today volume, so
             // those fictitious KPIs are replaced by real derived values.
             { icon: <TrendingUp />, label: 'Market Status', value: marketStatus || '—', color: '#4caf50' },
@@ -608,16 +700,119 @@ const ECXPortal: React.FC = () => {
           onChange={(_, v) => setTabValue(v)}
           tabs={visibleTabs.map((tab) => ({
             value: tab.index,
-            label: tab.index === 0 ? `${tab.label} (${allLots.length})` : tab.label,
+            label: tab.index === 1 ? `${tab.label} (${allLots.length})` : tab.label,
             icon: tab.icon,
           }))}
         />
 
-        {/* Tab 0: Lots table */}
+        {/* Tab 0: Lot Intake */}
         <PortalTabPanel value={tabValue} index={0}>
+          <Alert severity="info" sx={{ mb: 2 }}>
+            Start the ECX lot workflow here. Register warehouse intake first, then continue in <strong>Coffee Lots</strong> for grading, contract assignment, and release.
+          </Alert>
+          <PortalCard brand="ECX" title="Forex-Allocated Intake Requests" sx={{ mb: 2 }}>
+            {lotIntakeRequests.length === 0 ? (
+              <Alert severity="info" sx={{ mb: 0 }}>
+                No `FOREX_ALLOCATED` requests are currently waiting for ECX intake.
+              </Alert>
+            ) : (
+              <>
+                <Alert severity="success" sx={{ mb: 2 }}>
+                  `FOREX_ALLOCATED` requests loaded: <strong>{lotIntakeRequests.length}</strong>. Pending first intake: <strong>{lotIntakeRequests.filter(r => r.intakeStatus === 'PENDING_INTAKE').length}</strong>.
+                </Alert>
+                <TableContainer component={Paper} variant="outlined">
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow sx={{ bgcolor: 'grey.50' }}>
+                        <TableCell><strong>Contract</strong></TableCell>
+                        <TableCell><strong>LC #</strong></TableCell>
+                        <TableCell><strong>Exporter</strong></TableCell>
+                        <TableCell><strong>Buyer</strong></TableCell>
+                        <TableCell><strong>LC Status</strong></TableCell>
+                        <TableCell><strong>Allocated Amount</strong></TableCell>
+                        <TableCell><strong>Existing Lots</strong></TableCell>
+                        <TableCell><strong>Intake Status</strong></TableCell>
+                        <TableCell><strong>Action</strong></TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {paginatedLotIntakeRequests.map((row) => (
+                        <TableRow key={row.lcId} hover>
+                          <TableCell sx={{ fontFamily: 'monospace', fontSize: 12 }}>{row.contractId}</TableCell>
+                          <TableCell sx={{ fontFamily: 'monospace', fontSize: 12 }}>{row.lcNumber || row.lcId}</TableCell>
+                          <TableCell>{row.exporterName ? `${row.exporterName} (${row.exporterId})` : row.exporterId}</TableCell>
+                          <TableCell>{row.buyerName || '—'}{row.buyerCountry ? ` (${row.buyerCountry})` : ''}</TableCell>
+                          <TableCell>
+                            <Chip
+                              size="small"
+                              color={String(row.lcStatus || '').toUpperCase() === 'FOREX_ALLOCATED' ? 'success' : 'default'}
+                              label={row.lcStatus || '—'}
+                            />
+                          </TableCell>
+                          <TableCell>{row.amount != null ? `${row.currency || 'USD'} ${Number(row.amount).toLocaleString()}` : '—'}</TableCell>
+                          <TableCell>{row.lotCount}</TableCell>
+                          <TableCell>
+                            <Chip
+                              size="small"
+                              color={row.intakeStatus === 'PENDING_INTAKE' ? 'warning' : 'success'}
+                              label={row.intakeStatus === 'PENDING_INTAKE' ? 'Pending intake' : 'Intake in progress'}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            {row.intakeStatus === 'PENDING_INTAKE' ? (
+                              <Button
+                                size="small"
+                                variant="contained"
+                                color="warning"
+                                onClick={() => openIntakeForRequest(row)}
+                              >
+                                Register Intake
+                              </Button>
+                            ) : (
+                              <Chip size="small" color="success" label="Registered" />
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+                <TablePagination
+                  component="div"
+                  count={lotIntakeRequests.length}
+                  page={safeIntakePage}
+                  onPageChange={(_, newPage) => setIntakePage(newPage)}
+                  rowsPerPage={intakeRowsPerPage}
+                  onRowsPerPageChange={(event) => {
+                    setIntakeRowsPerPage(parseInt(event.target.value, 10));
+                    setIntakePage(0);
+                  }}
+                  rowsPerPageOptions={[5, 10, 25, 50]}
+                />
+              </>
+            )}
+          </PortalCard>
+          <Box display="flex" justifyContent="flex-end" gap={1} sx={{ mb: 2 }}>
+            <Button variant="outlined" startIcon={<Refresh />} onClick={loadLotIntakeRequests}>Refresh Requests</Button>
+          </Box>
+          <PortalCard brand="ECX" title="Intake Queue Snapshot" sx={{ mt: 1 }}>
+            <Typography variant="body2" color="text.secondary">
+              Warehoused lots awaiting grading: <strong>{allLots.filter(l => l.status === 'WAREHOUSED').length}</strong>
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+              Total lots in ECX workflow: <strong>{allLots.length}</strong>
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+              Pending `FOREX_ALLOCATED` intakes: <strong>{lotIntakeRequests.filter(r => r.intakeStatus === 'PENDING_INTAKE').length}</strong>
+            </Typography>
+          </PortalCard>
+        </PortalTabPanel>
+
+        {/* Tab 1: Lots table */}
+        <PortalTabPanel value={tabValue} index={1}>
           <Box display="flex" justifyContent="flex-end" gap={1} sx={{ mb: 2 }}>
             <Button variant="outlined" startIcon={<Refresh />} onClick={loadData}>Refresh</Button>
-            <PrimaryButton brand="ECX" startIcon={<Add />} onClick={() => setIntakeOpen(true)}>Register Intake</PrimaryButton>
+            <PrimaryButton brand="ECX" startIcon={<Add />} onClick={() => { setSelectedIntakeRequest(null); setIntakeOpen(true); }}>Register Intake</PrimaryButton>
           </Box>
           {lots.length === 0 && !loading && (
             <Alert severity="info">No lots registered yet. Use &quot;Register Intake&quot; when an exporter delivers coffee to an ECX warehouse. Each new lot progresses through intake, grading, contract assignment, and release.</Alert>
@@ -640,7 +835,7 @@ const ECXPortal: React.FC = () => {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {lots.map(lot => (
+                {paginatedLots.map(lot => (
                   <TableRow key={lot.lotId} hover>
                     <TableCell sx={{ fontFamily: 'monospace', fontSize: 12 }}>{lot.ecxLotNumber}</TableCell>
                     <TableCell>{lot.exporterId}</TableCell>
@@ -680,12 +875,24 @@ const ECXPortal: React.FC = () => {
               </TableBody>
             </Table>
           </TableContainer>
+          <TablePagination
+            component="div"
+            count={lots.length}
+            page={safeLotsPage}
+            onPageChange={(_, newPage) => setLotsPage(newPage)}
+            rowsPerPage={lotsRowsPerPage}
+            onRowsPerPageChange={(event) => {
+              setLotsRowsPerPage(parseInt(event.target.value, 10));
+              setLotsPage(0);
+            }}
+            rowsPerPageOptions={[5, 10, 25, 50]}
+          />
           {loading && <LinearProgress sx={{ mt: 1 }} />}
         </PortalTabPanel>
 
 
-        {/* Tab 1: Market Prices — live from GET /ecx/market (+ trends) */}
-        <PortalTabPanel value={tabValue} index={1}>
+        {/* Tab 11: Market Prices — live from GET /ecx/market (+ trends) */}
+        <PortalTabPanel value={tabValue} index={11}>
           <Box display="flex" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
             <Typography variant="h6" gutterBottom sx={{ mb: 0 }}>ECX Coffee Prices (USD/kg){marketStatus ? ` — Market ${marketStatus}` : ''}</Typography>
             <Button variant="outlined" size="small" startIcon={<Refresh />} onClick={loadMarketData}>Refresh</Button>
@@ -779,7 +986,7 @@ const ECXPortal: React.FC = () => {
             Source: GET /ecx/grading-standards (ECX Grading Manual 2024). Chaincode: moisture above 12% rejects the lot for every grade — there is no grade with a 13% limit.
           </Typography>
         </PortalTabPanel>
-        <PortalTabPanel value={tabValue} index={4}>
+        <PortalTabPanel value={tabValue} index={12}>
           <ServiceChargesPanel portal="ECX" />
         </PortalTabPanel>
       </PortalCard>

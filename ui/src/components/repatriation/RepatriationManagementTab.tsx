@@ -22,6 +22,7 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  Menu,
 } from '@mui/material';
 import { GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
 import {
@@ -31,7 +32,6 @@ import {
   AttachMoney,
   TrendingUp,
   Assessment,
-  FileDownload,
   FilterList,
   Refresh,
   Schedule,
@@ -136,6 +136,7 @@ const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ r
   const [waiverDialogOpen, setWaiverDialogOpen] = useState(false);
   const [waiverForm, setWaiverForm] = useState({ repatriationId: '', approved: true, reason: '' });
   const [actionBusy, setActionBusy] = useState(false);
+  const [actionsAnchorEl, setActionsAnchorEl] = useState<null | HTMLElement>(null);
   
   // Pagination
   const [page, setPage] = useState(0);
@@ -381,6 +382,14 @@ const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ r
     showSuccess('Success', 'Export downloaded');
   };
 
+  const openActionsMenu = (event: React.MouseEvent<HTMLElement>) => {
+    setActionsAnchorEl(event.currentTarget);
+  };
+
+  const closeActionsMenu = () => {
+    setActionsAnchorEl(null);
+  };
+
   // Status chip renderer
   const getStatusChip = (status: string) => {
     const statusConfig: Record<string, { color: string; label: string; icon: React.ReactNode }> = {
@@ -554,8 +563,8 @@ const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ r
   return (
     <Box sx={{ p: 3 }}>
       {/* Filters and Actions */}
-      <Card sx={{ mb: 3 }}>
-        <CardContent>
+      <Card sx={{ mb: 2 }}>
+        <CardContent sx={{ pb: '12px !important' }}>
           <Grid container spacing={2} alignItems="center">
             <Grid item xs={12} sm={6} md={3}>
               <TextField
@@ -615,62 +624,70 @@ const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ r
                 InputLabelProps={{ shrink: true }}
               />
             </Grid>
-            <Grid item xs={12} sm={6} md={1.5}>
-              <Button
-                fullWidth
-                variant="outlined"
-                startIcon={<Refresh />}
-                onClick={fetchRepatriations}
-                sx={{ borderColor: NBE_COLORS.bronze, color: NBE_COLORS.bronze }}
-              >
-                Refresh
-              </Button>
-            </Grid>
-            <Grid item xs={12} sm={6} md={1.5}>
-              <Button
-                fullWidth
-                variant="outlined"
-                startIcon={<FileDownload />}
-                onClick={handleExport}
-                sx={{ borderColor: NBE_COLORS.bronze, color: NBE_COLORS.bronze }}
-              >
-                Export
-              </Button>
+            <Grid item xs={12} md={3}>
+              <Box sx={{ display: 'flex', justifyContent: { xs: 'flex-start', md: 'flex-end' }, gap: 1 }}>
+                <Button
+                  variant="contained"
+                  size="small"
+                  startIcon={<Warning />}
+                  onClick={() => setCompliancePanelOpen(true)}
+                  disabled={repatriations.filter(r => r.status === 'OVERDUE' || r.status === 'NON_COMPLIANT').length === 0}
+                  sx={{ backgroundColor: NBE_COLORS.bronze, '&:hover': { backgroundColor: NBE_COLORS.lightBronze } }}
+                >
+                  Notices ({repatriations.filter(r => r.status === 'OVERDUE' || r.status === 'NON_COMPLIANT').length})
+                </Button>
+                <IconButton
+                  size="small"
+                  onClick={openActionsMenu}
+                  sx={{ border: '1px solid #d3dbe8', borderRadius: 1, bgcolor: '#fff' }}
+                >
+                  <Refresh fontSize="small" />
+                </IconButton>
+                <Menu
+                  anchorEl={actionsAnchorEl}
+                  open={Boolean(actionsAnchorEl)}
+                  onClose={closeActionsMenu}
+                >
+                  <MenuItem onClick={() => { closeActionsMenu(); fetchRepatriations(); }}>
+                    Refresh
+                  </MenuItem>
+                  <MenuItem onClick={() => { closeActionsMenu(); handleExport(); }} disabled={filteredRepatriations.length === 0}>
+                    Export CSV
+                  </MenuItem>
+                </Menu>
+              </Box>
             </Grid>
           </Grid>
         </CardContent>
       </Card>
 
-      {/* Compliance Panel opener — the panel was rendered but
-          compliancePanelOpen was never set to true anywhere, so sending
-          compliance notices to overdue exporters was unreachable. */}
-      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 2 }}>
-        <Button
-          variant="contained"
-          startIcon={<Warning />}
-          onClick={() => setCompliancePanelOpen(true)}
-          disabled={repatriations.filter(r => r.status === 'OVERDUE' || r.status === 'NON_COMPLIANT').length === 0}
-          sx={{ backgroundColor: NBE_COLORS.bronze, '&:hover': { backgroundColor: NBE_COLORS.lightBronze } }}
-        >
-          Compliance Notices ({repatriations.filter(r => r.status === 'OVERDUE' || r.status === 'NON_COMPLIANT').length} overdue)
-        </Button>
-      </Box>
-
       {/* Data Grid */}
-      <PortalDataGrid brand="NBE"
-          rows={filteredRepatriations}
-          columns={columns}
-          getRowId={(row) => row.repatriationId}
-          loading={loading}
-          autoHeight
-          paginationModel={{ page, pageSize }}
-          onPaginationModelChange={(model) => {
-            setPage(model.page);
-            setPageSize(model.pageSize);
-          }}
-          pageSizeOptions={[5, 10, 25, 50]}
-          disableRowSelectionOnClick
-        />
+      {filteredRepatriations.length === 0 && !loading ? (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          No repatriation records found for the current filters.
+        </Alert>
+      ) : (
+        <PortalDataGrid brand="NBE"
+            rows={filteredRepatriations}
+            columns={columns}
+            getRowId={(row) => row.repatriationId}
+            loading={loading}
+            autoHeight
+            paginationModel={{ page, pageSize }}
+            onPaginationModelChange={(model) => {
+              setPage(model.page);
+              setPageSize(model.pageSize);
+            }}
+            pageSizeOptions={[5, 10, 25]}
+            disableRowSelectionOnClick
+            rowHeight={50}
+            columnHeaderHeight={46}
+            sx={{
+              '& .MuiDataGrid-cell': { fontSize: '0.85rem' },
+              '& .MuiDataGrid-columnHeaderTitle': { fontSize: '0.78rem', fontWeight: 700 },
+            }}
+          />
+      )}
 
       {/* Details Dialog */}
       {selectedRepatriation && (

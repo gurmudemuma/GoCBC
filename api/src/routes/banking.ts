@@ -553,7 +553,9 @@ router.get('/lc/:lcID/document-checklist', authMiddleware, async (req, res) => {
  */
 router.post('/lc/:lcID/approve',
   authMiddleware,
-  requireRole(['BANK_CHECKER', 'BANK_APPROVER']),
+  // Segregation of duties: checker (or bank admin override) reviews and
+  // approves LC requests; approver performs final issuance.
+  requireRole(['BANK_CHECKER', 'BANK_ADMIN']),
   [
     param('lcID').notEmpty().withMessage('LC ID is required'),
   ],
@@ -948,7 +950,9 @@ router.post('/lc/:lcID/approve',
  */
 router.post('/lc/:lcID/reject',
   authMiddleware,
-  requireRole(['BANK_CHECKER', 'BANK_APPROVER']),
+  // Segregation of duties: checker (or bank admin override) rejects
+  // incomplete LC requests before approver issuance stage.
+  requireRole(['BANK_CHECKER', 'BANK_ADMIN']),
   [
     param('lcID').notEmpty().withMessage('LC ID is required'),
     body('rejectionReason').isString().trim().isLength({ min: 10, max: 500 })
@@ -1414,7 +1418,7 @@ router.post('/lc/issue',
  */
 router.post('/lc/standby/issue',
   authMiddleware,
-  requireRole(['BANK_APPROVER']),
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
   [
     body('standbyLCNumber').notEmpty().withMessage('Standby LC number is required'),
     body('contractId').notEmpty().withMessage('Contract ID is required'),
@@ -1630,7 +1634,7 @@ router.get('/lc/standby/:standbyId',
  */
 router.post('/lc/:lcID/issue',
   authMiddleware,
-  requireRole(['BANK_APPROVER']),
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
   [
     param('lcID').notEmpty().withMessage('LC ID is required'),
     body('terms').notEmpty().withMessage('LC terms are required'),

@@ -334,6 +334,66 @@ router.post('/initiate', authMiddleware, requireRole(['BANKS', 'BANK', 'BANK_ADM
       notes
     } = req.body;
 
+    // Hard duplicate guard: this initiation path is one-per-payment.
+    // Do not let the UI start a second repatriation for the same payment
+    // (or same contract+shipment tuple) even before chaincode evaluates.
+    const existing = await postgresDb.get(
+      `SELECT repatriation_id, status
+       FROM export_proceeds_repatriation
+       WHERE payment_id = $1
+          OR (contract_id = $2 AND shipment_id = $3)
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [paymentId, contractId, shipmentId]
+    );
+    if (existing) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'REPATRIATION_ALREADY_INITIATED',
+          message: `A repatriation record already exists for this payment (${existing.repatriation_id}, status: ${existing.status}).`
+        },
+        timestamp: new Date().toISOString()
+      });
+    }
+
+    // Cross-workflow guard: payment-level repatriation might already be
+    // recorded in the canonical payments flow (NBE confirm/release/convert/
+    // forex-repatriation). Initiation must not reopen that payment.
+    const paymentMirror = await postgresDb.get(
+      `SELECT payment_id, repatriation_amount, repatriation_currency
+       FROM payments
+       WHERE payment_id = $1
+       LIMIT 1`,
+      [paymentId]
+    );
+    if (paymentMirror && Number(paymentMirror.repatriation_amount || 0) > 0) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'PAYMENT_REPATRIATION_ALREADY_RECORDED',
+          message: `Payment ${paymentMirror.payment_id} already has repatriation recorded (${Number(paymentMirror.repatriation_amount).toLocaleString()} ${paymentMirror.repatriation_currency || currency || 'USD'}).`
+        },
+        timestamp: new Date().toISOString()
+      });
+    }
+    // Ledger-truth guard: when PostgreSQL mirrors lag, still enforce the
+    // single-path workflow by reading the canonical payment from Fabric.
+    const ledgerPayment = await fabricService.queryChaincode('ReadPayment', [paymentId]);
+    if (ledgerPayment.success && ledgerPayment.data) {
+      const recordedOnLedger = Number(ledgerPayment.data.repatriationAmount ?? ledgerPayment.data.RepatriationAmount ?? 0) > 0;
+      if (recordedOnLedger) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'PAYMENT_REPATRIATION_ALREADY_RECORDED',
+            message: `Payment ${paymentId} already has repatriation recorded on the ledger and cannot be initiated again.`
+          },
+          timestamp: new Date().toISOString()
+        });
+      }
+    }
+
     logger.info(`[REPATRIATION] 📝 Initiating repatriation: ${repatriationId}`);
 
     // Pinned to BanksMSP: InitiateRepatriation enforces a bank MSP

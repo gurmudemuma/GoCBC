@@ -58,6 +58,7 @@ interface Document {
   mime_type: string;
   file_size: number;
   uploaded_by: string;
+  uploaded_by_name?: string;
   status: string;
   uploaded_at: string;
   signature_count?: number;
@@ -69,6 +70,7 @@ interface Document {
 interface DocumentManagementPanelProps {
   entityType: string; // 'CONTRACT', 'EXPORTER_APPLICATION', 'LC', 'SHIPMENT', etc.
   entityId: string;
+  refreshKey?: number;
   title?: string;
   allowUpload?: boolean;
   allowSign?: boolean;
@@ -83,6 +85,7 @@ interface DocumentManagementPanelProps {
 export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = ({
   entityType,
   entityId,
+  refreshKey = 0,
   title = 'Documents',
   allowUpload = true,
   allowSign = true,
@@ -106,6 +109,17 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
   const [viewingDocument, setViewingDocument] = useState<Document | null>(null);
   const [viewingSignatures, setViewingSignatures] = useState<any[]>([]);
 
+  const getAuthConfig = (headers: Record<string, string> = {}) => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('authToken') : null;
+    return {
+      withCredentials: true,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...headers,
+      },
+    };
+  };
+
   const fetchDocuments = async () => {
     try {
       setLoading(true);
@@ -113,12 +127,9 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
 
       if (typeof window === 'undefined') return; // Skip on server-side
       
-      const token = localStorage.getItem('authToken'); // Fixed: was 'token', should be 'authToken'
       const response = await axios.get(
         `${API_BASE_URL}/documents/entity/${entityType}/${entityId}`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
+        getAuthConfig()
       );
 
       if (response.data.success) {
@@ -146,7 +157,7 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
     if (entityId) {
       fetchDocuments();
     }
-  }, [entityType, entityId]);
+  }, [entityType, entityId, refreshKey]);
 
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     if (event.target.files && event.target.files[0]) {
@@ -171,16 +182,10 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
       formData.append('documentType', documentType || 'OTHER');
       formData.append('fileName', selectedFile.name);
 
-      const token = localStorage.getItem('authToken'); // Fixed: was 'token', should be 'authToken'
       const response = await axios.post(
         `${API_BASE_URL}/documents/upload`,
         formData,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'multipart/form-data',
-          },
-        }
+        getAuthConfig({ 'Content-Type': 'multipart/form-data' })
       );
 
       if (response.data.success) {
@@ -221,16 +226,10 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
       formData.append('documentType', requiredType);
       formData.append('fileName', file.name);
 
-      const token = localStorage.getItem('authToken');
       const response = await axios.post(
         `${API_BASE_URL}/documents/upload`,
         formData,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'multipart/form-data',
-          },
-        }
+        getAuthConfig({ 'Content-Type': 'multipart/form-data' })
       );
 
       if (!response.data.success) {
@@ -254,11 +253,10 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
     try {
       if (typeof window === 'undefined') return; // Skip on server-side
       
-      const token = localStorage.getItem('authToken'); // Fixed: was 'token', should be 'authToken'
       const response = await axios.get(
         `${API_BASE_URL}/documents/${doc.document_id}/download`,
         {
-          headers: { Authorization: `Bearer ${token}` },
+          ...getAuthConfig(),
           responseType: 'blob',
         }
       );
@@ -284,12 +282,9 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
     try {
       if (typeof window === 'undefined') return; // Skip on server-side
       
-      const token = localStorage.getItem('authToken');
       const response = await axios.get(
         `${API_BASE_URL}/documents/${document.document_id}/signatures`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
+        getAuthConfig()
       );
       
       console.log('Signatures response:', response.data); // DEBUG
@@ -493,7 +488,7 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
                     <TableCell>
                       <Chip label={doc.document_type} size="small" variant="outlined" />
                     </TableCell>
-                    <TableCell>{doc.uploaded_by}</TableCell>
+                    <TableCell>{doc.uploaded_by_name || doc.uploaded_by || 'Unknown'}</TableCell>
                     <TableCell>
                       <Typography variant="caption">
                         {new Date(doc.uploaded_at).toLocaleDateString()}
@@ -834,12 +829,9 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
                         try {
                           if (typeof window === 'undefined') return;
                           
-                          const token = localStorage.getItem('authToken');
                           const response = await axios.get(
                             `${API_BASE_URL}/documents/${viewingDocument.document_id}/signatures`,
-                            {
-                              headers: { Authorization: `Bearer ${token}` },
-                            }
+                            getAuthConfig()
                           );
                           if (response.data.success && response.data.data?.signatures) {
                             setViewingSignatures(response.data.data.signatures);

@@ -357,31 +357,120 @@ export class PostDeliveryWorkflowService {
       const shipmentContractID = String(shipment.contractId || shipment.ContractID || '').trim();
       const shipmentExporterID = String(shipment.exporterId || shipment.ExporterID || '').trim();
       const shipmentValue = Number(shipment.valueUsd ?? shipment.valueUSD ?? shipment.ValueUSD ?? 0);
+      const sameId = (left: string, right: string) => left.toUpperCase() === right.toUpperCase();
       if (!shipmentContractID || !shipmentExporterID || String(shipment.status || shipment.Status || '').toUpperCase() !== 'DELIVERED') {
         logger.warn(`Post-delivery ledger reconciliation found shipment ${canonicalShipmentID} without a delivered, linked contract/exporter; leaving milestones unchanged`);
         return;
       }
 
-      const paymentRead = await this.fabricService.queryChaincode('ReadPayment', [paymentID]);
-      if (!paymentRead.success || !paymentRead.data) {
-        logger.warn(`Post-delivery ledger reconciliation could not read payment ${paymentID}: ${paymentRead.error || 'empty response'}`);
+      const isStrictMatch = (candidate: any, candidateReadId: string): boolean => {
+        const candidateContractID = String(candidate?.contractId || candidate?.ContractID || '').trim();
+        const candidateExporterID = String(candidate?.exporterId || candidate?.ExporterID || '').trim();
+        const candidateShipmentID = String(candidate?.shipmentId || candidate?.ShipmentID || '').trim();
+        const candidateLedgerID = String(candidate?.paymentId || candidate?.PaymentID || '').trim();
+        const candidateAmount = Number(candidate?.amount ?? candidate?.Amount ?? 0);
+
+        // Must always match shipment ownership context.
+        if (!sameId(candidateContractID, shipmentContractID) || !sameId(candidateExporterID, shipmentExporterID)) {
+          return false;
+        }
+        if (candidateLedgerID && !sameId(candidateLedgerID, candidateReadId)) {
+          return false;
+        }
+
+        // Preferred: explicit shipment link on ledger must match exactly.
+        if (candidateShipmentID) {
+          return sameId(candidateShipmentID, canonicalShipmentID);
+        }
+
+        // Legacy rows missing ShipmentID are accepted ONLY for canonical
+        // PAY-<shipmentId> key + matching amount when shipment value exists.
+        if (!sameId(candidateReadId, paymentID)) return false;
+        if (shipmentValue > 0) {
+          return Number.isFinite(candidateAmount) && Math.abs(candidateAmount - shipmentValue) <= 0.01;
+        }
+        return true;
+      };
+
+      let payment = null as any;
+      let resolvedPaymentID = paymentID;
+      const candidatePaymentIds = new Set<string>([paymentID]);
+
+      // Include mirrored IDs from Postgres in case this shipment uses a
+      // legacy non-canonical payment key that still points to the same
+      // ledger settlement record.
+      try {
+        const mirroredRows = await this.db.query(
+          `SELECT payment_id
+             FROM payments
+            WHERE shipment_id = $1
+               OR contract_id = $2
+            ORDER BY created_at DESC
+            LIMIT 20`,
+          [canonicalShipmentID, shipmentContractID]
+        );
+        for (const row of mirroredRows.rows || []) {
+          const id = String(row?.payment_id || '').trim();
+          if (id) candidatePaymentIds.add(id);
+        }
+      } catch (mirrorLookupErr: any) {
+        logger.warn(`Post-delivery payment mirror lookup failed for ${canonicalShipmentID}: ${mirrorLookupErr?.message || mirrorLookupErr}`);
+      }
+
+      for (const candidateId of candidatePaymentIds) {
+        const read = await this.fabricService.queryChaincode('ReadPayment', [candidateId]);
+        if (read.success && read.data) {
+          const row = read.data as any;
+          if (isStrictMatch(row, candidateId)) {
+            payment = row;
+            resolvedPaymentID = candidateId;
+            break;
+          }
+        }
+      }
+
+      // Fallback to contract-level ledger query to recover non-canonical
+      // payment IDs that are still linked to this shipment workflow.
+      if (!payment) {
+        try {
+          const byContract = await this.fabricService.getPaymentsByContract(shipmentContractID);
+          const rows = Array.isArray(byContract?.data) ? byContract.data : [];
+          const usable = rows.filter((row: any) => {
+            const pid = String(row?.paymentId || row?.PaymentID || '').trim();
+            if (!pid) return false;
+            return isStrictMatch(row, pid);
+          });
+          if (usable.length > 0) {
+            // Prefer explicit shipment link over inferred ones.
+            const exact = usable.find((row: any) =>
+              String(row?.shipmentId || row?.ShipmentID || '').trim().toUpperCase() === canonicalShipmentID.toUpperCase()
+            );
+            const chosen = exact || usable[0];
+            payment = chosen;
+            resolvedPaymentID = String(chosen?.paymentId || chosen?.PaymentID || paymentID).trim() || paymentID;
+          }
+        } catch (contractLookupErr: any) {
+          logger.warn(`Post-delivery contract payment lookup failed for ${shipmentContractID}: ${contractLookupErr?.message || contractLookupErr}`);
+        }
+      }
+
+      if (!payment) {
+        logger.warn(`Post-delivery ledger reconciliation could not resolve a strict payment match for shipment ${canonicalShipmentID} (expected ${paymentID})`);
         return;
       }
 
-      const payment = paymentRead.data as any;
       const contractID = String(payment.contractId || payment.ContractID || '').trim();
       const exporterID = String(payment.exporterId || payment.ExporterID || '').trim();
       const lcID = String(payment.lcId || payment.LCID || payment.lcID || '').trim();
       const paymentLedgerID = String(payment.paymentId || payment.PaymentID || '').trim();
       const paymentShipmentID = String(payment.shipmentId || payment.ShipmentID || '').trim();
-      const sameId = (left: string, right: string) => left.toUpperCase() === right.toUpperCase();
-      if ((paymentLedgerID && !sameId(paymentLedgerID, paymentID)) ||
+      if ((paymentLedgerID && !sameId(paymentLedgerID, resolvedPaymentID)) ||
           !sameId(contractID, shipmentContractID) || !sameId(exporterID, shipmentExporterID)) {
-        logger.warn(`Post-delivery payment ${paymentID} does not match the ledger shipment's payment ID, contract, or exporter; leaving milestones unchanged`);
+        logger.warn(`Post-delivery payment ${resolvedPaymentID} does not match the ledger shipment's payment ID, contract, or exporter; leaving milestones unchanged`);
         return;
       }
       if (paymentShipmentID && !sameId(paymentShipmentID, canonicalShipmentID)) {
-        logger.warn(`Post-delivery payment ${paymentID} is explicitly linked to shipment ${paymentShipmentID}, not ${canonicalShipmentID}; leaving milestones unchanged`);
+        logger.warn(`Post-delivery payment ${resolvedPaymentID} is explicitly linked to shipment ${paymentShipmentID}, not ${canonicalShipmentID}; leaving milestones unchanged`);
         return;
       }
       const paymentAmount = Number(payment.amount ?? payment.Amount ?? 0);
@@ -392,7 +481,7 @@ export class PostDeliveryWorkflowService {
       // canonical PAY-<shipmentId> key plus contract/exporter details.
       if (!paymentShipmentID && shipmentValue > 0 &&
           (!Number.isFinite(paymentAmount) || Math.abs(paymentAmount - shipmentValue) > 0.01)) {
-        logger.warn(`Post-delivery payment ${paymentID} amount does not match the ledger shipment value; leaving milestones unchanged`);
+        logger.warn(`Post-delivery payment ${resolvedPaymentID} amount does not match the ledger shipment value; leaving milestones unchanged`);
         return;
       }
       if (record.contract_id && !sameId(String(record.contract_id), shipmentContractID) ||
@@ -402,7 +491,7 @@ export class PostDeliveryWorkflowService {
         logger.warn(`Post-delivery tracking identifiers for ${canonicalShipmentID} differ from the ledger shipment; repairing the mirror`);
       }
       if (record.lc_reference && (!lcID || !sameId(String(record.lc_reference), lcID))) {
-        logger.warn(`Post-delivery LC mirror ${record.lc_reference} differs from payment ${paymentID}'s ledger LC ${lcID || '(none)'}; repairing the mirror`);
+        logger.warn(`Post-delivery LC mirror ${record.lc_reference} differs from payment ${resolvedPaymentID}'s ledger LC ${lcID || '(none)'}; repairing the mirror`);
       }
 
       const paymentStatus = String(payment.status || payment.Status || '').toUpperCase();

@@ -58,6 +58,15 @@ export interface AuthenticatedRequest extends Request {
   };
 }
 
+const normalizeRoleToken = (role: string | undefined | null): string =>
+  String(role || '').trim().toUpperCase().replace(/\s+/g, '_');
+
+const rolePermissionAliases: Record<string, string> = {
+  NBE_OFFICER: 'NBE OFFICER',
+  BANK_OFFICER: 'BANK OFFICER',
+  FOREX_OFFICER: 'FOREX OFFICER',
+};
+
 // Role definitions with clear permissions
 export const ROLE_PERMISSIONS = {
   APPLICANT: {
@@ -606,10 +615,11 @@ export const authMiddleware = async (
 
     const decoded = jwt.verify(token, jwtSecret) as any;
     const rawOrg = decoded.organization || decoded.org || '';
-    // Roles can be stored with different casing by seed scripts and
-    // legacy databases (for example "admin"). Normalize at the auth
-    // boundary so all role guards and route-level checks use one form.
-    const role = String(decoded.role || 'EXPORTER').toUpperCase();
+    // Roles can be stored with different casing and separators
+    // (space/underscore). Normalize at the auth boundary so guards and
+    // permission lookups always use one canonical form.
+    const tokenRole = normalizeRoleToken(decoded.role || 'EXPORTER');
+    const role = rolePermissionAliases[tokenRole] || tokenRole;
 
     // Token revocation: a token whose jti is in revoked_tokens (written
     // by /auth/logout and by /auth/refresh rotation) is dead even
@@ -777,7 +787,9 @@ export const requireRole = (...roles: string[]) => {
       });
     }
 
-    const hasRole = roles.includes(req.user.role) || req.user.role === 'ADMIN';
+    const requesterRole = normalizeRoleToken(req.user.role);
+    const acceptedRoles = roles.map((r) => normalizeRoleToken(r));
+    const hasRole = acceptedRoles.includes(requesterRole) || requesterRole === 'ADMIN';
 
     if (!hasRole) {
       logger.warn(`⚠️ Role check failed: ${req.user.username} (${req.user.role}) tried to access ${roles.join(', ')}`);

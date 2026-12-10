@@ -1169,7 +1169,7 @@ router.post('/:paymentID/documents',
  * only path that allows the exporter to correct files and resubmit.
  */
 router.post('/:paymentID/documents/reject',
-  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER', 'BANK_CHECKER']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('reason').isString().trim().isLength({ min: 10, max: 2000 })
@@ -1285,7 +1285,7 @@ router.post('/:paymentID/documents/reject',
 // the actual checklist and reviewer comments here; no LC-only review route is
 // used for the canonical shipment payment.
 router.post('/:paymentID/verify',
-  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER', 'BANK_CHECKER']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('verifiedBy').notEmpty().withMessage('Verified by is required'),
@@ -1487,7 +1487,7 @@ router.post('/:paymentID/swift/confirm',
  *         description: Internal server error
  */
 router.post('/:paymentID/settle',
-  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
+  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER', 'BANK_OFFICER', 'FOREX_OFFICER']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('exchangeRate').isFloat({ gt: 0 }).withMessage('Exchange rate must be greater than 0'),
@@ -1751,7 +1751,7 @@ router.post('/:paymentID/settle',
  *         description: Internal server error
  */
 router.put('/:paymentID/confirm',
-  requireRole(['NBE', 'NBE_ADMIN', 'ADMIN']),
+  requireRole(['NBE', 'NBE_ADMIN', 'NBE_APPROVER', 'NBE_OFFICER', 'ADMIN']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('confirmedBy').notEmpty().withMessage('Confirmed by is required'),
@@ -1874,7 +1874,7 @@ router.put('/:paymentID/confirm',
  */
 router.post('/:paymentID/convert-retention',
   authMiddleware,
-  requireRole(['NBE', 'NBE_ADMIN', 'ADMIN']),
+  requireRole(['NBE', 'NBE_ADMIN', 'NBE_APPROVER', 'NBE_OFFICER', 'ADMIN']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('exchangeRate').isFloat({ gt: 0 }).withMessage('Exchange rate must be greater than 0'),
@@ -1925,7 +1925,7 @@ router.post('/:paymentID/convert-retention',
           timestamp: new Date().toISOString(),
         });
       }
-      if (/already converted/i.test(message) || /cannot have its retention converted|must be CONFIRMED|no settled retention amount|must equal the ledger retention/i.test(message)) {
+      if (/already converted/i.test(message) || /cannot have its retention converted|must be CONFIRMED|must record proceeds release before retention conversion|no settled retention amount|must equal the ledger retention/i.test(message)) {
         return res.status(400).json({
           success: false,
           error: { code: 'INVALID_STATE', message },
@@ -2512,7 +2512,7 @@ router.get('/:paymentID',
  *         description: Internal server error
  */
 router.post('/:paymentID/forex-repatriation',
-  requireRole(['NBE', 'NBE_ADMIN', 'ADMIN']),
+  requireRole(['NBE', 'NBE_ADMIN', 'NBE_APPROVER', 'NBE_OFFICER', 'ADMIN']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('repatriationAmount').isFloat({ gt: 0 }).withMessage('Repatriation amount must be greater than 0'),
@@ -3005,7 +3005,7 @@ router.post('/', authMiddleware, requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPRO
  */
 router.post('/:paymentID/release',
   authMiddleware,
-  requireRole(['NBE', 'NBE_ADMIN', 'ADMIN']),
+  requireRole(['NBE', 'NBE_ADMIN', 'NBE_APPROVER', 'NBE_OFFICER', 'ADMIN']),
   [
     param('paymentID').notEmpty().withMessage('Payment ID is required'),
     body('exporterID').notEmpty().withMessage('Exporter ID is required'),

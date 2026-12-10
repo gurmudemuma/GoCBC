@@ -358,16 +358,14 @@ export class ShipmentService {
 
   /**
    * States from which a bill of lading / shipping document may be
-   * recorded (F3, leg2). Mirrors the chaincode gate in
-   * RecordBillOfLading / RecordShippingDetails / RecordAirwayBill
-   * (main.go): the cargo must be cleared for loading
-   * (CUSTOMS_CLEARED), booked for loading (FREIGHT_BOOKED), or
-   * already loaded (LOADED, re-issue/correction). Every other state
-   * refuses. assertBillOfLadingAllowed verifies the shipment exists
-   * (PG + ledger) and is in one of these states, so the B/L routes
-   * can refuse honestly with 404/400 before invoking the chaincode.
+   * recorded for the enforced workflow order:
+   * CUSTOMS_CLEARED/FREIGHT_BOOKED -> LAND_TRANSPORT -> PORT_ARRIVED ->
+   * CONTAINER_STUFFED -> VESSEL_LOADED -> DEPARTED -> ...
+   *
+   * B/L is therefore allowed only once the shipment has reached vessel
+   * loading (VESSEL_LOADED), with LOADED retained for correction/re-issue.
    */
-  static readonly BILL_OF_LADING_STATES = ['CUSTOMS_CLEARED', 'FREIGHT_BOOKED', 'LOADED'];
+  static readonly BILL_OF_LADING_STATES = ['VESSEL_LOADED', 'LOADED'];
 
   async assertBillOfLadingAllowed(shipmentId: string): Promise<
     | { ok: true; pg: any; ledger: any; status: string }
@@ -389,7 +387,7 @@ export class ShipmentService {
       return {
         ok: false,
         code: 'INVALID_SHIPMENT_STATUS',
-        message: `Cannot record a bill of lading: shipment ${shipmentId} is ${status || 'in an unknown state'}; the shipment must be CUSTOMS_CLEARED, FREIGHT_BOOKED or LOADED`,
+        message: `Cannot record a bill of lading: shipment ${shipmentId} is ${status || 'in an unknown state'}; the shipment must be VESSEL_LOADED (or LOADED for correction)`,
       };
     }
     return { ok: true, pg: exists.pg, ledger: exists.ledger, status };

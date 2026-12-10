@@ -1,5 +1,5 @@
 const REVIEW_QUEUE_ROLES = new Set([
-  'ADMIN', 'BANKS', 'BANK_ADMIN', 'ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER', 'ECX', 'ECX_ADMIN',
+  'ADMIN', 'BANKS', 'BANK_ADMIN', 'ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER', 'ECX', 'ECX_ADMIN', 'ECX_APPROVER',
 ]);
 
 export function canViewServiceChargeReviewQueue(role: string): boolean {
@@ -14,7 +14,7 @@ export function canVerifyServiceChargePayment(role: string, portal: string): boo
     return ['ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER'].includes(normalizedRole);
   }
   if (normalizedPortal === 'ECX') {
-    return ['ECX', 'ECX_ADMIN'].includes(normalizedRole);
+    return ['ECX', 'ECX_ADMIN', 'ECX_APPROVER'].includes(normalizedRole);
   }
   return false;
 }

@@ -1,0 +1,21 @@
+[
+  {
+    "signedPayload": {
+      "version": "2.0",
+      "documentId": "FOREX_LC-CONTRACT1796736276684_REQUEST",
+      "signatureTimestamp": "2026-12-08T14:05:52.639Z",
+      "signerName": "nbe_admin",
+      "signerEmail": "",
+      "organization": "NBEMSP",
+      "reason": "Portal certificate issuance; payloadSha256=4d7729797effc6671688d650f5ec6202ad0d5b7421482ac963103220e8ffe369",
+      "documentHash": "841309075ad7c5ce76f29b79ba10027cd75e5968054b6d22172edd7f5492288e",
+      "certificateFingerprint": "74c0e38164811bc03e216641dbb4ac0594d112903733aecd7539d5602197fe17",
+      "mspId": "NBEMSP",
+      "certificateTrustStatus": "TRUSTED_BY_CONFIGURED_MSP_ROOT",
+      "previousEntryHash": ""
+    },
+    "signature": "MEUCIGvRRST/cI4SWAqahtgOfzWa9mdnuv0WVIybaII6IKFBAiEAp8h4DpN8MuQqvtw5YNwJlUSOBspNyl+D26+R12bz6NM=",
+    "certificatePem": "-----BEGIN CERTIFICATE-----\nMIICHTCCAcSgAwIBAgIQdHBz+sbK2B/K0cn7pWr/0TAKBggqhkjOPQQDAjBrMQsw\nCQYDVQQGEwJVUzETMBEGA1UECBMKQ2FsaWZvcm5pYTEWMBQGA1UEBxMNU2FuIEZy\nYW5jaXNjbzEVMBMGA1UEChMMbmJlLmNlY2JzLmV0MRgwFgYDVQQDEw9jYS5uYmUu\nY2VjYnMuZXQwHhcNMjYxMjA4MDgzNzU4WhcNMzYxMjA1MDgzNzU4WjBJMQswCQYD\nVQQGEwJFVDEVMBMGA1UECgwMbmJlLmNlY2JzLmV0MQ8wDQYDVQQLDAZjbGllbnQx\nEjAQBgNVBAMMCW5iZV9hZG1pbjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABA0V\n2gjS6CxKuj/GmIPeJJUkpcglF7oopXZ5IaA/TfFq/EojiBcPtrYjIb4YqXP0N1vk\nwCAPqDUYU4lxd7vHGkCjbDBqMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeA\nMB0GA1UdDgQWBBS1iCjndHw8P6YGHiJt1sxybqZ1BzArBgNVHSMEJDAigCAMWW1u\n7XV11+KBiavoExwElml3iYfHQIWAjLd/hiGr/jAKBggqhkjOPQQDAgNHADBEAiAX\nWDGK03DHLGmEpWn58PwShy0VRd25mU0LY29DRBjJ2AIgAytt57aS8frq1DGjYZuS\nzb+Jg+KhPX1NDglsc01Trws=\n-----END CERTIFICATE-----\n",
+    "entryHash": "3fa00defc03d1f2906e5eaf20982f20250b10121b2c4471c021ffa00dc65adff"
+  }
+]

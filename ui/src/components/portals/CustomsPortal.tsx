@@ -55,6 +55,7 @@ import { GridColDef } from '@mui/x-data-grid';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import api, { formatDate, formatCurrency, getStatusColor } from '@/utils/api';
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
+import { normalizeRole, roleMatches } from '@/utils/roleNormalization';
 import AuditTrailViewer from './AuditTrailViewer';
 import { useTabFromQuery } from '@/hooks/useTabFromQuery';
 import { usePortalLiveRefresh, type LiveNotificationRow } from '@/utils/useLiveNotifications';
@@ -167,6 +168,117 @@ const CustomsPortal: React.FC = () => {
   const [customsDocuments, setCustomsDocuments] = useState<any[]>([]);
   const [customsDocumentsLoading, setCustomsDocumentsLoading] = useState(false);
   const customsDocumentsRequestRef = useRef(0);
+  const [clearanceDocsGenerating, setClearanceDocsGenerating] = useState(false);
+  const [clearanceDocsRefreshKey, setClearanceDocsRefreshKey] = useState(0);
+  const REQUIRED_CLEARANCE_DOCUMENTS = ['CUSTOMS_DECLARATION', 'DUTY_ASSESSMENT', 'EXPORT_PERMIT'] as const;
+  const getOptionalAuthHeaders = (): Record<string, string> => {
+    const token = localStorage.getItem('authToken');
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  };
+  const hasStoredSession = (): boolean =>
+    Boolean(localStorage.getItem('user') || localStorage.getItem('authToken'));
+  const normalizePhoneToE164 = (value: unknown): string => {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    if (raw.startsWith('+')) return `+${raw.slice(1).replace(/\D/g, '')}`;
+    const digits = raw.replace(/\D/g, '');
+    if (digits.startsWith('251')) return `+${digits}`;
+    if (digits.startsWith('0') && digits.length === 10) return `+251${digits.slice(1)}`;
+    if (digits.length === 9) return `+251${digits}`;
+    return `+${digits}`;
+  };
+  const normalizeDocType = (value: unknown) => String(value || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  const normalizeDeclarationStatus = (value: unknown): CustomsDeclaration['status'] => {
+    const raw = String(value || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+    if (!raw) return 'SUBMITTED';
+
+    // Heuristic mapping first: backend/status sources use mixed vocabularies.
+    if (raw.includes('REVIEW') || raw === 'INSPECTED' || raw === 'COMPLETED' || raw === 'INSPECTION_COMPLETED') {
+      return 'UNDER_REVIEW';
+    }
+    if (raw.includes('INSPECT')) {
+      return raw.includes('COMPLETE') || raw.includes('PASSED') ? 'UNDER_REVIEW' : 'UNDER_INSPECTION';
+    }
+    if (raw.includes('CLEAR') || raw.includes('APPROV')) return 'CLEARED';
+    if (raw.includes('REJECT') || raw.includes('FAIL')) return 'REJECTED';
+    if (raw.includes('SUBMIT') || raw.includes('PENDING') || raw.includes('DRAFT')) return 'SUBMITTED';
+
+    switch (raw) {
+      case 'UNDER_REVIEW':
+        return 'UNDER_REVIEW';
+      case 'UNDER_INSPECTION':
+        return 'UNDER_INSPECTION';
+      case 'CLEARED':
+        return 'CLEARED';
+      case 'REJECTED':
+        return 'REJECTED';
+      case 'SUBMITTED':
+      default:
+        return 'SUBMITTED';
+    }
+  };
+  const getDeclarationStatusRank = (status: unknown): number => {
+    const normalized = normalizeDeclarationStatus(status);
+    const rankByStatus: Record<CustomsDeclaration['status'], number> = {
+      DRAFT: 0,
+      SUBMITTED: 1,
+      UNDER_INSPECTION: 2,
+      UNDER_REVIEW: 3,
+      CLEARED: 4,
+      REJECTED: 4,
+    };
+    return rankByStatus[normalized] ?? 0;
+  };
+  const readSignatureSummary = (payload: any): { isSigned: boolean; signatureCount: number } => {
+    const data = payload?.data || {};
+    // Backend returns snake_case, while some callers historically expected camelCase.
+    const signatureCount = Number(data.signature_count ?? data.signatureCount ?? 0);
+    const isSigned = Boolean(data.is_signed ?? data.isSigned ?? signatureCount > 0);
+    return { isSigned, signatureCount };
+  };
+
+  const fetchClearanceRequiredDocuments = async (shipmentId: string): Promise<any[]> => {
+    const response = await apiFetch(`/documents/entity/CUSTOMS_DECLARATION/${encodeURIComponent(shipmentId)}`, {
+      headers: getOptionalAuthHeaders(),
+    });
+    if (!response.ok) return [];
+    const result = await response.json();
+    const rows = Array.isArray(result?.data) ? result.data : [];
+    return rows.filter((doc: any) =>
+      REQUIRED_CLEARANCE_DOCUMENTS.includes(normalizeDocType(doc.document_type || doc.documentType || doc.type) as any)
+    );
+  };
+
+  const buildGeneratedCustomsDocumentContent = (documentType: string, declaration: CustomsDeclaration) => {
+    const now = new Date().toISOString();
+    const officer = clearanceForm.clearedBy || clearanceAutoData.inspectorName || 'CUSTOMS_APPROVER';
+    const titleMap: Record<string, string> = {
+      CUSTOMS_DECLARATION: 'Customs Declaration Summary',
+      DUTY_ASSESSMENT: 'Duty Assessment Sheet',
+      EXPORT_PERMIT: 'Export Permit Clearance Attachment',
+    };
+    return [
+      `CECBS - ${titleMap[documentType] || documentType}`,
+      `Generated At: ${now}`,
+      `Declaration ID: ${declaration.declarationId}`,
+      `Shipment ID: ${declaration.shipmentId}`,
+      `Exporter ID: ${declaration.exporterId}`,
+      `Destination: ${declaration.destination}`,
+      `Quantity (kg): ${declaration.quantity}`,
+      `Value (${declaration.currency || 'USD'}): ${declaration.value}`,
+      `HS Code: ${declaration.hsCode}`,
+      `Clearance Number: ${clearanceForm.clearanceNumber || clearanceAutoData.clearanceNumber || 'PENDING'}`,
+      `Cleared By: ${officer}`,
+      `Clearance Type: ${clearanceForm.clearanceType || 'FULL'}`,
+      `Exit Point: ${clearanceForm.exitPoint || 'DJIBOUTI'}`,
+      `Validity (days): ${clearanceForm.validityPeriod || clearanceAutoData.validityDays || '30'}`,
+      `Duty (ETB): ${clearanceForm.customsDuties || '0'}`,
+      `VAT (ETB): ${clearanceForm.vatAmount || '0'}`,
+      `Remarks: ${clearanceForm.clearanceRemarks || 'N/A'}`,
+      `Officer Notes: ${clearanceForm.officerNotes || 'N/A'}`,
+      `Document Type: ${documentType}`,
+    ].join('\n');
+  };
 
   const loadCustomsDocumentsForShipment = async (shipmentId: string, contractId?: string) => {
     const requestId = ++customsDocumentsRequestRef.current;
@@ -176,9 +288,6 @@ const CustomsPortal: React.FC = () => {
       setCustomsDocumentsLoading(false);
       return;
     }
-
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
 
     setCustomsDocuments([]);
     setCustomsDocumentsLoading(true);
@@ -194,7 +303,7 @@ const CustomsPortal: React.FC = () => {
       const results = await Promise.all(sources.map(async ({ entityType, entityId }) => {
         try {
           const response = await apiFetch(`/documents/entity/${entityType}/${encodeURIComponent(entityId)}`, {
-            headers: { Authorization: `Bearer ${token}` },
+            headers: getOptionalAuthHeaders(),
           });
           if (!response.ok) return [];
           const result = await response.json();
@@ -243,21 +352,22 @@ const CustomsPortal: React.FC = () => {
 
   // Get current user role from local storage (matching other portals)
   const userRole = JSON.parse(localStorage.getItem('user') || '{}')?.role || '';
+  const normalizedUserRole = normalizeRole(userRole);
 
   // Role-based tab filtering
   const getRoleBasedTabs = () => {
-    const isSuperAdmin = userRole === 'ADMIN';
+    const isSuperAdmin = normalizedUserRole === 'ADMIN';
     
     const allTabs = [
       // Role Segregation:
       // - CUSTOMS_INSPECTOR: Inspection and processing
       // - CUSTOMS_APPROVER: Full supervisory access
-      { index: 0, label: 'Submitted', icon: <LocalShipping />, roles: ['CUSTOMS', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
-      { index: 1, label: 'Inspecting', icon: <Security />, roles: ['CUSTOMS', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
-      { index: 2, label: 'Under Review', icon: <Warning />, roles: ['CUSTOMS', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
-      { index: 3, label: 'Cleared', icon: <CheckCircle />, roles: ['CUSTOMS', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
-      { index: 4, label: 'Rejected', icon: <Cancel />, roles: ['CUSTOMS', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
-      { index: 5, label: 'Border Crossing', icon: <DirectionsBoat />, roles: ['CUSTOMS', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
+      { index: 0, label: 'Submitted', icon: <LocalShipping />, roles: ['CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
+      { index: 1, label: 'Inspecting', icon: <Security />, roles: ['CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
+      { index: 2, label: 'Under Review', icon: <Warning />, roles: ['CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
+      { index: 3, label: 'Cleared', icon: <CheckCircle />, roles: ['CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
+      { index: 4, label: 'Rejected', icon: <Cancel />, roles: ['CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
+      { index: 5, label: 'Border Crossing', icon: <DirectionsBoat />, roles: ['CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER', 'ADMIN', 'CUSTOMS_INSPECTOR'] },
       // User Management (6) and Audit Trail (7) used to be tabs here.
       // They moved to the account menu (Settings → User Management /
       // System Management, /settings?section=users | system); the
@@ -265,7 +375,7 @@ const CustomsPortal: React.FC = () => {
     ];
     
     if (isSuperAdmin) return allTabs;
-    return allTabs.filter(tab => tab.roles.includes(userRole));
+    return allTabs.filter((tab) => roleMatches(normalizedUserRole, tab.roles));
   };
   
   const visibleTabs = getRoleBasedTabs();
@@ -309,7 +419,7 @@ const CustomsPortal: React.FC = () => {
     scheduledDate: new Date().toISOString().split('T')[0],
     scheduledTime: '09:00',
     location: 'PORT',
-    assignedInspector: 'OFFICER_ALEMAYEHU',
+    assignedInspector: 'customs_admin',
     contactPerson: '',
     contactPhone: '',
     specialInstructions: '',
@@ -320,7 +430,7 @@ const CustomsPortal: React.FC = () => {
   const [clearanceForm, setClearanceForm] = useState({
     clearanceNumber: '',
     clearanceDate: new Date().toISOString().split('T')[0],
-    clearedBy: 'OFFICER_ALEMAYEHU',
+    clearedBy: 'customs_admin',
     clearanceType: 'FULL',
     customsDuties: '0',
     vatAmount: '0',
@@ -334,7 +444,7 @@ const CustomsPortal: React.FC = () => {
   const [rejectionForm, setRejectionForm] = useState({
     rejectionCategory: 'DOCUMENTATION',
     severityLevel: 'CORRECTABLE',
-    rejectedBy: 'OFFICER_ALEMAYEHU',
+    rejectedBy: 'customs_admin',
     rejectionDate: new Date().toISOString().split('T')[0],
     detailedReason: '',
     requiredActions: '',
@@ -1039,30 +1149,46 @@ Once fixed, refresh this page and try creating the declaration again.`;
 
   // Auto-map exporter and shipment data for inspection scheduling
   const autoMapInspectionData = async (declaration: CustomsDeclaration) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
+    if (!hasStoredSession()) return;
 
     try {
       console.log('[CUSTOMS] Auto-mapping inspection data for:', declaration.exporterId);
       
       // Fetch exporter data from API (users table has contact info)
       const exporterResponse = await apiFetch(`/users/by-exporter/${declaration.exporterId}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: getOptionalAuthHeaders()
       });
       
       if (exporterResponse) {
         const exporterResult = await exporterResponse.json();
         if (exporterResult.success && exporterResult.data) {
           const exporter = exporterResult.data;
+          const mappedContactPerson = String(
+            exporter.full_name ||
+            exporter.fullName ||
+            exporter.contactPerson ||
+            exporter.companyName ||
+            declaration.exporterId ||
+            ''
+          ).trim();
+          const mappedContactPhone = normalizePhoneToE164(
+            exporter.phone ||
+            exporter.phoneNumber ||
+            exporter.phone_number ||
+            exporter.contactPhone ||
+            exporter.mobile ||
+            exporter.telephone ||
+            ''
+          );
           setInspectionAutoData({
-            contactPerson: exporter.full_name || exporter.fullName || '',
-            contactPhone: exporter.phone || '',
+            contactPerson: mappedContactPerson,
+            contactPhone: mappedContactPhone,
             companyName: exporter.organization || exporter.companyName || '',
             shipmentLocation: 'Djibouti Port', // Default, can be enhanced
           });
           console.log('[CUSTOMS] ✅ Auto-mapped exporter data:', {
-            contactPerson: exporter.full_name,
-            contactPhone: exporter.phone,
+            contactPerson: mappedContactPerson,
+            contactPhone: mappedContactPhone,
             companyName: exporter.organization,
           });
         }
@@ -1074,7 +1200,7 @@ Once fixed, refresh this page and try creating the declaration again.`;
       const knownIds = knownShipmentIdsRef.current;
       if (declaration.shipmentId && declaration.shipmentId.trim() !== '' && (!knownIds || knownIds.has(declaration.shipmentId))) {
         const shipmentResponse = await apiFetch(`/shipments/${declaration.shipmentId}`, {
-          headers: { 'Authorization': `Bearer ${token}` }
+          headers: getOptionalAuthHeaders()
         });
 
         if (shipmentResponse && shipmentResponse.ok) {
@@ -1285,12 +1411,11 @@ Once fixed, refresh this page and try creating the declaration again.`;
   // loader and state were removed with the tab.)
 
   const loadCustomsOfficers = async () => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
+    if (!hasStoredSession()) return;
 
     try {
       const response = await apiFetch('/users', {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: getOptionalAuthHeaders()
       });
       
       const result = await response.json();
@@ -1307,13 +1432,12 @@ Once fixed, refresh this page and try creating the declaration again.`;
 
   // Load border crossing stats for dynamic KPIs
   const loadBorderCrossingStats = async () => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
+    if (!hasStoredSession()) return;
 
     try {
       const response = await apiFetch('/bordercrossing', {
         method: 'GET',
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: getOptionalAuthHeaders()
       });
       const result = await response.json();
       
@@ -1332,8 +1456,7 @@ Once fixed, refresh this page and try creating the declaration again.`;
 
   const loadData = async () => {
     setLoading(true);
-    const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!hasStoredSession()) {
       setLoading(false);
       return;
     }
@@ -1341,7 +1464,7 @@ Once fixed, refresh this page and try creating the declaration again.`;
     try {
       // Load ALL customs declarations from blockchain
       const response = await apiFetch('/customs/declarations', {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: getOptionalAuthHeaders()
       });
       
       const result = await response.json();
@@ -1376,7 +1499,7 @@ Once fixed, refresh this page and try creating the declaration again.`;
             value: parseFloat(d.totalValue || d.TotalValue || d.value || d.Value || '0'),
             currency: d.currency || d.Currency || 'USD',
             destination: d.destination || d.Destination || 'Unknown',
-            status: d.status || d.DeclarationStatus || d.declarationStatus || 'SUBMITTED',
+            status: normalizeDeclarationStatus(d.status || d.DeclarationStatus || d.declarationStatus || 'SUBMITTED'),
             rejectionReason: d.rejectionReason || d.rejection_reason || d.additionalNotes || d.additional_notes || undefined,
             // Stored duty from GET /customs/declarations (duty_amount is
             // written by POST .../calculate-duty; duty_paid likewise).
@@ -1399,7 +1522,7 @@ Once fixed, refresh this page and try creating the declaration again.`;
           if (baseDeclaration.shipmentId && baseDeclaration.shipmentId.trim() !== '' && (!knownIds || knownIds.has(baseDeclaration.shipmentId))) {
             try {
               const shipmentResponse = await apiFetch(`/shipments/${baseDeclaration.shipmentId}`, {
-                headers: { 'Authorization': `Bearer ${token}` }
+                headers: getOptionalAuthHeaders()
               }).catch(() => null); // Silently catch 404 and network errors
               
               // Skip if fetch failed, returned null, or was not OK (the
@@ -1425,7 +1548,7 @@ Once fixed, refresh this page and try creating the declaration again.`;
                 if (contractID && contractID.trim() !== '') {
                   try {
                     const contractResponse = await apiFetch(`/contracts/${contractID}`, {
-                      headers: { 'Authorization': `Bearer ${token}` }
+                      headers: getOptionalAuthHeaders()
                     }).catch(() => null);
                     
                     if (contractResponse) {
@@ -1486,8 +1609,10 @@ Once fixed, refresh this page and try creating the declaration again.`;
   });
 
   const handleScheduleInspection = async (declarationId: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
+    if (!hasStoredSession()) {
+      setSnackbar({ open: true, message: 'Authentication required. Please login again.', severity: 'error' });
+      return;
+    }
 
     // The dialog marks date, time and exporter contact required, but
     // nothing validated them: an empty or past date was sent as
@@ -1518,15 +1643,6 @@ Once fixed, refresh this page and try creating the declaration again.`;
     try {
       console.log('[CUSTOMS] Scheduling inspection for:', declarationId);
       
-      // Map officer codes to readable names
-      const officerNames: Record<string, string> = {
-        'OFFICER_ALEMAYEHU': 'Officer Alemayehu T. (Senior Inspector)',
-        'OFFICER_TIGIST': 'Officer Tigist M. (EUDR Specialist)',
-        'OFFICER_DAWIT': 'Officer Dawit K. (Physical Inspection)',
-        'OFFICER_SARA': 'Officer Sara H. (Documentary Review)',
-        'AUTO_ASSIGN': 'Auto-Assign (System will assign)',
-      };
-      
       const locationNames: Record<string, string> = {
         'PORT': 'Djibouti Port - Customs Area',
         'WAREHOUSE': 'Bonded Warehouse',
@@ -1535,7 +1651,7 @@ Once fixed, refresh this page and try creating the declaration again.`;
         'ECX': 'ECX Warehouse',
       };
       
-      const assignedInspector = officerNames[inspectionForm.assignedInspector] || 'Officer Alemayehu T.';
+      const assignedInspector = inspectionForm.assignedInspector || customsOfficers[0]?.username || 'customs_admin';
       const location = locationNames[inspectionForm.location] || 'Port';
       
       // Combine notes for blockchain recording
@@ -1554,8 +1670,8 @@ ${inspectionForm.internalNotes ? '\n🔒 Internal Notes:\n' + inspectionForm.int
       const response = await apiFetch(`/customs/declaration/${declarationId}/review`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          ...getOptionalAuthHeaders(),
         },
         body: JSON.stringify({
           inspectorNotes,
@@ -1587,7 +1703,7 @@ ${inspectionForm.internalNotes ? '\n🔒 Internal Notes:\n' + inspectionForm.int
           scheduledDate: new Date().toISOString().split('T')[0],
           scheduledTime: '09:00',
           location: 'PORT',
-          assignedInspector: 'OFFICER_ALEMAYEHU',
+          assignedInspector: customsOfficers[0]?.username || 'customs_admin',
           contactPerson: '',
           contactPhone: '',
           specialInstructions: '',
@@ -1595,6 +1711,9 @@ ${inspectionForm.internalNotes ? '\n🔒 Internal Notes:\n' + inspectionForm.int
         });
         
         await loadData();
+        // Move to the destination lane so the row does not appear to vanish.
+        setSelectedKpiKey(null);
+        setTabValue(1); // UNDER_INSPECTION
       } else {
         console.error('[CUSTOMS] ❌ Failed to schedule inspection:', result);
         setSnackbar({
@@ -1619,9 +1738,15 @@ ${inspectionForm.internalNotes ? '\n🔒 Internal Notes:\n' + inspectionForm.int
   // unconditionally, so a FAILED result must never be sent here (it would
   // wrongly advance a failed inspection). Callers send FAILED only via the
   // rejection dialog — see the complete-inspection dialog below.
-  const handleCompleteInspection = async (declarationId: string, inspectionResult: 'PASSED' | 'FAILED' = 'PASSED', inspectorComments?: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
+  const handleCompleteInspection = async (declarationId: string, inspectionResult: 'PASSED' | 'FAILED' = 'PASSED', inspectorComments?: string): Promise<boolean> => {
+    if (!hasStoredSession()) {
+      showError(
+        'Authentication Required',
+        'You are not authenticated',
+        'Please login again and retry completing the inspection.'
+      );
+      return false;
+    }
 
     try {
       console.log('[CUSTOMS] Completing inspection for:', declarationId);
@@ -1629,8 +1754,8 @@ ${inspectionForm.internalNotes ? '\n🔒 Internal Notes:\n' + inspectionForm.int
       const response = await apiFetch(`/customs/declaration/${declarationId}/complete-inspection`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          ...getOptionalAuthHeaders(),
         },
         body: JSON.stringify({
           inspectionResult,
@@ -1646,14 +1771,29 @@ ${inspectionForm.internalNotes ? '\n🔒 Internal Notes:\n' + inspectionForm.int
           'Inspection Completed Successfully',
           `Declaration ${declarationId} has been inspected and marked as ${inspectionResult}. The declaration has been moved to UNDER_REVIEW status for final clearance processing.`
         );
-        loadData();
+        await loadData();
+        // Keep completed/inspected records visible in the Inspecting lane.
+        setSelectedKpiKey(null);
+        setTabValue(1);
+        return true;
       } else {
         console.error('[CUSTOMS] ❌ Failed to complete inspection:', result);
+        const backendError =
+          typeof result?.error === 'string'
+            ? result.error
+            : (result?.error?.message || 'An unknown error occurred while completing the inspection. Please try again.');
+        const backendDetails =
+          typeof result?.error === 'object' && result?.error !== null
+            ? [result.error.code, result.error.requiredRoles && `Required roles: ${result.error.requiredRoles}`, result.error.userRole && `Your role: ${result.error.userRole}`]
+                .filter(Boolean)
+                .join(' | ')
+            : undefined;
         showError(
           'Failed to Complete Inspection',
-          result.error || 'An unknown error occurred while completing the inspection. Please try again.',
-          'Contact system administrator if the problem persists'
+          backendError,
+          backendDetails || 'Contact system administrator if the problem persists'
         );
+        return false;
       }
     } catch (error) {
       console.error('[CUSTOMS] Failed to complete inspection:', error);
@@ -1662,18 +1802,152 @@ ${inspectionForm.internalNotes ? '\n🔒 Internal Notes:\n' + inspectionForm.int
         'Failed to complete inspection due to a network error. Please check your connection and try again.',
         String(error)
       );
+      return false;
+    }
+  };
+
+  const ensureRequiredClearanceDocumentsReady = async (declaration: CustomsDeclaration): Promise<{ ok: boolean; reason?: string }> => {
+    const existingDocs = await fetchClearanceRequiredDocuments(declaration.shipmentId);
+    const byType = new Map<string, any>(
+      existingDocs.map((doc: any) => [normalizeDocType(doc.document_type || doc.documentType || doc.type), doc])
+    );
+    const missing = REQUIRED_CLEARANCE_DOCUMENTS.filter((type) => !byType.has(type));
+    if (missing.length > 0) {
+      return {
+        ok: false,
+        reason: `Missing required customs documents: ${missing.join(', ')}. Generate and sign required documents first.`,
+      };
+    }
+
+    for (const type of REQUIRED_CLEARANCE_DOCUMENTS) {
+      const doc = byType.get(type);
+      const docId = String(doc?.document_id || doc?.documentId || '').trim();
+      if (!docId) {
+        return { ok: false, reason: `Document ID missing for ${type}. Re-generate the required documents.` };
+      }
+      const statusRes = await apiFetch(`/documents/${encodeURIComponent(docId)}/signature-status`, {
+        headers: getOptionalAuthHeaders(),
+      });
+      if (!statusRes.ok) {
+        return { ok: false, reason: `Could not verify signatures for ${type}. Please sign it and retry.` };
+      }
+      const statusJson = await statusRes.json();
+      const { isSigned } = readSignatureSummary(statusJson);
+      if (!isSigned) {
+        return { ok: false, reason: `${type} is not signed yet. Sign all required customs documents before authorization.` };
+      }
+    }
+
+    return { ok: true };
+  };
+
+  const handleGenerateAndSignClearanceDocuments = async () => {
+    if (!selectedDeclaration) return;
+    if (!hasStoredSession()) {
+      showError('Authentication Required', 'You are not authenticated', 'Please login again.');
+      return;
+    }
+
+    setClearanceDocsGenerating(true);
+    try {
+      const existingDocs = await fetchClearanceRequiredDocuments(selectedDeclaration.shipmentId);
+      const existingTypes = new Set(
+        existingDocs.map((doc: any) => normalizeDocType(doc.document_type || doc.documentType || doc.type))
+      );
+      const missingTypes = REQUIRED_CLEARANCE_DOCUMENTS.filter((type) => !existingTypes.has(type));
+
+      const generatedDocIds: string[] = [];
+      for (const docType of missingTypes) {
+        const content = buildGeneratedCustomsDocumentContent(docType, selectedDeclaration);
+        const fileName = `${docType}-${selectedDeclaration.declarationId}.pdf`;
+        const file = new File([content], fileName, { type: 'application/pdf' });
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('entityType', 'CUSTOMS_DECLARATION');
+        formData.append('entityId', selectedDeclaration.shipmentId);
+        formData.append('documentType', docType);
+        formData.append('fileName', fileName);
+
+        const uploadRes = await apiFetch('/documents/upload', {
+          method: 'POST',
+          headers: getOptionalAuthHeaders(),
+          body: formData,
+        });
+        const uploadJson = await uploadRes.json();
+        if (!uploadRes.ok || !uploadJson?.success) {
+          throw new Error(uploadJson?.error?.message || `Failed to generate ${docType}`);
+        }
+        const uploadedDocId = String(
+          uploadJson?.data?.documentID ||
+          uploadJson?.data?.documentId ||
+          uploadJson?.data?.document_id ||
+          ''
+        ).trim();
+        if (uploadedDocId) generatedDocIds.push(uploadedDocId);
+      }
+
+      const allRequiredDocs = await fetchClearanceRequiredDocuments(selectedDeclaration.shipmentId);
+      for (const doc of allRequiredDocs) {
+        const docId = String(doc?.document_id || doc?.documentId || '').trim();
+        if (!docId) continue;
+        const statusRes = await apiFetch(`/documents/${encodeURIComponent(docId)}/signature-status`, {
+          headers: getOptionalAuthHeaders(),
+        });
+        const statusJson = statusRes.ok ? await statusRes.json() : null;
+        const { signatureCount } = readSignatureSummary(statusJson);
+        if (signatureCount > 0) continue;
+
+        const signRes = await apiFetch(`/documents/${encodeURIComponent(docId)}/sign`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...getOptionalAuthHeaders(),
+          },
+          body: JSON.stringify({
+            signatureType: 'APPROVE',
+            remarks: `Auto-generated and approved during customs clearance for ${selectedDeclaration.declarationId}`,
+          }),
+        });
+        const signJson = await signRes.json();
+        if (!signRes.ok || !signJson?.success) {
+          throw new Error(signJson?.error?.message || `Failed to sign document ${docId}`);
+        }
+      }
+
+      setClearanceDocsRefreshKey((k) => k + 1);
+      showSuccess(
+        'Customs Documents Ready',
+        missingTypes.length > 0
+          ? `Generated ${missingTypes.length} missing document(s) and signed all required customs documents.`
+          : 'All required customs documents are now signed.'
+      );
+    } catch (error: any) {
+      showError('Document Generation Failed', error?.message || 'Could not generate/sign required customs documents.');
+    } finally {
+      setClearanceDocsGenerating(false);
     }
   };
 
   const handleClearDeclaration = async (declarationId: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
+    if (!hasStoredSession()) {
+      setSnackbar({ open: true, message: 'Authentication required. Please login again.', severity: 'error' });
+      return;
+    }
     
     try {
       console.log('[CUSTOMS] Clearing declaration:', declarationId);
       
       // Documents are verified via the documents table and displayed in detail view
       // No need for separate certificate validation here
+      if (!selectedDeclaration) {
+        setSnackbar({ open: true, message: 'No declaration selected for clearance', severity: 'error' });
+        return;
+      }
+      const docsReady = await ensureRequiredClearanceDocumentsReady(selectedDeclaration);
+      if (!docsReady.ok) {
+        showError('Required Signatures Missing', docsReady.reason || 'Required customs documents are not ready.');
+        return;
+      }
       
       // Get declaration for shipment linking
       const declaration = declarations.find(d => d.declarationId === declarationId);
@@ -1688,8 +1962,8 @@ ${inspectionForm.internalNotes ? '\n🔒 Internal Notes:\n' + inspectionForm.int
       const response = await apiFetch(`/customs/declaration/${declarationId}/clear`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          ...getOptionalAuthHeaders(),
         },
         body: JSON.stringify({
           clearanceNumber: uniqueClearanceNumber,
@@ -1728,7 +2002,7 @@ ${inspectionForm.internalNotes ? '\n🔒 Internal Notes:\n' + inspectionForm.int
         setClearanceForm({
           clearanceNumber: '',
           clearanceDate: new Date().toISOString().split('T')[0],
-          clearedBy: 'OFFICER_ALEMAYEHU',
+          clearedBy: customsOfficers[0]?.username || 'customs_admin',
           clearanceType: 'FULL',
           customsDuties: '0',
           vatAmount: '0',
@@ -1739,6 +2013,9 @@ ${inspectionForm.internalNotes ? '\n🔒 Internal Notes:\n' + inspectionForm.int
         });
         
         await loadData();
+        // Cleared declarations are shown under the Cleared lane.
+        setSelectedKpiKey(null);
+        setTabValue(3);
       } else {
         console.error('[CUSTOMS] ❌ Failed to clear declaration:', result);
         setSnackbar({
@@ -1758,8 +2035,10 @@ ${inspectionForm.internalNotes ? '\n🔒 Internal Notes:\n' + inspectionForm.int
   };
 
   const handleRejectDeclaration = async (declarationId: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
+    if (!hasStoredSession()) {
+      setSnackbar({ open: true, message: 'Authentication required. Please login again.', severity: 'error' });
+      return;
+    }
     
     try {
       console.log('[CUSTOMS] Rejecting declaration:', declarationId);
@@ -1774,14 +2053,7 @@ ${inspectionForm.internalNotes ? '\n🔒 Internal Notes:\n' + inspectionForm.int
         return;
       }
       
-      const officerNames: Record<string, string> = {
-        'OFFICER_ALEMAYEHU': 'Officer Alemayehu T.',
-        'OFFICER_TIGIST': 'Officer Tigist M.',
-        'OFFICER_DAWIT': 'Officer Dawit K.',
-        'OFFICER_SARA': 'Officer Sara H.',
-      };
-      
-      const rejectedBy = officerNames[rejectionForm.rejectedBy] || 'Officer Alemayehu T.';
+      const rejectedBy = rejectionForm.rejectedBy || customsOfficers[0]?.username || 'customs_admin';
       
       // Build comprehensive rejection reason
       const fullRejectionReason = `
@@ -1805,8 +2077,8 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
       const response = await apiFetch(`/customs/declaration/${declarationId}/reject`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          ...getOptionalAuthHeaders(),
         },
         body: JSON.stringify({
           rejectedBy,
@@ -1833,7 +2105,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
         setRejectionForm({
           rejectionCategory: 'DOCUMENTATION',
           severityLevel: 'CORRECTABLE',
-          rejectedBy: 'OFFICER_ALEMAYEHU',
+          rejectedBy: customsOfficers[0]?.username || 'customs_admin',
           rejectionDate: new Date().toISOString().split('T')[0],
           detailedReason: '',
           requiredActions: '',
@@ -1843,6 +2115,9 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
         });
         
         await loadData();
+        // Rejected declarations move to the Rejected lane.
+        setSelectedKpiKey(null);
+        setTabValue(4);
       } else {
         console.error('[CUSTOMS] ❌ Failed to reject declaration:', result);
         setSnackbar({
@@ -2213,7 +2488,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
             </Tooltip>
             
             {/* SUBMITTED → Schedule Inspection */}
-            {params.row.status === 'SUBMITTED' && (
+            {normalizeDeclarationStatus(params.row.status) === 'SUBMITTED' && (
               <Tooltip title="Schedule Physical Inspection">
                 <IconButton 
                   size="small" 
@@ -2231,7 +2506,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
             )}
             
             {/* UNDER_INSPECTION → Complete Inspection */}
-            {params.row.status === 'UNDER_INSPECTION' && (
+            {normalizeDeclarationStatus(params.row.status) === 'UNDER_INSPECTION' && (
               <Tooltip title="Complete Physical Inspection">
                 <IconButton 
                   size="small" 
@@ -2250,7 +2525,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
             )}
             
             {/* UNDER_REVIEW → Clear or Reject */}
-            {params.row.status === 'UNDER_REVIEW' && (
+            {normalizeDeclarationStatus(params.row.status) === 'UNDER_REVIEW' && (
               <>
                 <Tooltip title="Approve & Clear Declaration">
                   <IconButton 
@@ -2286,7 +2561,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
             )}
 
             {/* REJECTED → View Rejection Details (stored reason) */}
-            {params.row.status === 'REJECTED' && (
+            {normalizeDeclarationStatus(params.row.status) === 'REJECTED' && (
               <Tooltip title="View Rejection Details">
                 <IconButton
                   size="small"
@@ -2382,7 +2657,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
           </Tooltip>
           
           {/* SUBMITTED → Schedule Inspection */}
-          {params.row.status === 'SUBMITTED' && (
+          {normalizeDeclarationStatus(params.row.status) === 'SUBMITTED' && (
             <Tooltip title="Schedule Physical Inspection">
               <IconButton 
                 size="small" 
@@ -2400,7 +2675,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
           )}
           
           {/* UNDER_INSPECTION → Complete Inspection */}
-          {params.row.status === 'UNDER_INSPECTION' && (
+          {normalizeDeclarationStatus(params.row.status) === 'UNDER_INSPECTION' && (
             <Tooltip title="Complete Physical Inspection">
               <IconButton 
                 size="small" 
@@ -2416,7 +2691,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
           )}
           
           {/* UNDER_REVIEW → Clear or Reject */}
-          {params.row.status === 'UNDER_REVIEW' && (
+          {normalizeDeclarationStatus(params.row.status) === 'UNDER_REVIEW' && (
             <>
               <Tooltip title="Approve & Clear Declaration">
                 <IconButton 
@@ -2456,22 +2731,13 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
     // Historical counts - show how many declarations have reached each stage
     // A declaration in UNDER_REVIEW has passed through SUBMITTED and UNDER_INSPECTION
     // A declaration in CLEARED has passed through all previous stages
-    
-    const statusHierarchy: Record<string, number> = {
-      'DRAFT': 0,
-      'SUBMITTED': 1,
-      'UNDER_INSPECTION': 2,
-      'UNDER_REVIEW': 3,
-      'CLEARED': 4,
-      'REJECTED': 4, // Same level as cleared (terminal state)
-    };
-    
+
     // Count declarations that have reached or passed each stage
-    const submitted = declarations.filter(d => statusHierarchy[d.status] >= 1).length;
-    const underInspection = declarations.filter(d => statusHierarchy[d.status] >= 2).length;
-    const underReview = declarations.filter(d => statusHierarchy[d.status] >= 3).length;
-    const cleared = declarations.filter(d => d.status === 'CLEARED').length;
-    const rejected = declarations.filter(d => d.status === 'REJECTED').length;
+    const submitted = declarations.filter(d => getDeclarationStatusRank(d.status) >= 1).length;
+    const underInspection = declarations.filter(d => getDeclarationStatusRank(d.status) >= 2).length;
+    const underReview = declarations.filter(d => getDeclarationStatusRank(d.status) >= 3).length;
+    const cleared = declarations.filter(d => normalizeDeclarationStatus(d.status) === 'CLEARED').length;
+    const rejected = declarations.filter(d => normalizeDeclarationStatus(d.status) === 'REJECTED').length;
     
     const totalValue = declarations.reduce((sum, declaration) => sum + declaration.value, 0);
 
@@ -2490,32 +2756,32 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
       case 0: // Submitted
         return [
           { icon: <LocalShipping />, key: 'total-submitted-0', label: 'Total Submitted', value: stats.submitted, color: '#2196f3', index: 0 },
-          { icon: <Security />, key: 'awaiting-inspection-0', label: 'Awaiting Inspection', value: declarations.filter(d => d.status === 'SUBMITTED').length, color: '#ff9800', index: 0 },
-          { icon: <Assignment />, key: 'total-value-0', label: 'Total Value', value: `$${declarations.filter(d => d.status === 'SUBMITTED').reduce((sum, d) => sum + d.value, 0).toLocaleString()}`, color: '#00bcd4', index: 0 },
+          { icon: <Security />, key: 'awaiting-inspection-0', label: 'Awaiting Inspection', value: declarations.filter(d => normalizeDeclarationStatus(d.status) === 'SUBMITTED').length, color: '#ff9800', index: 0 },
+          { icon: <Assignment />, key: 'total-value-0', label: 'Total Value', value: `$${declarations.filter(d => normalizeDeclarationStatus(d.status) === 'SUBMITTED').reduce((sum, d) => sum + d.value, 0).toLocaleString()}`, color: '#00bcd4', index: 0 },
         ];
       case 1: // Inspecting
         return [
-          { icon: <Security />, key: 'under-inspection-1', label: 'Under Inspection', value: declarations.filter(d => d.status === 'UNDER_INSPECTION').length, color: '#ff9800', index: 1 },
+          { icon: <Security />, key: 'under-inspection-1', label: 'Under Inspection', value: declarations.filter(d => isInspectingLaneStatus(d.status)).length, color: '#ff9800', index: 1 },
           { icon: <Assignment />, key: 'inspection-required-1', label: 'Inspection Required', value: declarations.filter(d => d.inspectionRequired).length, color: '#9c27b0', index: 1 },
-          { icon: <CheckCircle />, key: 'eudr-compliant-1', label: 'EUDR Compliant', value: declarations.filter(d => d.eudrCompliant && d.status === 'UNDER_INSPECTION').length, color: '#4caf50', index: 1 },
+          { icon: <CheckCircle />, key: 'eudr-compliant-1', label: 'EUDR Compliant', value: declarations.filter(d => d.eudrCompliant && isInspectingLaneStatus(d.status)).length, color: '#4caf50', index: 1 },
         ];
       case 2: // Under Review
         return [
           { icon: <Warning />, key: 'under-review-2', label: 'Under Review', value: stats.underReview, color: '#ffc107', index: 2 },
-          { icon: <Assignment />, key: 'pending-clearance-2', label: 'Pending Clearance', value: declarations.filter(d => d.status === 'UNDER_REVIEW').length, color: '#ff5722', index: 2 },
-          { icon: <Security />, key: 'high-value-2', label: 'High Value', value: declarations.filter(d => d.status === 'UNDER_REVIEW' && d.value > 50000).length, color: '#e91e63', index: 2 },
+          { icon: <Assignment />, key: 'pending-clearance-2', label: 'Pending Clearance', value: declarations.filter(d => normalizeDeclarationStatus(d.status) === 'UNDER_REVIEW').length, color: '#ff5722', index: 2 },
+          { icon: <Security />, key: 'high-value-2', label: 'High Value', value: declarations.filter(d => normalizeDeclarationStatus(d.status) === 'UNDER_REVIEW' && d.value > 50000).length, color: '#e91e63', index: 2 },
         ];
       case 3: // Cleared
         return [
           { icon: <CheckCircle />, key: 'total-cleared-3', label: 'Total Cleared', value: stats.cleared, color: '#4caf50', index: 3 },
-          { icon: <Assignment />, key: 'total-value-3', label: 'Total Value', value: `$${declarations.filter(d => d.status === 'CLEARED').reduce((sum, d) => sum + d.value, 0).toLocaleString()}`, color: '#00bcd4', index: 3 },
-          { icon: <LocalShipping />, key: 'ready-to-ship-3', label: 'Ready to Ship', value: declarations.filter(d => d.status === 'CLEARED' && !d.dutyPaid).length, color: '#2196f3', index: 3 },
+          { icon: <Assignment />, key: 'total-value-3', label: 'Total Value', value: `$${declarations.filter(d => normalizeDeclarationStatus(d.status) === 'CLEARED').reduce((sum, d) => sum + d.value, 0).toLocaleString()}`, color: '#00bcd4', index: 3 },
+          { icon: <LocalShipping />, key: 'ready-to-ship-3', label: 'Ready to Ship', value: declarations.filter(d => normalizeDeclarationStatus(d.status) === 'CLEARED' && !d.dutyPaid).length, color: '#2196f3', index: 3 },
         ];
       case 4: // Rejected
         return [
           { icon: <Cancel />, key: 'total-rejected-4', label: 'Total Rejected', value: stats.rejected, color: '#f44336', index: 4 },
-          { icon: <Warning />, key: 'documentation-issues-4', label: 'Documentation Issues', value: declarations.filter(d => d.status === 'REJECTED' && d.rejectionReason?.includes('DOCUMENTATION')).length, color: '#ff9800', index: 4 },
-          { icon: <Security />, key: 'compliance-issues-4', label: 'Compliance Issues', value: declarations.filter(d => d.status === 'REJECTED' && d.rejectionReason?.includes('COMPLIANCE')).length, color: '#9c27b0', index: 4 },
+          { icon: <Warning />, key: 'documentation-issues-4', label: 'Documentation Issues', value: declarations.filter(d => normalizeDeclarationStatus(d.status) === 'REJECTED' && d.rejectionReason?.includes('DOCUMENTATION')).length, color: '#ff9800', index: 4 },
+          { icon: <Security />, key: 'compliance-issues-4', label: 'Compliance Issues', value: declarations.filter(d => normalizeDeclarationStatus(d.status) === 'REJECTED' && d.rejectionReason?.includes('COMPLIANCE')).length, color: '#9c27b0', index: 4 },
         ];
       case 5: // Border Crossing
         return [
@@ -2545,6 +2811,12 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
   // over from another tab (tab-bar / query / programmatic navigation does
   // not go through a KPI click) matches nothing here, so it also falls
   // back to the first KPI of the new tab.
+  // Workflow UX preference: keep completed/inspected declarations visible in
+  // the Inspecting lane (even when backend status has already advanced).
+  const isInspectingLaneStatus = (status: string) =>
+    getDeclarationStatusRank(status) >= 2;
+  const isUnderReviewLaneStatus = (status: string) =>
+    getDeclarationStatusRank(status) >= 3;
   const visibleKpis = getDynamicKpis();
   const activeKpiKey = visibleKpis.some((k) => k.key === selectedKpiKey)
     ? selectedKpiKey
@@ -2591,13 +2863,13 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
 
           <Box sx={{ height: 600, width: '100%' }}>
             <PortalDataGrid brand="CUSTOMS"
-              rows={declarations.filter(d => d.status === 'SUBMITTED')}
+              rows={declarations.filter(d => normalizeDeclarationStatus(d.status) === 'SUBMITTED')}
               columns={getSmartColumns('SUBMITTED', 'Inspection Scheduled')}
               getRowId={(row) => row.declarationId}
               loading={loading}
-              pageSizeOptions={[10, 25, 50]}
+              pageSizeOptions={[5, 10, 25]}
               initialState={{
-                pagination: { paginationModel: { pageSize: 10 } },
+                pagination: { paginationModel: { pageSize: 5 } },
               }}
             />
           </Box>
@@ -2611,19 +2883,19 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
           
           <Alert severity="warning" sx={{ mb: 2 }}>
             <Typography variant="body2">
-              <strong>Action Required:</strong> Complete inspections for UNDER_INSPECTION declarations
+              <strong>Action Required:</strong> Complete inspections and track inspected/completed declarations here
             </Typography>
           </Alert>
 
           <Box sx={{ height: 600, width: '100%' }}>
             <PortalDataGrid brand="CUSTOMS"
-              rows={declarations.filter(d => d.status === 'UNDER_INSPECTION')}
+              rows={declarations.filter(d => isInspectingLaneStatus(d.status))}
               columns={getSmartColumns('UNDER_INSPECTION', 'Inspection Completed')}
               getRowId={(row) => row.declarationId}
               loading={loading}
-              pageSizeOptions={[10, 25, 50]}
+              pageSizeOptions={[5, 10, 25]}
               initialState={{
-                pagination: { paginationModel: { pageSize: 10 } },
+                pagination: { paginationModel: { pageSize: 5 } },
               }}
             />
           </Box>
@@ -2643,13 +2915,13 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
 
           <Box sx={{ height: 600, width: '100%' }}>
             <PortalDataGrid brand="CUSTOMS"
-              rows={declarations.filter(d => d.status === 'UNDER_REVIEW')}
+              rows={declarations.filter(d => isUnderReviewLaneStatus(d.status))}
               columns={getSmartColumns('UNDER_REVIEW', 'Review Completed')}
               getRowId={(row) => row.declarationId}
               loading={loading}
-              pageSizeOptions={[10, 25, 50]}
+              pageSizeOptions={[5, 10, 25]}
               initialState={{
-                pagination: { paginationModel: { pageSize: 10 } },
+                pagination: { paginationModel: { pageSize: 5 } },
               }}
             />
           </Box>
@@ -2669,13 +2941,13 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
 
           <Box sx={{ height: 600, width: '100%' }}>
             <PortalDataGrid brand="CUSTOMS"
-              rows={declarations.filter(d => d.status === 'CLEARED')}
+              rows={declarations.filter(d => normalizeDeclarationStatus(d.status) === 'CLEARED')}
               columns={getSmartColumns('CLEARED', 'Declaration Cleared')}
               getRowId={(row) => row.declarationId}
               loading={loading}
-              pageSizeOptions={[10, 25, 50]}
+              pageSizeOptions={[5, 10, 25]}
               initialState={{
-                pagination: { paginationModel: { pageSize: 10 } },
+                pagination: { paginationModel: { pageSize: 5 } },
               }}
             />
           </Box>
@@ -2702,13 +2974,13 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
 
           <Box sx={{ height: 600, width: '100%' }}>
             <PortalDataGrid brand="CUSTOMS"
-              rows={declarations.filter(d => d.status === 'REJECTED')}
+              rows={declarations.filter(d => normalizeDeclarationStatus(d.status) === 'REJECTED')}
               columns={getSmartColumns('REJECTED', 'Declaration Rejected')}
               getRowId={(row) => row.declarationId}
               loading={loading}
-              pageSizeOptions={[10, 25, 50]}
+              pageSizeOptions={[5, 10, 25]}
               initialState={{
-                pagination: { paginationModel: { pageSize: 10 } },
+                pagination: { paginationModel: { pageSize: 5 } },
               }}
             />
           </Box>
@@ -3071,12 +3343,16 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
               Cancel
             </GhostButton>
             {completeInspectionResult === 'PASSED' ? (
-              <PrimaryButton brand="CUSTOMS" onClick={() => {
-              if (!selectedDeclaration) return;
-              // Rendered only when completeInspectionResult === 'PASSED'.
-              setCompleteInspectionDialogOpen(false);
-              handleCompleteInspection(selectedDeclaration.declarationId, 'PASSED', completeInspectionComments);
-            }}>
+              <PrimaryButton brand="CUSTOMS" onClick={async () => {
+                if (!selectedDeclaration) return;
+                // Rendered only when completeInspectionResult === 'PASSED'.
+                const completed = await handleCompleteInspection(
+                  selectedDeclaration.declarationId,
+                  'PASSED',
+                  completeInspectionComments
+                );
+                if (completed) setCompleteInspectionDialogOpen(false);
+              }}>
                 Complete Inspection (Passed)
               </PrimaryButton>
             ) : (
@@ -3229,10 +3505,15 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
                     onChange={(e) => setRejectionForm({ ...rejectionForm, rejectedBy: e.target.value })}
                     helperText="Customs officer rejecting declaration"
                   >
-                    <MenuItem value="OFFICER_ALEMAYEHU">Officer Alemayehu T. (Senior Inspector)</MenuItem>
-                    <MenuItem value="OFFICER_TIGIST">Officer Tigist M. (EUDR Specialist)</MenuItem>
-                    <MenuItem value="OFFICER_DAWIT">Officer Dawit K. (Physical Inspection)</MenuItem>
-                    <MenuItem value="OFFICER_SARA">Officer Sara H. (Documentary Review)</MenuItem>
+                    {customsOfficers.length > 0 ? (
+                      customsOfficers.map((officer) => (
+                        <MenuItem key={officer.username} value={officer.username}>
+                          {officer.fullName || officer.username} - {officer.role}
+                        </MenuItem>
+                      ))
+                    ) : (
+                      <MenuItem value="customs_admin">customs_admin</MenuItem>
+                    )}
                   </PortalField>
                 </Grid>
 
@@ -3774,16 +4055,26 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
                   <Divider sx={{ my: 2 }} />
                   <Alert severity="warning" sx={{ mb: 2 }}>
                     <Typography variant="body2">
-                      <strong>Customs Officer Responsibility:</strong> You must sign CUSTOMS_DECLARATION, DUTY_ASSESSMENT, 
-                      and EXPORT_PERMIT documents (Sequential: Customs Officer first, then Senior Customs Officer). 
-                      These signatures are required to authorize customs clearance and export.
+                      <strong>Customs Approval Flow:</strong> Required customs documents are generated from declaration data and must be signed by Customs officers/approver before authorization.
                     </Typography>
                   </Alert>
+                  <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 2 }}>
+                    <SecondaryButton
+                      brand="CUSTOMS"
+                      onClick={handleGenerateAndSignClearanceDocuments}
+                      loading={clearanceDocsGenerating}
+                      loadingLabel="Generating & signing…"
+                      ledgerWrite
+                    >
+                      Generate & Sign Required Docs
+                    </SecondaryButton>
+                  </Box>
                   <DocumentManagementPanel
                     entityType="CUSTOMS_DECLARATION"
                     entityId={selectedDeclaration.shipmentId}
+                    refreshKey={clearanceDocsRefreshKey}
                     title="Customs Documents (Customs Officers Must Sign)"
-                    allowUpload={true}
+                    allowUpload={false}
                     allowSign={true}
                     allowedSignatureTypes={['APPROVE']}
                     defaultSignatureType="APPROVE"
@@ -3955,11 +4246,15 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
                     onChange={(e) => setInspectionForm({ ...inspectionForm, assignedInspector: e.target.value })}
                     helperText="Customs officer responsible"
                   >
-                    <MenuItem value="OFFICER_ALEMAYEHU">Officer Alemayehu T. (Senior Inspector)</MenuItem>
-                    <MenuItem value="OFFICER_TIGIST">Officer Tigist M. (EUDR Specialist)</MenuItem>
-                    <MenuItem value="OFFICER_DAWIT">Officer Dawit K. (Physical Inspection)</MenuItem>
-                    <MenuItem value="OFFICER_SARA">Officer Sara H. (Documentary Review)</MenuItem>
-                    <MenuItem value="AUTO_ASSIGN">Auto-Assign (System will assign)</MenuItem>
+                    {customsOfficers.length > 0 ? (
+                      customsOfficers.map((officer) => (
+                        <MenuItem key={officer.username} value={officer.username}>
+                          {officer.fullName || officer.username} - {officer.role}
+                        </MenuItem>
+                      ))
+                    ) : (
+                      <MenuItem value="customs_admin">customs_admin</MenuItem>
+                    )}
                   </PortalField>
                 </Grid>
 
@@ -4299,8 +4594,12 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
                   <Typography variant="body2" fontWeight={600} gutterBottom>
                     Found {customsDocuments.length} existing export document(s)
                   </Typography>
-                  {customsDocuments.map((document) => (
-                    <Typography key={document.localId} variant="caption" display="block">
+                  {customsDocuments.map((document, index) => (
+                    <Typography
+                      key={String(document.localId || document.documentId || document.document_id || document.file_hash || `${document.documentType || 'doc'}-${index}`)}
+                      variant="caption"
+                      display="block"
+                    >
                       {String(document.documentType || '').replace(/_/g, ' ')} — {document.name || document.file_name || 'Uploaded document'}
                     </Typography>
                   ))}

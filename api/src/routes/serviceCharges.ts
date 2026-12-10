@@ -4,16 +4,18 @@ import { body, param } from 'express-validator';
 import multer from 'multer';
 import { authMiddleware, requireRole } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/auth';
+import { ACCESS_TOKEN_COOKIE } from '../middleware/cookieAuth';
 import { validateRequest } from '../middleware/validation';
 import { DatabaseService } from '../services/databaseService';
 import { createOrGetServiceChargeInvoice, publicInvoice } from '../services/serviceChargeService';
 import { logAuditBestEffort } from '../utils/auditBestEffort';
 import { logger } from '../utils/logger';
 import { canVerifyServiceChargePayment, canViewServiceChargeReviewQueue } from '../utils/serviceChargePermissions';
+import { isStrictWorkflowMode } from '../utils/runtimeProfile';
 
 const router = express.Router();
 const db = DatabaseService.getInstance();
-const staffRoles = ['ADMIN', 'BANKS', 'BANK_ADMIN', 'ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER', 'ECX', 'ECX_ADMIN'];
+const staffRoles = ['ADMIN', 'BANKS', 'BANK_ADMIN', 'ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER', 'ECX', 'ECX_ADMIN', 'ECX_APPROVER'];
 const receiptUploadMiddleware = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
@@ -33,7 +35,9 @@ const uploadReceipt = (req: Request, res: Response, next: NextFunction) => {
 };
 
 const optionalAuth = (req: Request, res: Response, next: NextFunction) => {
-  if (!req.headers.authorization) return next();
+  const hasBearer = Boolean(req.headers.authorization);
+  const hasAccessCookie = Boolean(req.cookies?.[ACCESS_TOKEN_COOKIE]);
+  if (!hasBearer && !hasAccessCookie) return next();
   return authMiddleware(req, res, next);
 };
 
@@ -42,7 +46,7 @@ function userOf(req: Request) {
 }
 
 function cbeBirrMockEnabled(): boolean {
-  return process.env.NODE_ENV !== 'production' && process.env.CBE_BIRR_MOCK_ENABLED !== 'false';
+  return !isStrictWorkflowMode() && process.env.CBE_BIRR_MOCK_ENABLED !== 'false';
 }
 
 function normalizeEthiopianMobile(value: unknown): string | null {
@@ -75,7 +79,7 @@ function roleCanManagePortal(role: string, portal: string): boolean {
   const normalized = String(role || '').toUpperCase();
   return normalized === 'ADMIN' ||
     (portal === 'ECTA' && ['ECTA', 'ECTA_ADMIN'].includes(normalized)) ||
-    (portal === 'ECX' && ['ECX', 'ECX_ADMIN'].includes(normalized)) ||
+    (portal === 'ECX' && ['ECX', 'ECX_ADMIN', 'ECX_APPROVER'].includes(normalized)) ||
     (portal === 'BANKS' && ['BANKS', 'BANK_ADMIN'].includes(normalized));
 }
 
@@ -382,7 +386,18 @@ router.post('/invoices/:invoiceId/payment-reference', optionalAuth, uploadReceip
               mock_attempt.mock_attempt_id, mock_attempt.mock_phone_number_masked,
               mock_attempt.mock_attempt_status, mock_attempt.mock_attempt_expires_at,
               mock_attempt.mock_attempt_pin_attempts
-       FROM service_charge_invoices i JOIN service_charge_catalog c USING (service_code) WHERE i.invoice_id = $1`, [invoiceId]
+       FROM service_charge_invoices i
+       JOIN service_charge_catalog c USING (service_code)
+       LEFT JOIN LATERAL (
+         SELECT attempt_id AS mock_attempt_id, phone_number_masked AS mock_phone_number_masked,
+                status AS mock_attempt_status, expires_at AS mock_attempt_expires_at,
+                pin_attempts AS mock_attempt_pin_attempts
+         FROM service_charge_cbe_birr_attempts a
+         WHERE a.invoice_id = i.invoice_id
+         ORDER BY created_at DESC
+         LIMIT 1
+       ) mock_attempt ON TRUE
+       WHERE i.invoice_id = $1`, [invoiceId]
     );
     return res.json({ success: true, data: safeInvoiceRow(joined || updated), timestamp: new Date().toISOString() });
   } catch (error: any) {

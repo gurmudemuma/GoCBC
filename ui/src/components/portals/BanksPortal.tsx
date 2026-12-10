@@ -47,6 +47,7 @@ import { createOrganizationTheme } from '@/theme/organizationThemes';
 import { apiFetch, API_BASE_URL, API_ENDPOINTS, getAuthHeaders } from '@/config/api.config';
 import api from '@/utils/api';
 import { resolvePortalTabIndex } from '@/utils/portalTabNames';
+import { normalizeRole, roleMatches } from '@/utils/roleNormalization';
 import { usePortalLiveRefresh, type LiveNotificationRow } from '@/utils/useLiveNotifications';
 import { validateBIC } from '@/utils/fieldValidation';
 import { getBankByName } from '@/utils/banks';
@@ -719,6 +720,10 @@ const BanksPortal: React.FC = () => {
   const [paymentReconcileConfirmOpen, setPaymentReconcileConfirmOpen] = useState(false);
   const [paymentReconcileConfirmData, setPaymentReconcileConfirmData] = useState<{ lcId: string; paymentId: string } | null>(null);
   const [paymentReconciling, setPaymentReconciling] = useState(false);
+  const [swiftConfirmOpen, setSwiftConfirmOpen] = useState(false);
+  const [swiftConfirmTitle, setSwiftConfirmTitle] = useState('Confirm Action');
+  const [swiftConfirmMessage, setSwiftConfirmMessage] = useState('');
+  const swiftConfirmResolverRef = useRef<((confirmed: boolean) => void) | null>(null);
   const [lcDiscrepancyStats, setLcDiscrepancyStats] = useState({
     total: 0,
     open: 0,
@@ -763,10 +768,11 @@ const BanksPortal: React.FC = () => {
 
   // Get current user role from auth context (already imported at top)
   const userRole = user?.role || '';
+  const normalizedUserRole = normalizeRole(userRole);
 
   // NEW: Hierarchical Tab Structure with Parent/Child Navigation
   const getHierarchicalTabStructure = () => {
-    const isSuperAdmin = userRole === 'ADMIN';
+    const isSuperAdmin = normalizedUserRole === 'ADMIN';
     
     // Define parent categories with their child tabs
     // Role Segregation (Maker-Checker Model):
@@ -780,34 +786,34 @@ const BanksPortal: React.FC = () => {
         id: 'payment-operations',
         label: 'Payment Operations',
         icon: React.createElement(Payment),
-        roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER', 'BANK_MAKER', 'BANK_CHECKER'],
+        roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN', 'BANK OFFICER', 'BANK_MAKER', 'BANK_CHECKER'],
         children: [
           { 
             id: 'payment-methods', 
             label: 'Payment Methods', 
             icon: React.createElement(Payment),
-            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK_MAKER'], // Maker initiates LCs
+            roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN', 'BANK_MAKER'], // Maker initiates LCs
             tabIndex: 0
           },
           { 
             id: 'document-examination', 
             label: `Document Examination${pendingPaymentDocumentReviewCount > 0 ? ` (${pendingPaymentDocumentReviewCount})` : ''}`,
             icon: React.createElement(Description),
-            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK_CHECKER'], // Checker verifies documents
+            roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN', 'BANK_CHECKER'], // Checker verifies documents
             tabIndex: 2
           },
           { 
             id: 'payment-release', 
             label: `Payment Release${lcsForPaymentRelease.length > 0 ? ` (${lcsForPaymentRelease.length})` : ''}`, 
             icon: React.createElement(AttachMoney),
-            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER'], // Officer releases payments
+            roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN', 'BANK OFFICER'], // Officer releases payments
             tabIndex: 3
           },
           { 
             id: 'lc-discrepancies', 
             label: 'LC Discrepancies', 
             icon: React.createElement(Error),
-            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK_MAKER', 'BANK_CHECKER'], // Both maker/checker see discrepancies
+            roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN', 'BANK_MAKER', 'BANK_CHECKER'], // Both maker/checker see discrepancies
             tabIndex: 9
           },
         ]
@@ -816,20 +822,20 @@ const BanksPortal: React.FC = () => {
         id: 'forex-settlements',
         label: 'Forex & Settlements',
         icon: React.createElement(CurrencyExchange),
-        roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER', 'FOREX OFFICER'],
+        roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN', 'BANK OFFICER', 'FOREX OFFICER'],
         children: [
           { 
             id: 'forex-allocations', 
             label: `Forex Allocations${persistedForexAllocations.length > 0 ? ` (${persistedForexAllocations.length})` : ''}`, 
             icon: React.createElement(CurrencyExchange),
-            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'FOREX OFFICER'], // Forex officer handles forex
+            roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN', 'FOREX OFFICER'], // Forex officer handles forex
             tabIndex: 1
           },
           { 
             id: 'lc-settlements', 
             label: `LC Settlements${deliveredShipments.length > 0 ? ` (${deliveredShipments.length})` : ''}`, 
             icon: React.createElement(CheckCircle),
-            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER', 'FOREX OFFICER'], // Both officer types settle
+            roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN', 'BANK OFFICER', 'FOREX OFFICER'], // Both officer types settle
             tabIndex: 5
           },
         ]
@@ -838,13 +844,13 @@ const BanksPortal: React.FC = () => {
         id: 'communication',
         label: 'Communication & Issues',
         icon: React.createElement(MessageOutlined),
-        roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER'],
+        roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN', 'BANK OFFICER'],
         children: [
           { 
             id: 'swift-messages', 
             label: `SWIFT Messages${swiftMessages.length > 0 ? ` (${swiftMessages.length})` : ''}`, 
             icon: React.createElement(AccountBalance),
-            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER'], // Officer handles SWIFT
+            roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN', 'BANK OFFICER'], // Officer handles SWIFT
             tabIndex: 4
           },
         ]
@@ -853,13 +859,13 @@ const BanksPortal: React.FC = () => {
         id: 'service-charges',
         label: 'Service Charges',
         icon: React.createElement(AttachMoney),
-        roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK_ADMIN'],
+        roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN'],
         children: [
           {
             id: 'service-charges',
             label: 'Service Charges',
             icon: React.createElement(AttachMoney),
-            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK_ADMIN'], // Admin only
+            roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN'], // Admin only
             tabIndex: 11
           },
         ]
@@ -874,14 +880,14 @@ const BanksPortal: React.FC = () => {
         id: 'analytics',
         label: 'Analytics',
         icon: React.createElement(Assessment),
-        roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER'],
+        roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN', 'BANK OFFICER'],
         children: [
           {
             id: 'analytics',
             label: 'Analytics',
             icon: React.createElement(Assessment),
-            roles: ['BANKS', 'BANK_APPROVER', 'ADMIN', 'BANK OFFICER'], // Officer views analytics
-            tabIndex: 6
+            roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN', 'BANK OFFICER'], // Officer views analytics
+            tabIndex: 12
           },
         ]
       },
@@ -891,10 +897,10 @@ const BanksPortal: React.FC = () => {
     if (isSuperAdmin) return tabStructure;
     
     return tabStructure
-      .filter(parent => parent.roles.includes(userRole))
+      .filter((parent) => roleMatches(normalizedUserRole, parent.roles))
       .map(parent => ({
         ...parent,
-        children: parent.children.filter(child => child.roles.includes(userRole))
+        children: parent.children.filter((child) => roleMatches(normalizedUserRole, child.roles))
       }))
       .filter(parent => parent.children.length > 0); // Remove parents with no accessible children
   };
@@ -978,6 +984,10 @@ const BanksPortal: React.FC = () => {
       void router.replace('/settings?section=system');
       return;
     }
+    if (tabIndex === 6) {
+      void router.replace('/portals/banks?tab=12');
+      return;
+    }
     // B11 (2026-11-18, merge fix): the All LCs tab (tab 10) was deleted
     // in the merge and stays deleted by intent — do NOT restore it. But
     // ?tab=10 used to fall through silently to tab 0 (Payment Methods)
@@ -1015,26 +1025,26 @@ const BanksPortal: React.FC = () => {
 
   // Legacy compatibility - keep old visibleTabs for backward compatibility
   const getRoleBasedTabs = () => {
-    const isSuperAdmin = userRole === 'ADMIN';
+    const isSuperAdmin = normalizedUserRole === 'ADMIN';
     
     const allTabs = [
-      { index: 0, label: 'Payment Methods', icon: React.createElement(Payment), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'LC Officer', 'Payment Officer'] },
-      { index: 1, label: `Forex Allocations${persistedForexAllocations.length > 0 ? ` (${persistedForexAllocations.length})` : ''}`, icon: React.createElement(CurrencyExchange), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Forex Officer'] },
-      { index: 2, label: `Document Examination${pendingPaymentDocumentReviewCount > 0 ? ` (${pendingPaymentDocumentReviewCount})` : ''}`, icon: React.createElement(Description), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Document Officer'] },
-      { index: 3, label: `Payment Release${lcsForPaymentRelease.length > 0 ? ` (${lcsForPaymentRelease.length})` : ''}`, icon: React.createElement(AttachMoney), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Payment Officer'] },
-      { index: 4, label: `SWIFT Messages${swiftMessages.length > 0 ? ` (${swiftMessages.length})` : ''}`, icon: React.createElement(AccountBalance), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'SWIFT Officer'] },
-      { index: 5, label: `LC Settlements${deliveredShipments.length > 0 ? ` (${deliveredShipments.length})` : ''}`, icon: React.createElement(CheckCircle), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'LC Officer', 'Payment Officer'] },
-      { index: 6, label: 'Analytics', icon: React.createElement(Assessment), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer'] },
+      { index: 0, label: 'Payment Methods', icon: React.createElement(Payment), roles: ['BANKS', 'BANK_ADMIN', 'BANK_APPROVER', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'LC Officer', 'Payment Officer'] },
+      { index: 1, label: `Forex Allocations${persistedForexAllocations.length > 0 ? ` (${persistedForexAllocations.length})` : ''}`, icon: React.createElement(CurrencyExchange), roles: ['BANKS', 'BANK_ADMIN', 'BANK_APPROVER', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Forex Officer'] },
+      { index: 2, label: `Document Examination${pendingPaymentDocumentReviewCount > 0 ? ` (${pendingPaymentDocumentReviewCount})` : ''}`, icon: React.createElement(Description), roles: ['BANKS', 'BANK_ADMIN', 'BANK_APPROVER', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Document Officer'] },
+      { index: 3, label: `Payment Release${lcsForPaymentRelease.length > 0 ? ` (${lcsForPaymentRelease.length})` : ''}`, icon: React.createElement(AttachMoney), roles: ['BANKS', 'BANK_ADMIN', 'BANK_APPROVER', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'Payment Officer'] },
+      { index: 4, label: `SWIFT Messages${swiftMessages.length > 0 ? ` (${swiftMessages.length})` : ''}`, icon: React.createElement(AccountBalance), roles: ['BANKS', 'BANK_ADMIN', 'BANK_APPROVER', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'SWIFT Officer'] },
+      { index: 5, label: `LC Settlements${deliveredShipments.length > 0 ? ` (${deliveredShipments.length})` : ''}`, icon: React.createElement(CheckCircle), roles: ['BANKS', 'BANK_ADMIN', 'BANK_APPROVER', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'LC Officer', 'Payment Officer'] },
+      { index: 12, label: 'Analytics', icon: React.createElement(Assessment), roles: ['BANKS', 'BANK_ADMIN', 'BANK_APPROVER', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer'] },
       // User Management (7) and Audit Trail (8) used to be tabs here.
       // They moved to the account menu (Settings → User Management /
       // System Management, /settings?section=users | system); the
       // ?tab= redirect in the deep-link effect below keeps old
       // deep-links working.
-      { index: 9, label: 'LC Discrepancies', icon: React.createElement(Error), roles: ['BANKS', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'LC Officer', 'Document Officer'] },
+      { index: 9, label: 'LC Discrepancies', icon: React.createElement(Error), roles: ['BANKS', 'BANK_ADMIN', 'BANK_APPROVER', 'ADMIN', 'BANKS Portal Administrator', 'Bank Officer', 'LC Officer', 'Document Officer'] },
     ];
     
     if (isSuperAdmin) return allTabs;
-    return allTabs.filter(tab => tab.roles.includes(userRole));
+    return allTabs.filter((tab) => roleMatches(normalizedUserRole, tab.roles));
   };
   
   const visibleTabs = getRoleBasedTabs();
@@ -2442,6 +2452,9 @@ const BanksPortal: React.FC = () => {
         } else {
           showWarning('Documents Rejected', 'The decision and reason were recorded on the ledger. The exporter can correct and resubmit the documents.');
         }
+        // Keep the reviewed record visible in the same Document Examination
+        // tab by switching to the reviewed/history view immediately.
+        setDocumentExaminationFilter('VERIFIED');
         setVerificationDialogOpen(false);
         setSelectedPayment(null);
         loadBankingData();
@@ -2615,11 +2628,16 @@ const BanksPortal: React.FC = () => {
         processedBy.startsWith('SIMULATED_BANK_PROCESSOR:');
 
       const manualNoTransmissionAttested = !mockSend && !legacyFullSimulation;
-      if (manualNoTransmissionAttested && !window.confirm(
-        `The SENT actor on ${linkedMessageId} is recorded as a bank officer, not as a mock sender. Confirm that this MT103 was NOT transmitted through SWIFT or any other external bank network and was only recorded locally. If it was transmitted, cancel or amend it through the bank's SWIFT channel instead.\n\nContinue only if no external transmission occurred?`
-      )) return;
+      if (
+        manualNoTransmissionAttested &&
+        !(await requestSwiftConfirmation(
+          'Manual External Send Attestation',
+          `The SENT actor on ${linkedMessageId} is recorded as a bank officer, not as a mock sender.\n\nConfirm that this MT103 was NOT transmitted through SWIFT or any other external bank network and was only recorded locally. If it was transmitted, cancel or amend it through the bank's SWIFT channel instead.\n\nContinue only if no external transmission occurred?`
+        ))
+      ) return;
 
-      const confirmed = window.confirm(
+      const confirmed = await requestSwiftConfirmation(
+        'Confirm MT103 Sender Correction',
         `Correct this ${manualNoTransmissionAttested ? 'local-only' : 'simulated'} MT103 sender?\n\nCurrent sender: ${linkedSenderBIC}\nContract buyer bank: ${bankDetails.payingBank} (${bankDetails.payingBankBIC})\n\nFabric will record an auditable counterparty correction. ${manualNoTransmissionAttested ? 'Your no-external-transmission attestation will be recorded with the correction.' : 'This record carries mock workflow markers.'} The server rejects the correction if an Alliance Cloud transmission exists. This correction sends no network message.`
       );
       if (!confirmed) return;
@@ -3197,9 +3215,10 @@ const BanksPortal: React.FC = () => {
       showError('Message Not Sent', 'A simulated buyer-bank acknowledgement is available only after an external send has been recorded as SENT.');
       return;
     }
-    if (!window.confirm(
-      `No buyer-bank response is available for ${messageId}. Record a clearly simulated positive acknowledgement so the workflow can continue to the separate Processing step? This does not contact SWIFT, confirm beneficiary credit, or settle funds.`
-    )) return;
+    if (!(await requestSwiftConfirmation(
+      'Simulate Buyer-Bank Acknowledgement',
+      `No buyer-bank response is available for ${messageId}.\n\nRecord a clearly simulated positive acknowledgement so the workflow can continue to the separate Processing step? This does not contact SWIFT, confirm beneficiary credit, or settle funds.`
+    ))) return;
 
     setSwiftBuyerResponseLoadingId(messageId);
     try {
@@ -3293,9 +3312,10 @@ const BanksPortal: React.FC = () => {
         return;
       }
       const candidate = candidates[0];
-      if (!window.confirm(
+      if (!(await requestSwiftConfirmation(
+        'Confirm Real MT910 Receipt',
         `REAL RECEIVING-BANK MT910 CREDIT ADVICE\n\nAlliance Cloud inbox distribution: ${candidate.distribution.id}\nResponse: ${candidate.messageType}\nSender BIC: ${candidate.senderBic}\nRelated MT103 reference: ${candidate.fields.relatedReference}\nCredited amount: ${candidate.fields.currency} ${Number(candidate.fields.amount).toLocaleString()}\n\nRecord this matched MT910 as RECEIVED on Fabric, then ACK the inbox item to Alliance Cloud? Processing and payment settlement remain separate.`
-      )) return;
+      ))) return;
 
       const receiveResponse = await apiFetch(`/swift/messages/${encodeURIComponent(messageId)}/receive-from-alliance-cloud`, {
         method: 'POST',
@@ -3404,18 +3424,20 @@ const BanksPortal: React.FC = () => {
           : selectedSendTransport.mode === 'mock'
             ? `SIMULATED SEND — NO SWIFT NETWORK\n\nThis records a clearly marked mock sending-bank action for the following approved message. It will not contact SWIFT:\n\n${messageDetails}\n\nContinue with the mock step?`
             : `MANUAL EXTERNAL SEND CONFIRMATION\n\nVerify these Fabric details against the message already transmitted through the bank's SWIFT channel:\n\n${messageDetails}\n\nThis records the bank officer's confirmation on Fabric; the portal does not send through SWIFT in manual mode. Continue?`;
-        if (!window.confirm(confirmation)) return;
+        if (!(await requestSwiftConfirmation('Confirm SWIFT Send Action', confirmation))) return;
       } catch (error: any) {
         showError('SWIFT Message Unavailable', error.message || 'Could not load the current message from Fabric. Refresh the SWIFT Messages tab before recording it as SENT.');
         return;
       }
     }
-    if (action === 'receive' && !window.confirm(
+    if (action === 'receive' && !(await requestSwiftConfirmation(
+      'Confirm SWIFT Receive Action',
       `Confirm that the receiving bank's SWIFT acknowledgment for ${messageId} has been received before recording it as RECEIVED.`
-    )) return;
-    if (action === 'settle' && !window.confirm(
+    ))) return;
+    if (action === 'settle' && !(await requestSwiftConfirmation(
+      'Confirm SWIFT Settlement Action',
       `Confirm that settlement for ${messageId} has been completed through the bank's payment channel. This records the MT103 as SETTLED; the linked exporter payment and LC must still be settled separately from Payment Release.`
-    )) return;
+    ))) return;
     const pastTense: Record<string, string> = {
       approve: 'approved', send: 'sent', receive: 'received',
       process: 'moved to processing', settle: 'settled', reject: 'rejected',
@@ -3694,6 +3716,22 @@ const BanksPortal: React.FC = () => {
   const handleChangeRowsPerPage = (newRowsPerPage: number) => {
     setRowsPerPage(newRowsPerPage);
     setCurrentPage(0);
+  };
+
+  const requestSwiftConfirmation = async (title: string, message: string): Promise<boolean> => {
+    setSwiftConfirmTitle(title);
+    setSwiftConfirmMessage(message);
+    setSwiftConfirmOpen(true);
+    return new Promise<boolean>((resolve) => {
+      swiftConfirmResolverRef.current = resolve;
+    });
+  };
+
+  const resolveSwiftConfirmation = (confirmed: boolean) => {
+    setSwiftConfirmOpen(false);
+    const resolver = swiftConfirmResolverRef.current;
+    swiftConfirmResolverRef.current = null;
+    if (resolver) resolver(confirmed);
   };
 
   // CSV Export Functions
@@ -4180,8 +4218,8 @@ const BanksPortal: React.FC = () => {
                 description: 'Percentage of documents compliant with UCP 600.',
                 clickable: false,
               },
-            ] : activeTab === 6 ? [
-              // Tab 6: Analytics KPIs — F26: was the hardcoded literal
+            ] : activeTab === 12 ? [
+              // Tab 12: Analytics KPIs — F26: was the hardcoded literal
               // '—'. Now the real total from GET /analytics/dashboard
               // (the same endpoint the dashboard reads): LCs + forex +
               // payments + SWIFT records. '—' only while it loads.
@@ -4456,6 +4494,14 @@ const BanksPortal: React.FC = () => {
               devLog('[BANKS] Process step:', paymentId, step);
               
               if (step === 'Approve Request') {
+                if (!['BANK_CHECKER', 'BANK_ADMIN', 'ADMIN'].includes(String(userRole || '').toUpperCase())) {
+                  showWarning(
+                    'Checker Action Required',
+                    'Only Bank Checker (or Bank Admin) can approve an LC request.',
+                    `Your role is ${userRole || 'UNKNOWN'}. Please assign this step to a checker before final issuance.`
+                  );
+                  return;
+                }
                 // Handle LC approval request
                 const lc = letterOfCredits.find((l: any) => l.lcId === paymentId || l.id === paymentId);
                 if (lc) {
@@ -4468,6 +4514,14 @@ const BanksPortal: React.FC = () => {
               }
               
               if (step === 'Issue LC') {
+                if (!['BANK_APPROVER', 'BANK_ADMIN', 'BANKS', 'ADMIN'].includes(String(userRole || '').toUpperCase())) {
+                  showWarning(
+                    'Approver Action Required',
+                    'Only Bank Approver (or Bank Admin) can issue an LC.',
+                    `Your role is ${userRole || 'UNKNOWN'}.`
+                  );
+                  return;
+                }
                 // Handle issuing approved LC (send MT700)
                 const lc = letterOfCredits.find((l: any) => l.lcId === paymentId || l.id === paymentId);
                 if (lc) {
@@ -8597,8 +8651,8 @@ const BanksPortal: React.FC = () => {
         </PortalCard>
       )}
 
-      {/* Tab 6: Analytics */}
-      {activeTab === 6 && (
+      {/* Tab 12: Analytics */}
+      {activeTab === 12 && (
         <AnalyticsDashboard />
       )}
 
@@ -9463,6 +9517,31 @@ const BanksPortal: React.FC = () => {
               </Box>
             </>
           )}
+        </Box>
+      </PortalDialog>
+
+      <PortalDialog
+        brand="BANKS"
+        open={swiftConfirmOpen}
+        onClose={() => resolveSwiftConfirmation(false)}
+        maxWidth="sm"
+        title={swiftConfirmTitle}
+        icon={<Warning />}
+        actions={
+          <Box sx={{ display: 'flex', gap: 2, width: '100%', justifyContent: 'flex-end' }}>
+            <GhostButton brand="BANKS" onClick={() => resolveSwiftConfirmation(false)}>
+              Cancel
+            </GhostButton>
+            <PrimaryButton brand="BANKS" onClick={() => resolveSwiftConfirmation(true)}>
+              Continue
+            </PrimaryButton>
+          </Box>
+        }
+      >
+        <Box sx={{ py: 1 }}>
+          <Typography variant="body2" sx={{ whiteSpace: 'pre-line' }}>
+            {swiftConfirmMessage}
+          </Typography>
         </Box>
       </PortalDialog>
 

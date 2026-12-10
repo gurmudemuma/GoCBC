@@ -12,9 +12,11 @@
 // value anyone can read in the public repository.
 
 import { logger } from '../utils/logger';
+import { getDeploymentProfile, isStrictWorkflowMode } from '../utils/runtimeProfile';
 
 export interface EnvironmentConfig {
   nodeEnv: string;
+  deploymentProfile: string;
   jwtSecret: string;
   jwtExpiry: string;
   fabricRequired: boolean;
@@ -66,13 +68,15 @@ export function getJwtExpiry(): string {
 
 export function validateEnvironment(): EnvironmentConfig {
   const nodeEnv = process.env.NODE_ENV || 'development';
+  const deploymentProfile = getDeploymentProfile();
 
   // Fail fast on a missing/weak JWT secret — this is the gate that
   // makes the forgeable-token finding impossible to deploy by accident.
   const jwtSecret = getJwtSecret();
   const jwtExpiry = getJwtExpiry();
 
-  const isProduction = nodeEnv === 'production';
+  const isProduction = nodeEnv === 'production' || deploymentProfile === 'production';
+  const strictWorkflowMode = isStrictWorkflowMode();
   const fabricRequired = process.env.FABRIC_REQUIRED === 'true';
   if (isProduction && !fabricRequired) {
     throw new Error('FABRIC_REQUIRED=true is mandatory in production.');
@@ -97,6 +101,21 @@ export function validateEnvironment(): EnvironmentConfig {
   }
   if (isProduction && process.env.FABRIC_DEV_LOCAL_MSP_IDENTITIES === 'true') {
     throw new Error('FABRIC_DEV_LOCAL_MSP_IDENTITIES must not be enabled in production.');
+  }
+  if (strictWorkflowMode && !fabricRequired) {
+    throw new Error('Strict workflow mode requires FABRIC_REQUIRED=true.');
+  }
+  if (strictWorkflowMode && process.env.SKIP_SERVICE_CHARGES === 'true') {
+    throw new Error('Strict workflow mode requires SKIP_SERVICE_CHARGES=false.');
+  }
+  if (strictWorkflowMode && process.env.CBE_BIRR_MOCK_ENABLED === 'true') {
+    throw new Error('Strict workflow mode requires CBE_BIRR_MOCK_ENABLED=false.');
+  }
+  if (strictWorkflowMode && process.env.SWIFT_MOCK_SEND_ENABLED === 'true') {
+    throw new Error('Strict workflow mode requires SWIFT_MOCK_SEND_ENABLED=false.');
+  }
+  if (strictWorkflowMode && process.env.SWIFT_SIMULATION_ENABLED === 'true') {
+    throw new Error('Strict workflow mode requires SWIFT_SIMULATION_ENABLED=false.');
   }
 
   const databaseUrl =
@@ -139,12 +158,14 @@ export function validateEnvironment(): EnvironmentConfig {
   }
 
   logger.info(
-    `Environment validated (NODE_ENV=${nodeEnv}, JWT_EXPIRY=${jwtExpiry}, ` +
-      `FABRIC_REQUIRED=${fabricRequired}, FABRIC_MIN_ORDERER_CONSENTERS=${fabricMinOrdererConsenters})`
+    `Environment validated (NODE_ENV=${nodeEnv}, DEPLOYMENT_PROFILE=${deploymentProfile}, ` +
+      `JWT_EXPIRY=${jwtExpiry}, FABRIC_REQUIRED=${fabricRequired}, ` +
+      `FABRIC_MIN_ORDERER_CONSENTERS=${fabricMinOrdererConsenters}, STRICT_WORKFLOW=${strictWorkflowMode})`
   );
 
   return {
     nodeEnv,
+    deploymentProfile,
     jwtSecret,
     jwtExpiry,
     fabricRequired,

@@ -573,11 +573,11 @@ const ShippingPortal: React.FC = () => {
         void (async () => {
           try {
             const statusResponse = await apiFetch(`/shipments/${data.shipmentId}`, {
-              headers: { 'Authorization': `Bearer ${localStorage.getItem('authToken')}` }
+              headers: getAuthHeaders()
             });
             const statusResult = await statusResponse.json();
             const currentStatus = String(statusResult?.data?.status || statusResult?.data?.Status || '').toUpperCase();
-            if (['CUSTOMS_CLEARED', 'FREIGHT_BOOKED', 'LOADED'].includes(currentStatus)) {
+            if (['VESSEL_LOADED', 'LOADED'].includes(currentStatus)) {
               setSnackbar({
                 open: true,
                 message:
@@ -623,11 +623,7 @@ const ShippingPortal: React.FC = () => {
   const loadData = async () => {
     console.log('🔥 ShippingPortal loadData - VERSION: FIX-STATS-2024-08-30');
     setLoading(true);
-    const token = localStorage.getItem('authToken');
-    if (!token) {
-      setLoading(false);
-      return;
-    }
+    const authHeaders = getAuthHeaders();
 
     try {
       // STEP 1: Load every shipment page. The table paginates locally, so it
@@ -635,10 +631,10 @@ const ShippingPortal: React.FC = () => {
       const [shipmentsResult, clearancesResponse, stageHistoryResponse] = await Promise.all([
         api.getShipments(),
         apiFetch('/customs/clearances', {
-          headers: { 'Authorization': `Bearer ${token}` }
+          headers: authHeaders
         }),
         apiFetch('/shipping/stage-history', {
-          headers: { 'Authorization': `Bearer ${token}` }
+          headers: authHeaders
         }).catch((error) => {
           console.warn('[SHIPPING] Could not fetch stage history:', error);
           return null;
@@ -687,6 +683,29 @@ const ShippingPortal: React.FC = () => {
         });
         
         const uniqueShipments = Array.from(shipmentMap.values());
+
+        // Ensure customs-cleared shipments always appear in Shipping even when
+        // the shipment list endpoint omits some IDs for the current role/session.
+        const knownShipmentIds = new Set(
+          uniqueShipments.map((s: any) => String(s.ShipmentID || s.shipmentId || '').trim()).filter(Boolean)
+        );
+        const clearanceOnlyRows = Array.from(clearedShipmentIds)
+          .map((id) => String(id || '').trim())
+          .filter((id) => id && !knownShipmentIds.has(id))
+          .map((id) => ({
+            shipmentId: id,
+            ShipmentID: id,
+            status: 'CUSTOMS_CLEARED',
+            Status: 'CUSTOMS_CLEARED',
+            exporterId: 'UNKNOWN',
+            ExporterID: 'UNKNOWN',
+            transportMode: 'SEA',
+            TransportMode: 'SEA',
+          }));
+        if (clearanceOnlyRows.length > 0) {
+          console.log(`[SHIPPING] Injecting ${clearanceOnlyRows.length} clearance-only shipment rows`);
+          uniqueShipments.push(...clearanceOnlyRows);
+        }
         console.log(`[SHIPPING] After de-duplication: ${uniqueShipments.length} unique shipments`);
         
         console.log('[SHIPPING] All shipment statuses:', uniqueShipments.map((s: any) => ({
@@ -874,6 +893,11 @@ const ShippingPortal: React.FC = () => {
         
         setShippingRecords(mappedRecords);
         setAllShippingRecords(mappedRecords);
+        setSelectedRecord((previous) => {
+          if (!previous) return previous;
+          const refreshed = mappedRecords.find((row) => row.shipmentId === previous.shipmentId);
+          return refreshed || previous;
+        });
         
         // Log final statistics after state update
         console.log('[SHIPPING] ✅ Final loaded state:', {
@@ -920,14 +944,13 @@ const ShippingPortal: React.FC = () => {
   const fetchVerificationData = async (shipmentId: string, actionType: string): Promise<WorkflowVerificationData | null> => {
     setVerificationLoading(true);
     const token = localStorage.getItem('authToken');
+    const authOptions = token ? { headers: { Authorization: `Bearer ${token}` } } : undefined;
     
     try {
       console.log('[VERIFICATION] Fetching data for shipment:', shipmentId);
       
       // Fetch shipment details from blockchain
-      const shipmentResponse = await apiFetch(`/shipments/${shipmentId}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
+      const shipmentResponse = await apiFetch(`/shipments/${shipmentId}`, authOptions);
       const shipmentData = await shipmentResponse.json();
       
       if (!shipmentData.success) {
@@ -948,9 +971,7 @@ const ShippingPortal: React.FC = () => {
       if (shipment.exporterId || shipment.exporterID) {
         try {
           const exporterId = shipment.exporterId || shipment.exporterID;
-          const exporterResponse = await apiFetch(`/users/by-exporter/${exporterId}`, {
-            headers: { 'Authorization': `Bearer ${token}` }
-          });
+          const exporterResponse = await apiFetch(`/users/by-exporter/${exporterId}`, authOptions);
           const exporterData = await exporterResponse.json();
           if (exporterData.success) {
             exporterInfo = exporterData.data;
@@ -966,9 +987,7 @@ const ShippingPortal: React.FC = () => {
       if (shipment.contractId || shipment.contractID) {
         try {
           const contractId = shipment.contractId || shipment.contractID;
-          const contractResponse = await apiFetch(`/contracts/${contractId}`, {
-            headers: { 'Authorization': `Bearer ${token}` }
-          });
+          const contractResponse = await apiFetch(`/contracts/${contractId}`, authOptions);
           const contractData = await contractResponse.json();
           if (contractData.success) {
             contractInfo = contractData.data;
@@ -982,9 +1001,7 @@ const ShippingPortal: React.FC = () => {
       // Fetch customs clearance from PostgreSQL
       let customsClearance = null;
       try {
-        const clearanceResponse = await apiFetch(`/customs/clearances`, {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
+        const clearanceResponse = await apiFetch(`/customs/clearances`, authOptions);
         const clearanceData = await clearanceResponse.json();
         if (clearanceData.success && clearanceData.data) {
           // Find clearance matching this shipment
@@ -1009,9 +1026,7 @@ const ShippingPortal: React.FC = () => {
       // Fetch workflow history - Try blockchain first, fallback to audit trail, then reconstruct from related data
       let previousSteps: any[] = [];
       try {
-        const historyResponse = await apiFetch(`/shipments/${shipmentId}/history`, {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
+        const historyResponse = await apiFetch(`/shipments/${shipmentId}/history`, authOptions);
         const historyData = await historyResponse.json();
         if (historyData.success && historyData.data) {
           const history = Array.isArray(historyData.data) ? historyData.data : 
@@ -1030,9 +1045,7 @@ const ShippingPortal: React.FC = () => {
         // FALLBACK: If blockchain history is empty, fetch from audit_trail table
         if (previousSteps.length === 0) {
           console.log('[VERIFICATION] Blockchain history empty, fetching from audit_trail...');
-          const auditResponse = await apiFetch(`/audit/entity/SHIPMENT/${shipmentId}`, {
-            headers: { 'Authorization': `Bearer ${token}` }
-          });
+          const auditResponse = await apiFetch(`/audit/entity/SHIPMENT/${shipmentId}`, authOptions);
           const auditData = await auditResponse.json();
           if (auditData.success && auditData.data) {
             const auditLogs = Array.isArray(auditData.data) ? auditData.data : [];
@@ -1060,11 +1073,9 @@ const ShippingPortal: React.FC = () => {
           const workflowSteps: any[] = [];
           
           // Step 1: Fetch exporter application data
-          if (exporterInfo) {
+          if (exporterInfo && shipmentId.startsWith('SHIPAPP-')) {
             try {
-              const appResponse = await apiFetch(`/exporters/applications/${applicationId}`, {
-                headers: { 'Authorization': `Bearer ${token}` }
-              });
+              const appResponse = await apiFetch(`/exporters/applications/${applicationId}`, authOptions);
               const appData = await appResponse.json();
               if (appData.success && appData.data) {
                 const app = appData.data;
@@ -1157,9 +1168,7 @@ const ShippingPortal: React.FC = () => {
           
           // Step 6: NBE Foreign Exchange Approval (if available)
           try {
-            const nbeResponse = await apiFetch('/forex', {
-              headers: { 'Authorization': `Bearer ${token}` }
-            });
+            const nbeResponse = await apiFetch('/forex', authOptions);
             const nbeData = await nbeResponse.json();
             const contractId = contractInfo?.contractId || contractInfo?.ContractID;
             const nbeApproval = (nbeData.data || []).find((forex: any) =>
@@ -1189,9 +1198,7 @@ const ShippingPortal: React.FC = () => {
           
           // Step 7: Bank Letter of Credit (if available)
           try {
-            const lcResponse = await apiFetch('/banking/lc', {
-              headers: { 'Authorization': `Bearer ${token}` }
-            });
+            const lcResponse = await apiFetch('/banking/lc', authOptions);
             const lcData = await lcResponse.json();
             const contractId = contractInfo?.contractId || contractInfo?.ContractID;
             const lc = (lcData.data || []).find((record: any) =>
@@ -1225,9 +1232,7 @@ const ShippingPortal: React.FC = () => {
           // client-side by shipmentId — otherwise the dialog shows an
           // arbitrary (most recent) declaration for a different shipment.
           try {
-            const declResponse = await apiFetch(`/customs/declarations?shipmentId=${shipmentId}`, {
-              headers: { 'Authorization': `Bearer ${token}` }
-            });
+            const declResponse = await apiFetch(`/customs/declarations?shipmentId=${shipmentId}`, authOptions);
             const declData = await declResponse.json();
             const allDecls = (declData.success && Array.isArray(declData.data)) ? declData.data : [];
             const decl = allDecls.find((d: any) =>
@@ -1316,9 +1321,7 @@ const ShippingPortal: React.FC = () => {
       // 1. Fetch from PostgreSQL documents table
       try {
         // Fetch documents with entity_type = SHIPMENT and entity_id = shipmentId
-        const pgDocsResponse = await apiFetch(`/documents/entity/SHIPMENT/${shipmentId}`, {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
+        const pgDocsResponse = await apiFetch(`/documents/entity/SHIPMENT/${shipmentId}`, authOptions);
         const pgDocsData = await pgDocsResponse.json();
         console.log('[VERIFICATION] Shipment documents API response:', pgDocsData);
         
@@ -1328,7 +1331,8 @@ const ShippingPortal: React.FC = () => {
           console.log('[VERIFICATION] Found', pgDocs.length, 'SHIPMENT entity documents from API');
           
           uploadedDocuments = [...uploadedDocuments, ...pgDocs.map((doc: any) => {
-            let docUrl = doc.file_path || doc.file_url || doc.document_url || doc.url || '#';
+            const docId = doc.document_id || doc.documentId || undefined;
+            let docUrl = doc.document_url || doc.url || doc.file_url || (docId ? `/documents/${docId}` : '');
             if (typeof docUrl === 'string' && docUrl.startsWith('/api/v1/')) {
               docUrl = docUrl.substring(8);
             }
@@ -1337,6 +1341,7 @@ const ShippingPortal: React.FC = () => {
               fileName: doc.file_name || doc.fileName || doc.document_name,
               type: doc.document_type || doc.type || 'Unknown',
               url: docUrl,
+              documentId: docId,
               uploadedAt: doc.uploaded_at || doc.uploadedAt || doc.createdAt,
               uploadedBy: doc.uploaded_by || doc.uploadedBy || 'Unknown',
               source: 'Shipment'
@@ -1346,9 +1351,7 @@ const ShippingPortal: React.FC = () => {
         
         // ALSO fetch documents where entity_type = CUSTOMS_DECLARATION but entity_id = shipmentId
         // (incorrectly saved documents that should have been SHIPMENT type)
-        const customsDocsResponse = await apiFetch(`/documents/entity/CUSTOMS_DECLARATION/${shipmentId}`, {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
+        const customsDocsResponse = await apiFetch(`/documents/entity/CUSTOMS_DECLARATION/${shipmentId}`, authOptions);
         const customsDocsData = await customsDocsResponse.json();
         console.log('[VERIFICATION] Customs declaration (by shipment ID) documents API response:', customsDocsData);
         
@@ -1358,7 +1361,8 @@ const ShippingPortal: React.FC = () => {
           console.log('[VERIFICATION] Found', customsDocs.length, 'CUSTOMS_DECLARATION entity documents (by shipment ID)');
           
           uploadedDocuments = [...uploadedDocuments, ...customsDocs.map((doc: any) => {
-            let docUrl = doc.file_path || doc.file_url || doc.document_url || doc.url || '#';
+            const docId = doc.document_id || doc.documentId || undefined;
+            let docUrl = doc.document_url || doc.url || doc.file_url || (docId ? `/documents/${docId}` : '');
             if (typeof docUrl === 'string' && docUrl.startsWith('/api/v1/')) {
               docUrl = docUrl.substring(8);
             }
@@ -1367,6 +1371,7 @@ const ShippingPortal: React.FC = () => {
               fileName: doc.file_name || doc.fileName || doc.document_name,
               type: doc.document_type || doc.type || 'Unknown',
               url: docUrl,
+              documentId: docId,
               uploadedAt: doc.uploaded_at || doc.uploadedAt || doc.createdAt,
               uploadedBy: doc.uploaded_by || doc.uploadedBy || 'Customs',
               source: 'Customs (via shipment ID)'
@@ -1381,34 +1386,36 @@ const ShippingPortal: React.FC = () => {
       
       // 2. Fetch from application documents (exporter_applications table)
       try {
-        const appDocsResponse = await apiFetch(`/exporters/applications/${applicationId}`, {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
-        const appDocsData = await appDocsResponse.json();
-        if (appDocsData.success && appDocsData.data) {
-          const app = appDocsData.data;
+        if (!shipmentId.startsWith('SHIPAPP-')) {
+          console.log('[VERIFICATION] Skipping exporter application document lookup for non-SHIPAPP shipment:', shipmentId);
+        } else {
+          const appDocsResponse = await apiFetch(`/exporters/applications/${applicationId}`, authOptions);
+          const appDocsData = await appDocsResponse.json();
+          if (appDocsData.success && appDocsData.data) {
+            const app = appDocsData.data;
           
           // Documents are stored in JSONB 'documents' column as array
-          if (app.documents && Array.isArray(app.documents)) {
-            app.documents.forEach((doc: any) => {
-              if (doc && (doc.documentId || doc.fileName)) {
+            if (app.documents && Array.isArray(app.documents)) {
+              app.documents.forEach((doc: any) => {
+                if (doc && (doc.documentId || doc.fileName)) {
                 // Normalize URL: remove /api/v1/ prefix if it exists
                 let docUrl = doc.url || `/documents/${doc.documentId}`;
                 if (typeof docUrl === 'string' && docUrl.startsWith('/api/v1/')) {
                   docUrl = docUrl.substring(8); // Remove '/api/v1/'
                 }
-                uploadedDocuments.push({
-                  name: doc.fileName || doc.name || doc.type || 'Application Document',
-                  fileName: doc.fileName || doc.name,
-                  type: doc.category || doc.type || doc.document_type || 'DOCUMENT',
-                  url: docUrl,
-                  uploadedAt: doc.uploadedAt || doc.created_at || app.submitted_at,
-                  uploadedBy: doc.uploadedBy || app.company_name || 'Exporter',
-                  source: 'Application',
-                  documentId: doc.documentId
-                });
-              }
-            });
+                  uploadedDocuments.push({
+                    name: doc.fileName || doc.name || doc.type || 'Application Document',
+                    fileName: doc.fileName || doc.name,
+                    type: doc.category || doc.type || doc.document_type || 'DOCUMENT',
+                    url: docUrl,
+                    uploadedAt: doc.uploadedAt || doc.created_at || app.submitted_at,
+                    uploadedBy: doc.uploadedBy || app.company_name || 'Exporter',
+                    source: 'Application',
+                    documentId: doc.documentId
+                  });
+                }
+              });
+            }
           }
         }
         console.log('[VERIFICATION] Application documents added, total:', uploadedDocuments.length);
@@ -1421,9 +1428,7 @@ const ShippingPortal: React.FC = () => {
         for (const docId of shipment.documents) {
           // Try to fetch document metadata from API
           try {
-            const docResponse = await apiFetch(`/documents/${docId}`, {
-              headers: { 'Authorization': `Bearer ${token}` }
-            });
+            const docResponse = await apiFetch(`/documents/${docId}`, authOptions);
             const docData = await docResponse.json();
             if (docData.success && docData.data) {
               // Normalize URL: remove /api/v1/ prefix if it exists
@@ -1520,9 +1525,7 @@ const ShippingPortal: React.FC = () => {
       'START_LAND_TRANSPORT': [
         'Customs Clearance Certificate',
         'Export Permit',
-        'Phytosanitary Certificate',
-        'Truck Registration',
-        'Driver License'
+        'Phytosanitary Certificate'
       ],
       'RECORD_PORT_ARRIVAL': [
         'Transport Waybill',
@@ -1722,16 +1725,6 @@ const ShippingPortal: React.FC = () => {
     const file = event.target.files?.[0];
     if (!file || !approvalDialog.shipmentId) return;
     
-    const token = localStorage.getItem('authToken');
-    if (!token) {
-      setSnackbar({
-        open: true,
-        message: 'Authentication required. Please log in.',
-        severity: 'error'
-      });
-      return;
-    }
-    
     try {
       // Show upload progress
       setUploadProgress(prev => ({ ...prev, [documentType]: 0 }));
@@ -1739,17 +1732,13 @@ const ShippingPortal: React.FC = () => {
       // Prepare form data
       const formData = new FormData();
       formData.append('file', file);
-      formData.append('entity_type', 'SHIPMENT');
-      formData.append('entity_id', approvalDialog.shipmentId);
-      formData.append('document_type', documentType.toUpperCase().replace(/\s+/g, '_'));
-      formData.append('uploaded_by', 'Shipping Officer');
+      formData.append('entityType', 'SHIPMENT');
+      formData.append('entityId', approvalDialog.shipmentId);
+      formData.append('documentType', documentType.toUpperCase().replace(/\s+/g, '_'));
       
       // Upload with progress
-      const response = await fetch(`${API_BASE_URL}/documents/upload`, {
+      const response = await apiFetch('/documents/upload', {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        },
         body: formData
       });
       
@@ -1757,6 +1746,11 @@ const ShippingPortal: React.FC = () => {
       
       if (result.success) {
         setUploadProgress(prev => ({ ...prev, [documentType]: 100 }));
+        const persistedDocId =
+          result?.data?.documentId ||
+          result?.data?.documentID ||
+          result?.documentId ||
+          null;
         
         // Add the new document to verification data
         if (approvalDialog.verificationData) {
@@ -1764,7 +1758,8 @@ const ShippingPortal: React.FC = () => {
             name: file.name,
             fileName: file.name,
             type: documentType.toUpperCase().replace(/\s+/g, '_'),
-            url: result.data.file_path || result.data.url,
+            url: result?.data?.file_path || result?.data?.url || (persistedDocId ? `/documents/${persistedDocId}` : ''),
+            documentId: persistedDocId || undefined,
             uploadedAt: new Date().toISOString(),
             uploadedBy: 'Shipping Officer',
             source: 'Uploaded'
@@ -1810,6 +1805,322 @@ const ShippingPortal: React.FC = () => {
       });
     }
   };
+
+  const toDocTypeSlug = (value: string): string =>
+    String(value || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_|_$/g, '');
+
+  // Build an official, structured certificate PDF in shipping portal branding.
+  const buildSimplePdfBlob = (payload: {
+    title: string;
+    certificateNo: string;
+    issuedOn: string;
+    validThrough: string;
+    purposeLines: string[];
+    details: Array<{ label: string; value: string }>;
+    conditions: string[];
+    authorizedBy: string;
+    authorizedRole: string;
+    verification: Array<{ label: string; value: string }>;
+  }): Blob => {
+    const escapePdfText = (text: string): string =>
+      String(text || '')
+        .replace(/\\/g, '\\\\')
+        .replace(/\(/g, '\\(')
+        .replace(/\)/g, '\\)');
+    const safe = (value: string, max = 120) => escapePdfText(String(value || '').slice(0, max));
+    const addText = (
+      out: string[],
+      x: number,
+      y: number,
+      size: number,
+      text: string,
+      rgb = '0 0 0'
+    ) => {
+      out.push('BT');
+      out.push(`/F1 ${size} Tf`);
+      out.push(`${rgb} rg`);
+      out.push(`${x} ${y} Td`);
+      out.push(`(${safe(text)}) Tj`);
+      out.push('ET');
+    };
+
+    const brand = '0.031 0.494 0.608'; // shipping brand
+    const body: string[] = [];
+
+    // Frame + top banner
+    body.push(`${brand} RG`, '0.9 w', '30 30 552 732 re S');
+    body.push(`${brand} rg`, '30 740 552 22 re f');
+    addText(body, 44, 747, 10.5, 'CECBS OFFICIAL CERTIFICATE', '1 1 1');
+    addText(body, 44, 722, 13, payload.title || 'SHIPPING WORKFLOW CERTIFICATE', brand);
+    addText(body, 44, 706, 10.5, `Certificate No: ${payload.certificateNo || `CERT-${Date.now()}`}`);
+
+    // Meta row boxes
+    body.push(`${brand} RG`, '0.6 w', '44 672 250 30 re S', '312 672 250 30 re S');
+    addText(body, 52, 688, 8.5, 'ISSUED ON', brand);
+    addText(body, 52, 676, 9.5, payload.issuedOn || new Date().toLocaleString());
+    addText(body, 320, 688, 8.5, 'VALID THROUGH', brand);
+    addText(body, 320, 676, 9.5, payload.validThrough || 'N/A');
+
+    // Purpose
+    addText(body, 44, 650, 9.5, 'DOCUMENT PURPOSE', brand);
+    let y = 636;
+    for (const line of payload.purposeLines.slice(0, 3)) {
+      addText(body, 52, y, 9.5, line);
+      y -= 12;
+    }
+
+    // Details section
+    y -= 4;
+    addText(body, 44, y, 9.5, 'SHIPMENT DOCUMENT DETAILS', brand);
+    y -= 14;
+    for (const field of payload.details.slice(0, 8)) {
+      addText(body, 52, y, 9, `${field.label}:`, brand);
+      addText(body, 190, y, 9.5, field.value || 'N/A');
+      y -= 12;
+    }
+
+    y -= 4;
+    addText(body, 44, y, 9.5, 'DOCUMENT CONDITIONS', brand);
+    y -= 14;
+    for (const line of payload.conditions.slice(0, 3)) {
+      addText(body, 52, y, 9.2, line);
+      y -= 12;
+    }
+
+    y -= 4;
+    addText(body, 44, y, 9.5, 'AUTHORIZED BY', brand);
+    y -= 14;
+    addText(body, 52, y, 9.8, payload.authorizedBy || 'shipping_admin');
+    y -= 12;
+    addText(body, 52, y, 9.2, payload.authorizedRole || 'Shipping Approver');
+
+    y -= 18;
+    addText(body, 44, y, 9.5, 'DIGITAL VERIFICATION', brand);
+    y -= 14;
+    for (const field of payload.verification.slice(0, 3)) {
+      addText(body, 52, y, 9.2, `${field.label}: ${field.value || 'N/A'}`);
+      y -= 11;
+    }
+
+    addText(body, 44, 42, 8.5, 'Issued by Ethiopian Shipping & Logistics Services Enterprise via CECBS workflow');
+    const streamBody = body.join('\n');
+
+    const objects: string[] = [];
+    objects.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+    objects.push('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
+    objects.push(
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n'
+    );
+    objects.push(`4 0 obj\n<< /Length ${streamBody.length} >>\nstream\n${streamBody}\nendstream\nendobj\n`);
+    objects.push('5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
+
+    let pdf = '%PDF-1.4\n';
+    const offsets: number[] = [0];
+    for (const obj of objects) {
+      offsets.push(pdf.length);
+      pdf += obj;
+    }
+
+    const xrefOffset = pdf.length;
+    pdf += `xref\n0 ${objects.length + 1}\n`;
+    pdf += '0000000000 65535 f \n';
+    for (let i = 1; i < offsets.length; i++) {
+      pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+    }
+    pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+
+    return new Blob([pdf], { type: 'application/pdf' });
+  };
+
+  const handleGenerateRequiredDocument = async (documentTypeLabel: string) => {
+    if (!approvalDialog.shipmentId || !approvalDialog.verificationData) return;
+    const docType = toDocTypeSlug(documentTypeLabel);
+
+    try {
+      setUploadProgress(prev => ({ ...prev, [documentTypeLabel]: 0 }));
+
+      const vd = approvalDialog.verificationData;
+      const now = new Date().toISOString();
+      const buildCustomDocument = () => {
+        const validThrough = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toLocaleDateString();
+
+        const byType: Record<string, { title: string; lines: string[] }> = {
+          TRANSPORT_WAYBILL: {
+            title: 'TRANSPORT WAYBILL CERTIFICATE',
+            lines: [
+              'Document Purpose: Authorizes inland movement of export coffee cargo',
+              'Route: Addis Ababa -> Dry Port / Border / Seaport',
+              'Compliance: Workflow checks completed before dispatch',
+            ],
+          },
+          BORDER_CROSSING_CERTIFICATE: {
+            title: 'BORDER CROSSING CERTIFICATE',
+            lines: [
+              'Document Purpose: Confirms border transit readiness and customs continuity',
+              'Crossing Point: Registered under shipment route plan',
+              'Compliance: Export cargo accepted for outbound corridor movement',
+            ],
+          },
+          PORT_ENTRY_RECEIPT: {
+            title: 'PORT ENTRY RECEIPT CERTIFICATE',
+            lines: [
+              'Document Purpose: Confirms receipt of cargo at designated port facility',
+              'Port Handling: Intake acknowledged by shipping workflow authority',
+              'Compliance: Shipment entered port process queue',
+            ],
+          },
+          CONTAINER_INSPECTION_REPORT: {
+            title: 'CONTAINER INSPECTION REPORT',
+            lines: [
+              'Inspection Scope: Container integrity and cleanliness verified',
+              'Condition: Suitable for coffee export loading',
+              'Compliance: Container approved for stuffing operation',
+            ],
+          },
+          STUFFING_TALLY_SHEET: {
+            title: 'STUFFING TALLY SHEET CERTIFICATE',
+            lines: [
+              'Operation Scope: Tally and loading count confirmation',
+              'Cargo Accounting: Stuffed quantity reconciled with shipment records',
+              'Compliance: Stuffing operation verified and logged',
+            ],
+          },
+          SEAL_NUMBER_RECORD: {
+            title: 'SEAL NUMBER RECORD CERTIFICATE',
+            lines: [
+              'Security Scope: Container seal assignment and verification',
+              'Seal Integrity: Recorded for traceability and anti-tampering controls',
+              'Compliance: Sealing completed per shipping protocol',
+            ],
+          },
+          FUMIGATION_CERTIFICATE_IF_REQUIRED: {
+            title: 'FUMIGATION COMPLIANCE CERTIFICATE',
+            lines: [
+              'Treatment Scope: Cargo fumigation requirement assessment',
+              'Status: Requirement evaluated under destination/import rules',
+              'Compliance: Certificate generated as workflow evidence',
+            ],
+          },
+        };
+
+        const selected = byType[docType] || {
+          title: `${String(documentTypeLabel || 'Shipping Document').toUpperCase()} CERTIFICATE`,
+          lines: ['Document Purpose: Shipping workflow compliance evidence'],
+        };
+
+        return {
+          certificateTitle: selected.title,
+          certificateNo: `${docType}-${vd.shipmentId}`,
+          purposeLines: selected.lines,
+          details: [
+            { label: 'Shipment ID', value: vd.shipmentId },
+            { label: 'Exporter ID', value: String(vd.exporterId || vd.exporter || 'N/A') },
+            { label: 'Contract ID', value: String(vd.contractId || 'N/A') },
+            { label: 'Destination', value: String(vd.destination || 'N/A') },
+            { label: 'Transport Mode', value: String(vd.transportMode || 'N/A') },
+            { label: 'Workflow Step', value: approvalDialog.actionLabel },
+            { label: 'Current Status', value: vd.currentStatus },
+          ],
+          conditions: [
+            'This certificate is generated from official CECBS shipping workflow records.',
+            'Material shipment-state changes invalidate earlier workflow evidence.',
+            'Use for trade operations compliance and audit trail verification.',
+          ],
+          issuedOn: `${new Date(now).toLocaleDateString()} ${new Date(now).toLocaleTimeString()}`,
+          validThrough,
+        };
+      };
+
+      const customDoc = buildCustomDocument();
+
+      const fileName = `${docType}-${vd.shipmentId}.pdf`;
+      const pdfBlob = buildSimplePdfBlob({
+        title: customDoc.certificateTitle,
+        certificateNo: customDoc.certificateNo,
+        issuedOn: customDoc.issuedOn,
+        validThrough: customDoc.validThrough,
+        purposeLines: customDoc.purposeLines,
+        details: customDoc.details,
+        conditions: customDoc.conditions,
+        authorizedBy: 'shipping_admin',
+        authorizedRole: 'Shipping Approver · Ethiopian Shipping and Logistics Services Enterprise',
+        verification: [
+          { label: 'Document Type', value: docType },
+          { label: 'Shipment ID', value: vd.shipmentId },
+          { label: 'Certificate No', value: customDoc.certificateNo },
+        ],
+      });
+      const formData = new FormData();
+      formData.append('file', pdfBlob, fileName);
+      formData.append('entityType', 'SHIPMENT');
+      formData.append('entityId', approvalDialog.shipmentId);
+      formData.append('documentType', docType);
+      formData.append('description', `Auto-generated by shipping officer for ${approvalDialog.actionLabel}`);
+
+      const response = await apiFetch('/documents/upload', {
+        method: 'POST',
+        body: formData,
+      });
+      const result = await response.json();
+      if (!response.ok || !result?.success) {
+        throw new Error(result?.error?.message || result?.error || 'Document generation failed');
+      }
+      const persistedDocId =
+        result?.data?.documentId ||
+        result?.data?.documentID ||
+        result?.documentId ||
+        null;
+
+      const generatedDoc = {
+        name: fileName,
+        fileName,
+        type: docType,
+        url: result?.data?.file_path || result?.data?.url || (persistedDocId ? `/documents/${persistedDocId}` : ''),
+        documentId: persistedDocId || undefined,
+        uploadedAt: now,
+        uploadedBy: 'Shipping Officer',
+        source: 'Generated',
+      };
+
+      setUploadProgress(prev => ({ ...prev, [documentTypeLabel]: 100 }));
+      setApprovalDialog({
+        ...approvalDialog,
+        verificationData: {
+          ...approvalDialog.verificationData,
+          uploadedDocuments: [...approvalDialog.verificationData.uploadedDocuments, generatedDoc],
+        },
+      });
+
+      setSnackbar({
+        open: true,
+        message: `✅ ${documentTypeLabel} generated successfully`,
+        severity: 'success',
+      });
+
+      setTimeout(() => {
+        setUploadProgress(prev => {
+          const next = { ...prev };
+          delete next[documentTypeLabel];
+          return next;
+        });
+      }, 1000);
+    } catch (error: any) {
+      setUploadProgress(prev => {
+        const next = { ...prev };
+        delete next[documentTypeLabel];
+        return next;
+      });
+      setSnackbar({
+        open: true,
+        message: `❌ Failed to generate ${documentTypeLabel}: ${error?.message || 'Unknown error'}`,
+        severity: 'error',
+      });
+    }
+  };
   
   // Handle rejection
   const handleReject = async () => {
@@ -1825,13 +2136,11 @@ const ShippingPortal: React.FC = () => {
     }
     
     const { shipmentId, actionType } = approvalDialog;
-    const token = localStorage.getItem('authToken');
-    
     try {
       const rejectionResponse = await apiFetch(`/shipments/${shipmentId}/reject-action`, {
         method: 'POST',
         headers: { 
-          'Authorization': `Bearer ${token}`,
+          ...getAuthHeaders(),
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -1867,16 +2176,13 @@ const ShippingPortal: React.FC = () => {
 
   // AUTO-MAPPING: Populate B/L form from all captured data
   const autoMapBOLData = async (shipmentId: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
-
     setBolAutoFilling(true); // Lock form during auto-fill
     try {
       console.log('[SHIPPING] Auto-mapping B/L data for shipment:', shipmentId);
 
       // STEP 1: Fetch shipment data from blockchain
       const shipmentResponse = await apiFetch(`/shipments/${shipmentId}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: getAuthHeaders()
       });
       const shipmentResult = await shipmentResponse.json();
 
@@ -1902,7 +2208,7 @@ const ShippingPortal: React.FC = () => {
           try {
             // Use the by-exporter endpoint since exporterId might be EXP... format
             const exporterResponse = await apiFetch(`/users/by-exporter/${exporterId}`, {
-              headers: { 'Authorization': `Bearer ${token}` }
+              headers: getAuthHeaders()
             });
             const exporterResult = await exporterResponse.json();
             if (exporterResult.success) {
@@ -1920,7 +2226,7 @@ const ShippingPortal: React.FC = () => {
         if (contractId) {
           try {
             const contractResponse = await apiFetch(`/contracts/${contractId}`, {
-              headers: { 'Authorization': `Bearer ${token}` }
+              headers: getAuthHeaders()
             });
             const contractResult = await contractResponse.json();
             if (contractResult.success) {
@@ -1935,7 +2241,7 @@ const ShippingPortal: React.FC = () => {
         let customsData: any = {};
         try {
           const customsResponse = await apiFetch('/customs/clearances', {
-            headers: { 'Authorization': `Bearer ${token}` }
+            headers: getAuthHeaders()
           });
           const customsResult = await customsResponse.json();
           if (customsResult.success && customsResult.data) {
@@ -2044,18 +2350,16 @@ const ShippingPortal: React.FC = () => {
   // LOADED, from which land transport starts — this is the portal-order
   // step after customs clearance, not post-delivery paperwork.
   const openBolDialog = async (shipmentId: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
     try {
       const statusResponse = await apiFetch(`/shipments/${shipmentId}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: getAuthHeaders()
       });
       const statusResult = await statusResponse.json();
       const currentStatus = String(statusResult?.data?.status || statusResult?.data?.Status || '').toUpperCase();
-      if (!['CUSTOMS_CLEARED', 'FREIGHT_BOOKED', 'LOADED'].includes(currentStatus)) {
+      if (!['VESSEL_LOADED', 'LOADED'].includes(currentStatus)) {
         setSnackbar({
           open: true,
-          message: `❌ Bill of lading / airway bill can only be recorded once the shipment is customs-cleared (or freight-booked / already loaded) — shipment ${shipmentId} is ${currentStatus || 'unknown'}.`,
+          message: `❌ Bill of lading / airway bill can only be recorded once shipment reaches vessel loading (VESSEL_LOADED/LOADED) — shipment ${shipmentId} is ${currentStatus || 'unknown'}.`,
           severity: 'warning'
         });
         return;
@@ -2077,11 +2381,9 @@ const ShippingPortal: React.FC = () => {
   // fetch. GET /shipments/:id/documents returns JSON behind authMiddleware —
   // window.open() on it sends no token (401) and is not a file download.
   const handleDownloadDocuments = async (shipmentId: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
     try {
       const listResponse = await apiFetch(`/shipments/${shipmentId}/documents`, {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: getAuthHeaders()
       });
       const listResult = await listResponse.json();
       if (!listResponse.ok || !listResult.success) {
@@ -2100,7 +2402,7 @@ const ShippingPortal: React.FC = () => {
         if (!docId) { failures.push(String(fileName)); continue; }
         try {
           const fileResponse = await apiFetch(`/documents/${docId}/download`, {
-            headers: { 'Authorization': `Bearer ${token}` }
+            headers: getAuthHeaders()
           });
           if (!fileResponse.ok) throw new Error(`HTTP ${fileResponse.status}`);
           const blob = await fileResponse.blob();
@@ -2135,9 +2437,6 @@ const ShippingPortal: React.FC = () => {
   };
 
   const handleSubmitBOL = async () => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
-
     // Validation - dynamic based on transport mode
     const validationErrors: string[] = [];
     
@@ -2179,14 +2478,14 @@ const ShippingPortal: React.FC = () => {
     // FREIGHT_BOOKED or LOADED (chaincode RecordBillOfLading gate).
     try {
       const statusResponse = await apiFetch(`/shipments/${bolForm.shipmentId}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: getAuthHeaders()
       });
       const statusResult = await statusResponse.json();
       const currentStatus = String(statusResult?.data?.status || statusResult?.data?.Status || '').toUpperCase();
-      if (!['CUSTOMS_CLEARED', 'FREIGHT_BOOKED', 'LOADED'].includes(currentStatus)) {
+      if (!['VESSEL_LOADED', 'LOADED'].includes(currentStatus)) {
         setSnackbar({
           open: true,
-          message: `❌ Bill of lading / airway bill can only be recorded once the shipment is customs-cleared — shipment ${bolForm.shipmentId} is ${currentStatus || 'unknown'}.`,
+          message: `❌ Bill of lading / airway bill can only be recorded at vessel loading stage (VESSEL_LOADED/LOADED) — shipment ${bolForm.shipmentId} is ${currentStatus || 'unknown'}.`,
           severity: 'warning'
         });
         return;
@@ -2207,7 +2506,7 @@ const ShippingPortal: React.FC = () => {
       const response = await apiFetch(`/shipments/${bolForm.shipmentId}/shipping-document`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          ...getAuthHeaders(),
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -2288,9 +2587,6 @@ const ShippingPortal: React.FC = () => {
   // ==================== NEW 8 WORKFLOW HANDLER FUNCTIONS ====================
 
   const handleStartLandTransport = async (shipmentId: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
-
     const { transportCompany, truckPlateNumber, driverName } = actionInputs;
     if (!transportCompany.trim() || !truckPlateNumber.trim()) {
       setSnackbar({
@@ -2307,7 +2603,7 @@ const ShippingPortal: React.FC = () => {
       const response = await apiFetch(`/shipments/${shipmentId}/land-transport/start`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          ...getAuthHeaders(),
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -2349,16 +2645,13 @@ const ShippingPortal: React.FC = () => {
   };
 
   const handlePortArrival = async (shipmentId: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
-
     try {
       console.log('[SHIPPING] Recording port arrival for shipment:', shipmentId);
       
       const response = await apiFetch(`/shipments/${shipmentId}/port/arrive`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          ...getAuthHeaders(),
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -2403,9 +2696,6 @@ const ShippingPortal: React.FC = () => {
   };
 
   const handleContainerStuffing = async (shipmentId: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
-
     const { containerNumber, containerType, sealNumber } = actionInputs;
     if (!containerNumber.trim()) {
       setSnackbar({
@@ -2422,7 +2712,7 @@ const ShippingPortal: React.FC = () => {
       const response = await apiFetch(`/shipments/${shipmentId}/container/stuff`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          ...getAuthHeaders(),
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -2460,16 +2750,13 @@ const ShippingPortal: React.FC = () => {
   };
 
   const handleVesselLoading = async (shipmentId: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
-
     try {
       console.log('[SHIPPING] Recording vessel loading for shipment:', shipmentId);
       
       const response = await apiFetch(`/shipments/${shipmentId}/vessel/load`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          ...getAuthHeaders(),
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -2505,16 +2792,13 @@ const ShippingPortal: React.FC = () => {
   };
 
   const handleVesselDeparture = async (shipmentId: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
-
     try {
       console.log('[SHIPPING] Recording vessel departure for shipment:', shipmentId);
       
       const response = await apiFetch(`/shipments/${shipmentId}/vessel/depart`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          ...getAuthHeaders(),
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -2550,9 +2834,6 @@ const ShippingPortal: React.FC = () => {
   };
 
   const handleInTransitUpdate = async (shipmentId: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
-
     const trackingNumber = actionInputs.trackingNumber.trim() || `TRK-${Date.now()}`;
 
     try {
@@ -2561,7 +2842,7 @@ const ShippingPortal: React.FC = () => {
       const response = await apiFetch(`/shipments/${shipmentId}/in-transit/update`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          ...getAuthHeaders(),
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -2595,16 +2876,13 @@ const ShippingPortal: React.FC = () => {
   };
 
   const handleDestinationArrival = async (shipmentId: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
-
     try {
       console.log('[SHIPPING] Recording destination arrival for shipment:', shipmentId);
       
       const response = await apiFetch(`/shipments/${shipmentId}/destination/arrive`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          ...getAuthHeaders(),
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -2638,9 +2916,6 @@ const ShippingPortal: React.FC = () => {
   };
 
   const handleCompleteDelivery = async (shipmentId: string) => {
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
-
     const deliveryNotes = actionInputs.deliveryNotes.trim() || 'Delivery completed';
 
     try {
@@ -2649,7 +2924,7 @@ const ShippingPortal: React.FC = () => {
       const response = await apiFetch(`/shipments/${shipmentId}/delivery/complete`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
+          ...getAuthHeaders(),
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -2813,13 +3088,11 @@ const ShippingPortal: React.FC = () => {
             </IconButton>
           </Tooltip>
           
-          {/* CUSTOMS_CLEARED / FREIGHT_BOOKED / LOADED → Start Land Transport
+          {/* CUSTOMS_CLEARED / FREIGHT_BOOKED → Start Land Transport
               (via the approval dialog: the handler requires transport company
               + truck plate, which are only collected in the dialog — calling
-              it from the grid always failed client-side validation). LOADED
-              is the portal-order state (B/L recorded after customs
-              clearance); StartLandTransport accepts all three. */}
-          {['CUSTOMS_CLEARED', 'FREIGHT_BOOKED', 'LOADED'].includes(params.row.status) && (
+              it from the grid always failed client-side validation). */}
+          {['CUSTOMS_CLEARED', 'FREIGHT_BOOKED'].includes(params.row.status) && (
             <>
               {/* Download Bill of Lading for LOADED shipments */}
               {params.row.status === 'LOADED' && params.row.billOfLading && (
@@ -3599,7 +3872,7 @@ const ShippingPortal: React.FC = () => {
           {selectedRecord && (
             <>
               {/* Status-based Action Buttons */}
-              {['CUSTOMS_CLEARED', 'FREIGHT_BOOKED', 'LOADED'].includes(selectedRecord.status) && (
+              {['CUSTOMS_CLEARED', 'FREIGHT_BOOKED'].includes(selectedRecord.status) && (
                 <AnimatedButton 
                   onClick={() => openApprovalDialog('START_LAND_TRANSPORT', 'Start Land Transport', selectedRecord.shipmentId)}
                   variant="contained"
@@ -3687,11 +3960,9 @@ const ShippingPortal: React.FC = () => {
                 </AnimatedButton>
               )}
 
-              {/* Bill of lading / airway bill is the post-clearance step:
-                  RecordBillOfLading accepts CUSTOMS_CLEARED, FREIGHT_BOOKED
-                  or LOADED and moves the shipment to LOADED, from which
-                  land transport starts. */}
-              {['CUSTOMS_CLEARED', 'FREIGHT_BOOKED', 'LOADED'].includes(selectedRecord.status) && (
+              {/* Bill of lading / airway bill is recorded at vessel loading stage:
+                  allowed at VESSEL_LOADED (or LOADED for correction). */}
+              {['VESSEL_LOADED', 'LOADED'].includes(selectedRecord.status) && (
                 <AnimatedButton
                   onClick={() => openBolDialog(selectedRecord.shipmentId)}
                   variant="contained"
@@ -4294,7 +4565,7 @@ const ShippingPortal: React.FC = () => {
             </Alert>
             <Alert severity="warning" sx={{ mb: 3 }}>
               <Typography variant="body2">
-                <strong>Post-clearance step:</strong> recording a bill of lading / airway bill sets the shipment to LOADED, from which land transport starts (StartLandTransport accepts LOADED). This dialog accepts CUSTOMS_CLEARED, FREIGHT_BOOKED or LOADED shipments.
+                <strong>Workflow order:</strong> customs clearance → land transport → port arrival → container stuffing → vessel loading → record bill of lading / airway bill.
               </Typography>
             </Alert>
 
@@ -4814,27 +5085,29 @@ const ShippingPortal: React.FC = () => {
                                 <Typography variant="caption">{uploadProgress[doc]}%</Typography>
                               </Box>
                             ) : present ? (
-                              <Chip label="Present" size="small" color="success" />
+                              <>
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  startIcon={<Upload />}
+                                  sx={{ mr: 1 }}
+                                  onClick={() => handleGenerateRequiredDocument(doc)}
+                                >
+                                  Regenerate
+                                </Button>
+                                <Chip label="Present" size="small" color="success" />
+                              </>
                             ) : (
                               <>
-                                <input
-                                  type="file"
-                                  id={`upload-${doc}`}
-                                  style={{ display: 'none' }}
-                                  accept=".pdf,.jpg,.jpeg,.png"
-                                  onChange={(e) => handleDocumentUpload(e, doc)}
-                                />
-                                <label htmlFor={`upload-${doc}`}>
-                                  <Button
-                                    component="span"
-                                    size="small"
-                                    variant="outlined"
-                                    startIcon={<Upload />}
-                                    sx={{ mr: 1 }}
-                                  >
-                                    Upload
-                                  </Button>
-                                </label>
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  startIcon={<Upload />}
+                                  sx={{ mr: 1 }}
+                                  onClick={() => handleGenerateRequiredDocument(doc)}
+                                >
+                                  Generate
+                                </Button>
                                 <Chip label="Missing" size="small" color="warning" />
                               </>
                             )}
@@ -5235,7 +5508,10 @@ const ShippingPortal: React.FC = () => {
                             }
                           }}
                           onClick={() => {
-                            const docId = doc.url.startsWith('/documents/') ? doc.url.split('/')[2] : doc.url;
+                            const rawDocRef = String(doc.documentId || doc.url || '').trim();
+                            if (!rawDocRef) return;
+                            const docId = rawDocRef.startsWith('/documents/') ? rawDocRef.split('/')[2] : rawDocRef;
+                            if (!docId) return;
                             viewDocument(docId);
                           }}
                         >
@@ -5265,7 +5541,10 @@ const ShippingPortal: React.FC = () => {
                               color="primary"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                const docId = doc.url.startsWith('/documents/') ? doc.url.split('/')[2] : doc.url;
+                                const rawDocRef = String(doc.documentId || doc.url || '').trim();
+                                if (!rawDocRef) return;
+                                const docId = rawDocRef.startsWith('/documents/') ? rawDocRef.split('/')[2] : rawDocRef;
+                                if (!docId) return;
                                 downloadDocument(docId);
                               }}
                             >

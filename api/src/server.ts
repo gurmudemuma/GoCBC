@@ -338,7 +338,9 @@ class CECBSServer {
     
     // Alias routes for convenience
     apiV1.use('/quality-inspections', authMiddleware, qualityRoutes); // Alias for /quality/inspections
-    apiV1.use('/certificates', authMiddleware, qualityRoutes); // Alias for quality certificates
+    // Avoid shadowing /certificates (portal certificate issuance). Keep the
+    // quality alias on a dedicated prefix instead of reusing /certificates.
+    apiV1.use('/quality-certificates', authMiddleware, qualityRoutes); // Alias for quality certificate workflow
     apiV1.use('/warehouse', authMiddleware, ecxRoutes); // Alias for ECX warehouse
     // REMOVED: apiV1.use('/market', authMiddleware, ecxRoutes); // Conflicts with marketRoutes
     apiV1.use('/applications', authMiddleware, exporterRoutes); // Alias for exporter applications

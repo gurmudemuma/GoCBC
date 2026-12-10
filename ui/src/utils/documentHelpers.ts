@@ -5,6 +5,38 @@
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3001/api/v1';
 
+function appendToken(url: string, token?: string | null): string {
+  return token ? `${url}${url.includes('?') ? '&' : '?'}token=${token}` : url;
+}
+
+function resolveDocumentActionUrl(
+  documentRef: string,
+  action: 'view' | 'download',
+  token?: string | null
+): string {
+  const ref = String(documentRef || '').trim();
+  if (!ref) return '';
+
+  // Absolute URL: keep as-is, only append token when available.
+  if (/^https?:\/\//i.test(ref)) {
+    return appendToken(ref, token);
+  }
+
+  // Remove API prefix variants to normalize routing:
+  // /api/v1/documents/:id, /api/v1/documents/:id/view, /documents/:id, etc.
+  const normalized = ref
+    .replace(/^\/?api\/v1\//i, '/')
+    .replace(/^\/+/, '/');
+
+  const match = normalized.match(/^\/documents\/([^/?#]+)(?:\/(view|download))?(?:[?#].*)?$/i);
+  if (match?.[1]) {
+    return appendToken(`${API_BASE_URL}/documents/${match[1]}/${action}`, token);
+  }
+
+  // Fallback: treat as bare document ID.
+  return appendToken(`${API_BASE_URL}/documents/${ref}/${action}`, token);
+}
+
 /**
  * View a document in a new browser tab
  * @param documentId - The document ID or full document URL
@@ -12,27 +44,10 @@ const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3
  */
 export function viewDocument(documentId: string, authToken?: string): void {
   const token = authToken || localStorage.getItem('authToken');
-  
-  if (!token) {
-    console.error('[DOC-VIEW] No auth token available');
-    alert('Authentication required. Please log in to view documents.');
-    return;
-  }
+  const viewUrl = resolveDocumentActionUrl(documentId, 'view', token);
+  if (!viewUrl) return;
 
-  // Handle both document IDs and full URLs
-  let viewUrl: string;
-  if (documentId.startsWith('http')) {
-    // Full URL provided
-    viewUrl = `${documentId}${documentId.includes('?') ? '&' : '?'}token=${token}`;
-  } else if (documentId.startsWith('/documents/')) {
-    // Relative URL with /documents/ prefix
-    viewUrl = `${API_BASE_URL}${documentId}/view?token=${token}`;
-  } else {
-    // Just document ID
-    viewUrl = `${API_BASE_URL}/documents/${documentId}/view?token=${token}`;
-  }
-
-  console.log('[DOC-VIEW] Opening document:', documentId);
+  console.log('[DOC-VIEW] Opening document:', documentId, token ? '(token mode)' : '(cookie mode)');
   window.open(viewUrl, '_blank');
 }
 
@@ -43,27 +58,10 @@ export function viewDocument(documentId: string, authToken?: string): void {
  */
 export function downloadDocument(documentId: string, authToken?: string): void {
   const token = authToken || localStorage.getItem('authToken');
-  
-  if (!token) {
-    console.error('[DOC-DOWNLOAD] No auth token available');
-    alert('Authentication required. Please log in to download documents.');
-    return;
-  }
+  const downloadUrl = resolveDocumentActionUrl(documentId, 'download', token);
+  if (!downloadUrl) return;
 
-  // Handle both document IDs and full URLs
-  let downloadUrl: string;
-  if (documentId.startsWith('http')) {
-    // Full URL provided
-    downloadUrl = `${documentId}${documentId.includes('?') ? '&' : '?'}token=${token}`;
-  } else if (documentId.startsWith('/documents/')) {
-    // Relative URL with /documents/ prefix
-    downloadUrl = `${API_BASE_URL}${documentId}/download?token=${token}`;
-  } else {
-    // Just document ID
-    downloadUrl = `${API_BASE_URL}/documents/${documentId}/download?token=${token}`;
-  }
-
-  console.log('[DOC-DOWNLOAD] Downloading document:', documentId);
+  console.log('[DOC-DOWNLOAD] Downloading document:', documentId, token ? '(token mode)' : '(cookie mode)');
   window.open(downloadUrl, '_blank');
 }
 
@@ -75,18 +73,19 @@ export function downloadDocument(documentId: string, authToken?: string): void {
  */
 export async function getDocumentMetadata(documentId: string, authToken?: string): Promise<any> {
   const token = authToken || localStorage.getItem('authToken');
-  
-  if (!token) {
-    throw new Error('Authentication required');
-  }
 
   const metadataUrl = `${API_BASE_URL}/documents/${documentId}`;
-  
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json'
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   const response = await fetch(metadataUrl, {
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json'
-    }
+    headers,
+    credentials: 'include'
   });
 
   if (!response.ok) {
@@ -117,16 +116,5 @@ export function normalizeDocumentUrl(url: string): string {
  */
 export function buildDocumentViewUrl(documentId: string, authToken?: string): string {
   const token = authToken || localStorage.getItem('authToken');
-  
-  if (!token) {
-    return '';
-  }
-
-  if (documentId.startsWith('http')) {
-    return `${documentId}${documentId.includes('?') ? '&' : '?'}token=${token}`;
-  } else if (documentId.startsWith('/documents/')) {
-    return `${API_BASE_URL}${documentId}/view?token=${token}`;
-  } else {
-    return `${API_BASE_URL}/documents/${documentId}/view?token=${token}`;
-  }
+  return resolveDocumentActionUrl(documentId, 'view', token);
 }

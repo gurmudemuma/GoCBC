@@ -14,24 +14,56 @@ import { getPortalBrand, PortalOrgKey } from './PortalBrand';
 export type PortalDataGridProps = DataGridProps & { brand: PortalOrgKey };
 
 export const PortalDataGrid: React.FC<PortalDataGridProps> = (props) => {
-  const { brand, sx, pageSizeOptions, ...rest } = props;
+  const { brand, sx, pageSizeOptions, pagination, paginationMode, hideFooter, hideFooterPagination, ...rest } = props;
   const b = getPortalBrand(brand);
   return (
     <DataGrid
+      pagination={pagination ?? true}
+      paginationMode={paginationMode ?? 'client'}
+      hideFooter={hideFooter ?? false}
+      hideFooterPagination={hideFooterPagination ?? false}
       pageSizeOptions={pageSizeOptions ?? [10, 25, 50]}
       {...rest}
       sx={{
         width: '100%',
         minWidth: 0,
-        border: '1px solid #e0e0e0',
+        border: '1px solid #e3e7ee',
+        borderRadius: 2,
+        backgroundColor: '#fff',
         '& .MuiDataGrid-columnHeaders': {
           backgroundColor: alpha(b.primary, 0.08),
           fontWeight: 700,
           fontSize: '13px',
-          borderBottom: `2px solid ${alpha(b.primary, 0.3)}`,
+          borderBottom: `1px solid ${alpha(b.primary, 0.24)}`,
         },
-        '& .MuiDataGrid-cell': { borderBottom: '1px solid #f0f0f0' },
-        '& .MuiDataGrid-row:hover': { backgroundColor: alpha(b.primary, 0.04) },
+        '& .MuiDataGrid-columnHeaderTitle': {
+          fontWeight: 700,
+          letterSpacing: '0.01em',
+        },
+        '& .MuiDataGrid-columnSeparator': {
+          color: alpha('#7a8699', 0.35),
+        },
+        '& .MuiDataGrid-cell': {
+          borderBottom: '1px solid #eef2f7',
+          fontSize: '0.875rem',
+        },
+        '& .MuiDataGrid-row:nth-of-type(even)': {
+          backgroundColor: '#fcfdff',
+        },
+        '& .MuiDataGrid-row:hover': {
+          backgroundColor: alpha(b.primary, 0.05),
+        },
+        '& .MuiDataGrid-footerContainer': {
+          borderTop: '1px solid #e6ebf2',
+          backgroundColor: '#fff',
+          minHeight: 52,
+        },
+        '& .MuiTablePagination-root': {
+          fontSize: '0.8125rem',
+        },
+        '& .MuiDataGrid-cell:focus, & .MuiDataGrid-columnHeader:focus, & .MuiDataGrid-cell:focus-within, & .MuiDataGrid-columnHeader:focus-within': {
+          outline: 'none',
+        },
         ...(sx as object),
       }}
     />

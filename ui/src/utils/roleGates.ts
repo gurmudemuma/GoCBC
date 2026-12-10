@@ -1,3 +1,5 @@
+import { normalizeRole } from '@/utils/roleNormalization';
+
 // Role gates for the account-menu Settings group (NavigationBar) and the
 // Settings page itself. Single source of truth so the menu and the page
 // can never disagree about who sees User Management.
@@ -8,7 +10,8 @@
 // and do not get the menu item or the section either.
 export function canManageUsers(role: string | undefined | null): boolean {
   if (!role) return false;
-  if (role === 'ADMIN') return true;
+  const normalized = normalizeRole(role);
+  if (normalized === 'ADMIN') return true;
   // Include both base roles and _APPROVER roles for portal admins
   if ([
     'ECTA', 'ECTA_APPROVER',
@@ -17,8 +20,8 @@ export function canManageUsers(role: string | undefined | null): boolean {
     'BANKS', 'BANK_APPROVER',
     'CUSTOMS', 'CUSTOMS_APPROVER',
     'SHIPPING', 'SHIPPING_APPROVER'
-  ].includes(role)) return true;
-  return role.endsWith(' Portal Administrator');
+  ].includes(normalized)) return true;
+  return normalized.endsWith('_PORTAL_ADMINISTRATOR');
 }
 
 // System Management (audit trail + links to the system areas) is open to
@@ -26,5 +29,6 @@ export function canManageUsers(role: string | undefined | null): boolean {
 // including Exporter. Its admin-only links are gated separately, in the
 // Settings page, by role.
 export function canSeeSystemLinks(role: string | undefined | null): boolean {
-  return role === 'ADMIN' || role === 'CUSTOMS';
+  const normalized = normalizeRole(role);
+  return normalized === 'ADMIN' || normalized === 'CUSTOMS';
 }

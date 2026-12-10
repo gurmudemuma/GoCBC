@@ -874,9 +874,9 @@ Ethiopian Customs Commission (ECC)
         {!loading && !error && auditLogs.length > 0 && (
           <>
             <Tabs value={activeTab} onChange={(_, newValue) => setActiveTab(newValue)}>
-              <Tab icon={<TimelineIcon />} label="Timeline" />
-              <Tab icon={<AssessmentIcon />} label="Details" />
-              <Tab icon={<SecurityIcon />} label="Cryptographic" />
+              <Tab label="Timeline" />
+              <Tab label="Details" />
+              <Tab label="Cryptographic" />
             </Tabs>
 
             {activeTab === 0 && renderTimelineView()}

@@ -1,0 +1,21 @@
+[
+  {
+    "signedPayload": {
+      "version": "2.0",
+      "documentId": "CONTRACT1796736276684",
+      "signatureTimestamp": "2026-12-08T13:39:32.611Z",
+      "signerName": "ecta_admin",
+      "signerEmail": "",
+      "organization": "ECTAMSP",
+      "reason": "Portal certificate issuance; payloadSha256=e9e81b79010ad0a7ec145c717bef03e1fdb80e41e7126c11640df89fe43f1a89",
+      "documentHash": "222f28edce7f156ed156fc131c4e0096407669f859f7d5460f8ed3dd345f229c",
+      "certificateFingerprint": "6da932b101fc84ccdd8bd3cd52c8d62f32001666f57dd6805cc477f7c9f1a905",
+      "mspId": "ECTAMSP",
+      "certificateTrustStatus": "TRUSTED_BY_CONFIGURED_MSP_ROOT",
+      "previousEntryHash": ""
+    },
+    "signature": "MEUCIAUP5vvb/GsG3KQxJKSD1JkhDAtxc0Aeoi1KN6gVdHHaAiEAzQEmgk9/vc3aBDI3Or6m1/h2Dk8f+k2HIc6kCErxzHY=",
+    "certificatePem": "-----BEGIN CERTIFICATE-----\nMIICIzCCAcmgAwIBAgIRAOBQN+ChBmGdw/uTvD/OVUowCgYIKoZIzj0EAwIwbTEL\nMAkGA1UEBhMCVVMxEzARBgNVBAgTCkNhbGlmb3JuaWExFjAUBgNVBAcTDVNhbiBG\ncmFuY2lzY28xFjAUBgNVBAoTDWVjdGEuY2VjYnMuZXQxGTAXBgNVBAMTEGNhLmVj\ndGEuY2VjYnMuZXQwHhcNMjYxMjA4MDgzNzU3WhcNMzYxMjA1MDgzNzU3WjBLMQsw\nCQYDVQQGEwJFVDEWMBQGA1UECgwNZWN0YS5jZWNicy5ldDEPMA0GA1UECwwGY2xp\nZW50MRMwEQYDVQQDDAplY3RhX2FkbWluMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcD\nQgAELrJy2kIsMQFO3jOXQpHF9/WM26c0IUzrJBo6EieO3iFXCoqMkbcDKJ5KltK5\nXNjsLWvPENP+veMNlq87A6baV6NsMGowDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8E\nBAMCB4AwHQYDVR0OBBYEFNWP+1xgHba3tLy+wxwKwk03sJfuMCsGA1UdIwQkMCKA\nIBicmAQ/2gfg8iuNR8BJoDxguVIyS+ZeG1EfT1eHwyJaMAoGCCqGSM49BAMCA0gA\nMEUCIQCVlJ+s28+EU6YripUAHgtgFMufH+50kBKb6wZz9Tq46QIgF17FxcWu45Io\njFPYUAvOia0/xA2jXGyWRBPcj3TPkOc=\n-----END CERTIFICATE-----\n",
+    "entryHash": "b53f057ce0d95532278227502957e7bbaaa18d5db82a57becd3339859bb64684"
+  }
+]

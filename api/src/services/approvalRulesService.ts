@@ -45,6 +45,15 @@ export interface ApprovalValidation {
 }
 
 class ApprovalRulesService {
+  private isMissingColumnError(error: unknown): boolean {
+    return Boolean(
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error as any).code === '42703'
+    );
+  }
+
   /**
    * Get approval requirements for a document type
    */
@@ -120,6 +129,51 @@ class ApprovalRulesService {
       logger.info(`[ApprovalRules] Created workflow state for document ${documentId}: requires ${requirements.minApprovers} approvals`);
       return workflow;
     } catch (error) {
+      if (this.isMissingColumnError(error)) {
+        logger.warn('[ApprovalRules] Falling back to legacy approval_workflow_state schema');
+
+        try {
+          let workflow = await dbService.get(
+            `SELECT id, entity_id as "documentId", entity_type as "entityType",
+                    NULL::TEXT as "documentType", required_approvals as "requiredApprovals",
+                    received_approvals as "currentApprovals", status as "approvalStatus",
+                    ARRAY[]::TEXT[] as "approvedBy", NULL::TEXT as "rejectedBy",
+                    NULL::TEXT as "rejectionReason", NULL::TIMESTAMP as "completedAt"
+             FROM approval_workflow_state
+             WHERE entity_id = $1
+             ORDER BY id DESC
+             LIMIT 1`,
+            [documentId]
+          );
+
+          if (workflow) {
+            return workflow;
+          }
+
+          const requirements = await this.getRequirements(documentType, entityType);
+          if (!requirements) {
+            return null;
+          }
+
+          workflow = await dbService.get(
+            `INSERT INTO approval_workflow_state
+             (entity_type, entity_id, current_state, required_approvals, received_approvals, status)
+             VALUES ($1, $2, 'pending', $3, 0, 'pending')
+             RETURNING id, entity_id as "documentId", entity_type as "entityType",
+                       NULL::TEXT as "documentType", required_approvals as "requiredApprovals",
+                       received_approvals as "currentApprovals", status as "approvalStatus",
+                       ARRAY[]::TEXT[] as "approvedBy", NULL::TEXT as "rejectedBy",
+                       NULL::TEXT as "rejectionReason", NULL::TIMESTAMP as "completedAt"`,
+            [entityType, documentId, requirements.minApprovers]
+          );
+
+          return workflow || null;
+        } catch (legacyError) {
+          logger.error('[ApprovalRules] Error using legacy approval_workflow_state schema:', legacyError);
+          return null;
+        }
+      }
+
       logger.error('[ApprovalRules] Error managing workflow state:', error);
       return null;
     }
@@ -367,6 +421,27 @@ class ApprovalRulesService {
 
       return workflow || null;
     } catch (error) {
+      if (this.isMissingColumnError(error)) {
+        try {
+          const legacyWorkflow = await dbService.get(
+            `SELECT id, entity_id as "documentId", entity_type as "entityType",
+                    NULL::TEXT as "documentType", required_approvals as "requiredApprovals",
+                    received_approvals as "currentApprovals", status as "approvalStatus",
+                    ARRAY[]::TEXT[] as "approvedBy", NULL::TEXT as "rejectedBy",
+                    NULL::TEXT as "rejectionReason", NULL::TIMESTAMP as "completedAt"
+             FROM approval_workflow_state
+             WHERE entity_id = $1
+             ORDER BY id DESC
+             LIMIT 1`,
+            [documentId]
+          );
+          return legacyWorkflow || null;
+        } catch (legacyError) {
+          logger.error('[ApprovalRules] Error fetching legacy approval status:', legacyError);
+          return null;
+        }
+      }
+
       logger.error('[ApprovalRules] Error fetching approval status:', error);
       return null;
     }

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'crypto';
 import { NextFunction, Request, Response } from 'express';
 import { DatabaseService } from './databaseService';
 import { logger } from '../utils/logger';
+import { isStrictWorkflowMode } from '../utils/runtimeProfile';
 
 export interface ServiceChargeInvoiceInput {
   serviceCode: string;
@@ -228,7 +229,7 @@ export function requireServiceCharge(
         error: { code: error.code, message: error.message },
         data: {
           invoice: result.invoice || null,
-          mockCbeBirrEnabled: process.env.NODE_ENV !== 'production' && process.env.CBE_BIRR_MOCK_ENABLED !== 'false',
+          mockCbeBirrEnabled: !isStrictWorkflowMode() && process.env.CBE_BIRR_MOCK_ENABLED !== 'false',
         },
         timestamp: new Date().toISOString(),
       });

@@ -78,8 +78,6 @@ import { useForm, Controller } from 'react-hook-form';
 import { QualityInspectionWorkflow } from './QualityInspectionWorkflow';
 import { PhytosanitaryCertificates } from './PhytosanitaryCertificates';
 
-// NEW: Pre-shipment Inspection Tab
-import { InspectionRequestsTab } from '@/components/inspection';
 import { yupResolver } from '@hookform/resolvers/yup';
 import * as yup from 'yup';
 import api, { formatDate, formatCurrency, getStatusColor } from '@/utils/api';
@@ -123,6 +121,7 @@ import { NotificationDialog } from '@/components/common/NotificationDialog';
 import { useNotification } from '@/hooks/useNotification';
 import { extractTxId } from '@/utils/txId';
 import { useTabFromQuery } from '@/hooks/useTabFromQuery';
+import { normalizeRole, roleMatches } from '@/utils/roleNormalization';
 import { usePortalLiveRefresh, type LiveNotificationRow } from '@/utils/useLiveNotifications';
 import { DocumentManagementPanel } from '@/components/documents';
 import BlockchainSignatureVerification from '@/components/documents/BlockchainSignatureVerification';
@@ -373,6 +372,7 @@ const ECTAPortal: React.FC = () => {
   const [inspectForm, setInspectForm] = useState(emptyInspectForm);
   const [inspectSubmitting, setInspectSubmitting] = useState(false);
   const [qualityDialogOpen, setQualityDialogOpen] = useState(false);
+  const [selectedQualityRecord, setSelectedQualityRecord] = useState<any>(null);
   const [selectedApplication, setSelectedApplication] = useState<ExporterApplication | null>(null);
   const [approveDialogOpen, setApproveDialogOpen] = useState(false);
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
@@ -426,6 +426,55 @@ const ECTAPortal: React.FC = () => {
   const [selectedContract, setSelectedContract] = useState<any>(null);
   const [contractRejectionField, setContractRejectionField] = useState('');
   const [contractRejectionReason, setContractRejectionReason] = useState('');
+  const getQualityDialogDetails = (record: any) => {
+    const shipmentId = String(record?._rowShipmentId || record?.shipment_id || record?.shipmentID || record?.ShipmentID || '');
+    const contractId = String(record?.contract_id || record?.contractID || record?.ContractID || '');
+    const linkedShipment = allShipments.find((s: any) => String(s.shipmentId || '').trim() === shipmentId.trim()) as any;
+    const linkedContract = contracts.find((c: any) =>
+      String(c.contractID || c.contractId || c.contract_id || '').trim() ===
+      String(contractId || linkedShipment?.contractId || linkedShipment?.contractID || linkedShipment?.contract_id || '').trim()
+    );
+    return {
+      shipmentId,
+      contractId: contractId || linkedShipment?.contractId || linkedShipment?.contractID || linkedShipment?.contract_id || '',
+      linkedShipment,
+      linkedContract,
+    };
+  };
+  const getInspectionOverallScore = (record: any): string | number | null => {
+    if (!record) return null;
+
+    // Direct score fields from API variants.
+    const direct = record.overall_score ?? record.overallScore ?? record.overall ?? record.score;
+    if (direct !== undefined && direct !== null && String(direct).trim() !== '') {
+      return direct;
+    }
+
+    // Sometimes score is nested in cup_quality JSON.
+    if (record.cup_quality) {
+      try {
+        const cupQuality = typeof record.cup_quality === 'string'
+          ? JSON.parse(record.cup_quality)
+          : record.cup_quality;
+        const nested = cupQuality?.overall ?? cupQuality?.overallScore ?? cupQuality?.overall_score;
+        if (nested !== undefined && nested !== null && String(nested).trim() !== '') {
+          return nested;
+        }
+      } catch {
+        // ignore invalid JSON and continue with other fallbacks
+      }
+    }
+
+    // Legacy records often carry "Overall Score: 88/100" in remarks text.
+    if (typeof record.remarks === 'string') {
+      const match = record.remarks.match(/overall\s*score\s*[:\-]?\s*([0-9]+(?:\.[0-9]+)?(?:\s*\/\s*100)?)/i);
+      if (match?.[1]) {
+        return match[1].replace(/\s+/g, '');
+      }
+    }
+
+    return null;
+  };
   const [contractStatusFilter, setContractStatusFilter] = useState<string>(''); // '' = all, 'PENDING', 'REGISTERED', 'APPROVED', 'REJECTED', 'CANCELLED', 'COMPLETED' — DRAFT is not a contract status: nothing writes it (create writes REGISTERED; the old 'draft' column default was removed by migration 058 and chk_contracts_status excludes it)
   
   // Contract Documents State
@@ -585,20 +634,20 @@ const ECTAPortal: React.FC = () => {
   // Super Admin sees everything, specific roles see only their tabs
   const getRoleBasedTabs = () => {
     const userRole = user?.role || '';
-    const isSuperAdmin = userRole === 'ADMIN';
+    const normalizedUserRole = normalizeRole(userRole);
+    const isSuperAdmin = normalizedUserRole === 'ADMIN';
     
     // Define all available tabs
     const allTabs = [
       // Role Segregation:
       // - ECTA_OFFICER: Operational oversight and processing
       // - ECTA_APPROVER: Full supervisory access
-      { index: 0, label: `Pending Applications`, icon: <Assignment sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
-      { index: 1, label: `Approved Exporters`, icon: <Coffee sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
-      { index: 2, label: `Sales Contracts`, icon: <Description sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
-      { index: 3, label: `Quality Control`, icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
-      { index: 4, label: `License Renewals`, icon: <Warning sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
-      { index: 5, label: 'Analytics', icon: <Assessment sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
-      { index: 6, label: 'Pre-shipment Inspection', icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 0, label: `Pending Applications`, icon: <Assignment sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ECTA_ADMIN', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 1, label: `Approved Exporters`, icon: <Coffee sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ECTA_ADMIN', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 2, label: `Sales Contracts`, icon: <Description sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ECTA_ADMIN', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 3, label: `Quality Control`, icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ECTA_ADMIN', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 4, label: `License Renewals`, icon: <Warning sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ECTA_ADMIN', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 12, label: 'Analytics', icon: <Assessment sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ECTA_ADMIN', 'ADMIN', 'ECTA_OFFICER'] },
       // User Management (7) and Audit Trail (8) used to be tabs here.
       // They moved to the account menu (Settings → User Management /
       // System Management, /settings?section=users | system); the
@@ -606,8 +655,8 @@ const ECTAPortal: React.FC = () => {
       // stay RESERVED (not reused): Post-Delivery Audits and
       // Phytosanitary Certificates keep 9 and 10, so an old
       // ?tab=7/?tab=8 link can never be mistaken for the new tabs.
-      { index: 9, label: 'Post-Delivery Audits', icon: <CheckCircle sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
-      { index: 10, label: 'Phytosanitary Certificates', icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 9, label: 'Post-Delivery Audits', icon: <CheckCircle sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ECTA_ADMIN', 'ADMIN', 'ECTA_OFFICER'] },
+      { index: 10, label: 'Phytosanitary Certificates', icon: <Science sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ECTA_ADMIN', 'ADMIN', 'ECTA_OFFICER'] },
       { index: 11, label: 'Service Charges', icon: <AttachMoney sx={{ fontSize: 20 }} />, roles: ['ECTA', 'ECTA_APPROVER', 'ECTA_ADMIN', 'ADMIN'] },
     ];
     
@@ -617,7 +666,7 @@ const ECTAPortal: React.FC = () => {
     }
     
     // Filter tabs based on user role
-    return allTabs.filter(tab => tab.roles.includes(userRole));
+    return allTabs.filter((tab) => roleMatches(normalizedUserRole, tab.roles));
   };
   
   const visibleTabs = getRoleBasedTabs();
@@ -631,6 +680,7 @@ const ECTAPortal: React.FC = () => {
   // ?tab=<index> deep-link from global search results. Old links to the
   // moved tabs (7 User Management, 8 Audit Trail) redirect to Settings.
   useTabFromQuery(setTabValue, visibleTabs.map((tab) => tab.index), {
+    5: '/portals/ecta?tab=12',
     7: '/settings?section=users',
     8: '/settings?section=system',
   }, 'ecta');
@@ -648,7 +698,7 @@ const ECTAPortal: React.FC = () => {
     })));
     
     // ECTA_SUPERVISOR: Only show contracts with inspector-signed documents (waiting for supervisor)
-    if (userRole === 'ECTA_SUPERVISOR' || username.includes('supervisor')) {
+    if (normalizeRole(userRole) === 'ECTA_SUPERVISOR' || username.includes('supervisor')) {
       // For now, show REGISTERED contracts (those needing signatures)
       const supervisorContracts = contracts.filter(c => 
         c.contractStatus === 'REGISTERED' || c.status === 'REGISTERED'
@@ -658,7 +708,7 @@ const ECTAPortal: React.FC = () => {
     }
     
     // ECTA_INSPECTOR: Only show contracts needing initial inspection/signature
-    if (userRole === 'ECTA_INSPECTOR' || username.includes('inspector')) {
+    if (normalizeRole(userRole) === 'ECTA_INSPECTOR' || username.includes('inspector')) {
       const inspectorContracts = contracts.filter(c => 
         c.contractStatus === 'REGISTERED' || c.status === 'REGISTERED'
       );
@@ -669,6 +719,36 @@ const ECTAPortal: React.FC = () => {
     // ADMIN/ECTA: See all contracts
     console.log(`[ECTA] 👤 ${userRole} sees all ${contracts.length} contracts`);
     return contracts;
+  };
+
+  const resolveExporterRecord = (exporterId?: string): any | null => {
+    const normalizedId = String(exporterId || '').trim().toLowerCase();
+    if (!normalizedId) return null;
+    return allExporters.find((exp: any) => {
+      const candidateId = String(
+        exp?.exporterId ||
+        exp?.exporterID ||
+        exp?.exporter_id ||
+        exp?.id ||
+        ''
+      ).trim().toLowerCase();
+      return candidateId === normalizedId;
+    }) || null;
+  };
+
+  const resolveExporterDisplayName = (exporterId?: string, fallback?: string): string => {
+    if (fallback && String(fallback).trim()) return String(fallback).trim();
+    const exporter = resolveExporterRecord(exporterId);
+    const name = exporter?.companyName ||
+      exporter?.company_name ||
+      exporter?.exporterName ||
+      exporter?.exporter_name ||
+      exporter?.name ||
+      exporter?.fullName ||
+      exporter?.full_name;
+    if (name && String(name).trim()) return String(name).trim();
+    if (exporterId && String(exporterId).trim()) return String(exporterId).trim();
+    return 'N/A';
   };
 
   // Merge one status page of applications into allApplications, reconciled
@@ -2123,13 +2203,13 @@ The exporter can reapply once all requirements are met.`,
       <Box>
         <PortalTabPanel value={tabValue} index={0}>
           {/* 🎯 ROLE-BASED DASHBOARD ALERT */}
-          {(user?.role === 'ECTA_SUPERVISOR' || user?.username?.includes('supervisor')) && (
+          {(normalizeRole(user?.role) === 'ECTA_SUPERVISOR' || user?.username?.includes('supervisor')) && (
             <Alert severity="info" icon={<Assignment />} sx={{ mb: 3 }}>
               <strong>👔 Supervisor Dashboard:</strong> You see only items that need YOUR action. Contracts and documents already signed by inspectors will appear here for your approval.
             </Alert>
           )}
           
-          {(user?.role === 'ECTA_INSPECTOR' || user?.username?.includes('inspector')) && (
+          {(normalizeRole(user?.role) === 'ECTA_INSPECTOR' || user?.username?.includes('inspector')) && (
             <Alert severity="info" icon={<Science />} sx={{ mb: 3 }}>
               <strong>🔍 Inspector Dashboard:</strong> You see only items that need YOUR initial inspection and signature. Sign documents first, then they go to supervisor.
             </Alert>
@@ -2770,7 +2850,10 @@ The exporter can reapply once all requirements are met.`,
                                   officer: 'ECTA Trade Officer',
                                 },
                                 recipient: {
-                                  name: contract.exporter_name || contract.exporterName || 'N/A',
+                                  name: resolveExporterDisplayName(
+                                    contract.exporter_id || contract.exporterId || contract.exporterID || contract.ExporterID,
+                                    contract.exporter_name || contract.exporterName
+                                  ),
                                 },
                                 details: {
                                   contractId: contract.contractId || contract.contractID,
@@ -3008,32 +3091,13 @@ The exporter can reapply once all requirements are met.`,
                         return anyDate ? new Date(anyDate).toLocaleDateString() : 'N/A';
                       })();
                       
-                      // Extract overall score from cup_quality JSON or direct field
                       const qualityScore = (() => {
                         if (isShipment) return 'Pending';
-                        
-                        // Try direct field first
-                        if (item.overall || item.overallScore || item.overall_score) {
-                          return item.overall || item.overallScore || item.overall_score;
-                        }
-                        
-                        // Try extracting from cup_quality JSON
-                        if (item.cup_quality) {
-                          try {
-                            const cupQuality = typeof item.cup_quality === 'string' 
-                              ? JSON.parse(item.cup_quality) 
-                              : item.cup_quality;
-                            if (cupQuality.overall) return cupQuality.overall;
-                          } catch (e) {
-                            // JSON parse failed, ignore
-                          }
-                        }
-                        
-                        // If inspection is completed but no score, show grade instead
+                        const extracted = getInspectionOverallScore(item);
+                        if (extracted !== null) return extracted;
                         if (item.status === 'INSPECTED' || item.status === 'APPROVED' || item.status === 'PERMIT_ISSUED') {
                           return item.grade || 'N/A';
                         }
-                        
                         return 'Pending';
                       })();
                       
@@ -3066,6 +3130,25 @@ The exporter can reapply once all requirements are met.`,
                           <TableCell>{qualityScore}</TableCell>
                           <TableCell>{certificate}</TableCell>
                           <TableCell align="right">
+                            <Box display="flex" gap={1} justifyContent="flex-end" alignItems="center">
+                              <Tooltip title="View Details">
+                                <IconButton
+                                  size="small"
+                                  onClick={() => {
+                                    setSelectedQualityRecord({
+                                      ...item,
+                                      _isShipment: isShipment,
+                                      _status: status,
+                                      _rowId: itemId,
+                                      _rowShipmentId: shipmentId,
+                                      _rowExporterId: exporterId,
+                                    });
+                                    setQualityDialogOpen(true);
+                                  }}
+                                >
+                                  <Visibility fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
                             {isShipment ? (
                               <PrimaryButton
                                 brand="ECTA"
@@ -3143,7 +3226,10 @@ The exporter can reapply once all requirements are met.`,
                                       officer: 'ECTA Quality Control Officer',
                                     },
                                     recipient: {
-                                      name: item.exporter_name || 'N/A',
+                                      name: resolveExporterDisplayName(
+                                        item.exporter_id || item.exporterID || item.ExporterID,
+                                        item.exporter_name
+                                      ),
                                     },
                                     details: {
                                       inspectionId: item.inspection_id,
@@ -3170,7 +3256,10 @@ The exporter can reapply once all requirements are met.`,
                                       officer: item.inspector_name || 'ECTA Inspector',
                                     },
                                     recipient: {
-                                      name: item.exporter_name || 'N/A',
+                                      name: resolveExporterDisplayName(
+                                        item.exporter_id || item.exporterID || item.ExporterID,
+                                        item.exporter_name
+                                      ),
                                     },
                                     details: {
                                       inspectionId: item.inspection_id,
@@ -3193,6 +3282,7 @@ The exporter can reapply once all requirements are met.`,
                             ) : (
                               <Chip label={status} size="small" />
                             )}
+                            </Box>
                           </TableCell>
                         </TableRow>
                       );
@@ -3409,19 +3499,9 @@ The exporter can reapply once all requirements are met.`,
           })()}
         </PortalTabPanel>
 
-        <PortalTabPanel value={tabValue} index={5}>
+        <PortalTabPanel value={tabValue} index={12}>
           {/* Analytics Tab */}
           <AnalyticsDashboard />
-        </PortalTabPanel>
-
-        <PortalTabPanel value={tabValue} index={6}>
-          {/* Pre-shipment Inspection Tab */}
-          <Box>
-            <Typography variant="h5" gutterBottom sx={{ color: BRAND_COLOR, fontWeight: 700, mb: 3 }}>
-              🔍 Pre-shipment Inspection Management
-            </Typography>
-            <InspectionRequestsTab />
-          </Box>
         </PortalTabPanel>
 
         <PortalTabPanel value={tabValue} index={9}>
@@ -3477,7 +3557,7 @@ The exporter can reapply once all requirements are met.`,
                           
                           <PostDeliveryWorkflowPanel
                             shipmentId={shipmentId}
-                            userRole="ECTA"
+                            userRole={String(user?.role || '')}
                             onRefresh={() => {
                               loadData();
                             }}
@@ -4380,6 +4460,71 @@ The exporter can reapply once all requirements are met.`,
           }}
         />
       )}
+
+      {/* Quality Control Details Dialog */}
+      <PortalDialog
+        brand="ECTA"
+        title="Quality Record Details"
+        subtitle={
+          selectedQualityRecord
+            ? `${selectedQualityRecord._isShipment ? 'Pending Shipment' : 'Inspection'} • ${selectedQualityRecord._rowId || selectedQualityRecord.inspection_id || selectedQualityRecord.shipmentId || 'N/A'}`
+            : undefined
+        }
+        open={qualityDialogOpen && !!selectedQualityRecord}
+        onClose={() => {
+          setQualityDialogOpen(false);
+          setSelectedQualityRecord(null);
+        }}
+        maxWidth="md"
+        actions={
+          <>
+            <GhostButton
+              brand="ECTA"
+              onClick={() => {
+                setQualityDialogOpen(false);
+                setSelectedQualityRecord(null);
+              }}
+            >
+              Close
+            </GhostButton>
+          </>
+        }
+      >
+        {selectedQualityRecord && (() => {
+          const details = getQualityDialogDetails(selectedQualityRecord);
+          const status = String(selectedQualityRecord._status || selectedQualityRecord.status || 'UNKNOWN').toUpperCase();
+          const isPending = status === 'PENDING' || status === 'REQUESTED';
+          const qualityScore = getInspectionOverallScore(selectedQualityRecord);
+          return (
+            <Grid container spacing={2}>
+              {isPending && (
+                <Grid item xs={12}>
+                  <Alert severity="info">
+                    This inspection is still pending. Lab results (quality score, moisture, defects, grade) appear only after the inspector performs the inspection.
+                  </Alert>
+                </Grid>
+              )}
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Record ID</Typography><Typography fontWeight={600}>{selectedQualityRecord._rowId || 'N/A'}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Shipment ID</Typography><Typography fontWeight={600}>{details.shipmentId || 'N/A'}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Contract ID</Typography><Typography fontWeight={600}>{details.contractId || 'N/A'}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Exporter</Typography><Typography fontWeight={600}>{selectedQualityRecord._rowExporterId || selectedQualityRecord.exporter_id || selectedQualityRecord.exporterID || details.linkedShipment?.exporterId || 'N/A'}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Buyer</Typography><Typography>{details.linkedContract?.buyerName || details.linkedContract?.buyer_name || details.linkedContract?.buyerId || 'N/A'}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Destination</Typography><Typography>{details.linkedContract?.buyerCountry || details.linkedContract?.buyer_country || details.linkedShipment?.origin || 'N/A'}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Channel</Typography><Typography>{details.linkedShipment?.channel || 'N/A'}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Status</Typography><Typography fontWeight={600}>{status}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Grade</Typography><Typography>{selectedQualityRecord.grade || details.linkedShipment?.grade || 'N/A'}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Coffee Type</Typography><Typography>{selectedQualityRecord.coffee_type || selectedQualityRecord.coffeeType || details.linkedContract?.coffeeType || 'N/A'}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Quantity (kg)</Typography><Typography>{selectedQualityRecord.quantity != null ? Number(selectedQualityRecord.quantity).toLocaleString() : (details.linkedShipment?.quantity != null ? Number(details.linkedShipment.quantity).toLocaleString() : 'N/A')}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Quality Score</Typography><Typography>{qualityScore ?? 'N/A'}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Moisture Content</Typography><Typography>{selectedQualityRecord.moisture_content ?? selectedQualityRecord.moistureContent ?? 'N/A'}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Defect Count</Typography><Typography>{selectedQualityRecord.defect_count ?? selectedQualityRecord.defectCount ?? 'N/A'}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Inspection Date</Typography><Typography>{selectedQualityRecord.inspection_date || selectedQualityRecord.inspectionDate ? new Date(selectedQualityRecord.inspection_date || selectedQualityRecord.inspectionDate).toLocaleDateString() : 'N/A'}</Typography></Grid>
+              <Grid item xs={12} sm={6}><Typography variant="caption" color="text.secondary">Certificate</Typography><Typography>{selectedQualityRecord.certification_number || selectedQualityRecord.certificateNo || selectedQualityRecord.certificate_no || 'N/A'}</Typography></Grid>
+              <Grid item xs={12}><Typography variant="caption" color="text.secondary">Remarks</Typography><Typography>{selectedQualityRecord.remarks || 'N/A'}</Typography></Grid>
+            </Grid>
+          );
+        })()}
+      </PortalDialog>
 
       <NotificationDialog
         open={notification.open}

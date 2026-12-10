@@ -41,6 +41,8 @@ import {
   Refresh,
 } from '@mui/icons-material';
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
+import { useNotification } from '@/hooks/useNotification';
+import { normalizeRole } from '@/utils/roleNormalization';
 
 interface PostDeliveryStatus {
   shipmentId: string;
@@ -93,12 +95,13 @@ interface PostDeliveryStatus {
 
 interface Props {
   shipmentId: string;
-  userRole: string; // ECTA / ADMIN can record the final audit and close the contract
+  userRole: string;
   onRefresh?: () => void;
   onAuditCompleted?: () => void;
 }
 
 const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRefresh, onAuditCompleted }) => {
+  const { showError, showSuccess } = useNotification();
   const [status, setStatus] = useState<PostDeliveryStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -120,6 +123,8 @@ const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRe
   ].filter((item): item is string => Boolean(item)) : [];
   const canCompleteECTAAudit = Boolean(status) && auditPrerequisiteGaps.length === 0;
   const ectaAuditPassed = Boolean(status?.ectaAuditCompleted && status.ectaAuditResult === 'PASSED');
+  const normalizedRole = normalizeRole(userRole);
+  const canManageEctaFinalAudit = ['ECTA', 'ECTA_ADMIN', 'ECTA_OFFICER', 'ECTA_APPROVER', 'ADMIN'].includes(normalizedRole);
 
   useEffect(() => {
     fetchStatus();
@@ -169,11 +174,12 @@ const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRe
         fetchStatus();
         if (onRefresh) onRefresh();
         if (onAuditCompleted) onAuditCompleted();
+        showSuccess('Audit recorded', 'ECTA final audit has been recorded successfully.');
       } else {
-        alert(data.error?.message || 'Failed to record audit');
+        showError('Audit failed', data.error?.message || 'Failed to record audit');
       }
     } catch (err: any) {
-      alert(err.message);
+      showError('Audit failed', err.message || 'Failed to record audit');
     }
   };
 
@@ -190,11 +196,12 @@ const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRe
         setCloseDialog(false);
         fetchStatus();
         if (onRefresh) onRefresh();
+        showSuccess('Contract closed', 'Contract closure has been completed successfully.');
       } else {
-        alert(data.error?.message || 'Failed to close contract');
+        showError('Close contract failed', data.error?.message || 'Failed to close contract');
       }
     } catch (err: any) {
-      alert(err.message);
+      showError('Close contract failed', err.message || 'Failed to close contract');
     }
   };
 
@@ -387,7 +394,7 @@ const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRe
                   : 'Awaiting final audit'}
                 secondaryTypographyProps={{ sx: { whiteSpace: 'pre-line' } }}
               />
-              {!ectaAuditPassed && ['ECTA', 'ADMIN'].includes(userRole) && (
+              {!ectaAuditPassed && canManageEctaFinalAudit && (
                 <Tooltip
                   title={canCompleteECTAAudit
                     ? status.ectaAuditResult === 'FAILED'
@@ -430,7 +437,7 @@ const PostDeliveryWorkflowPanel: React.FC<Props> = ({ shipmentId, userRole, onRe
                bankSettlementComplete && 
                status.forexRepatriated &&
                ectaAuditPassed &&
-               ['ECTA', 'ADMIN'].includes(userRole) && (
+               canManageEctaFinalAudit && (
                 <Button
                   variant="contained"
                   size="small"

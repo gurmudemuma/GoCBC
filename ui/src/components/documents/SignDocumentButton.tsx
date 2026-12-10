@@ -35,6 +35,7 @@ import {
   Info as InfoIcon,
 } from '@mui/icons-material';
 import axios from 'axios';
+import { API_BASE_URL } from '@/config/api.config';
 
 interface SignDocumentButtonProps {
   documentId: string;
@@ -77,13 +78,18 @@ const SignDocumentButton: React.FC<SignDocumentButtonProps> = ({
   const [checkingSignatures, setCheckingSignatures] = useState(true);
   const [currentUser, setCurrentUser] = useState<any>(null);
 
+  const getAuthConfig = () => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('authToken') : null;
+    return {
+      withCredentials: true,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
+  };
+
   // Fetch current user and existing signatures
   useEffect(() => {
     const fetchSignaturesAndUser = async () => {
       try {
-        const token = localStorage.getItem('authToken');
-        if (!token) return;
-
         // Get current user from localStorage or API
         const userStr = localStorage.getItem('user');
         if (userStr) {
@@ -92,10 +98,8 @@ const SignDocumentButton: React.FC<SignDocumentButtonProps> = ({
 
         // Fetch existing signatures for this document
         const response = await axios.get(
-          `http://localhost:3001/api/v1/documents/${documentId}/signatures`,
-          {
-            headers: { Authorization: `Bearer ${token}` },
-          }
+          `${API_BASE_URL}/documents/${documentId}/signatures`,
+          getAuthConfig()
         );
 
         if (response.data.success && response.data.data?.signatures) {
@@ -137,20 +141,13 @@ const SignDocumentButton: React.FC<SignDocumentButtonProps> = ({
       setLoading(true);
       setError(null);
 
-      const token = localStorage.getItem('authToken');
-      if (!token) {
-        throw new Error('Authentication token not found. Please log in again.');
-      }
-
       const response = await axios.post(
-        `http://localhost:3001/api/v1/documents/${documentId}/sign`,
+        `${API_BASE_URL}/documents/${documentId}/sign`,
         {
           signatureType,
           remarks: remarks.trim() || undefined,
         },
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
+        getAuthConfig()
       );
 
       if (response.data.success) {
@@ -158,12 +155,9 @@ const SignDocumentButton: React.FC<SignDocumentButtonProps> = ({
         
         // Refetch signatures to update button state
         try {
-          const token = localStorage.getItem('authToken');
           const sigResponse = await axios.get(
-            `http://localhost:3001/api/v1/documents/${documentId}/signatures`,
-            {
-              headers: { Authorization: `Bearer ${token}` },
-            }
+            `${API_BASE_URL}/documents/${documentId}/signatures`,
+            getAuthConfig()
           );
           if (sigResponse.data.success && sigResponse.data.data?.signatures) {
             setSignatures(sigResponse.data.data.signatures);

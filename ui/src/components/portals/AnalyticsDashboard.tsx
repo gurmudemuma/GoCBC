@@ -27,13 +27,8 @@ import {
 import { apiFetch } from '@/config/api.config';
 import {
   TrendingUp,
-  Assessment,
-  ShowChart,
-  PieChart,
-  BarChart as BarChartIcon,
   Refresh,
   Download,
-  Schedule,
   CheckCircle,
   Warning,
   Error as ErrorIcon,
@@ -484,11 +479,11 @@ const AnalyticsDashboard: React.FC = () => {
       <ModernCard>
         <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
           <Tabs value={tabValue} onChange={(e, newValue) => setTabValue(newValue)}>
-            <Tab icon={<ShowChart />} label="Export Trends" iconPosition="start" />
-            <Tab icon={<PieChart />} label="Quality Analysis" iconPosition="start" />
-            <Tab icon={<BarChartIcon />} label="Customs Performance" iconPosition="start" />
-            <Tab icon={<Assessment />} label="Financial Metrics" iconPosition="start" />
-            <Tab icon={<Schedule />} label="Recent Activity" iconPosition="start" />
+            <Tab label="Export Trends" />
+            <Tab label="Quality Analysis" />
+            <Tab label="Customs Performance" />
+            <Tab label="Financial Metrics" />
+            <Tab label="Recent Activity" />
           </Tabs>
         </Box>
 

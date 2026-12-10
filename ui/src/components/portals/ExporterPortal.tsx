@@ -129,6 +129,7 @@ import { DocumentManagementPanel } from '@/components/documents';
 import BlockchainSignatureVerification from '@/components/documents/BlockchainSignatureVerification';
 import { BlockchainStatusIcon, BlockchainTxChip, BlockchainBadge } from '@/components/blockchain';
 import ServiceChargesPanel from './ServiceChargesPanel';
+import { useAuth } from '@/contexts/AuthContext';
 
 interface ExporterProfile {
   exporterId: string;
@@ -473,7 +474,14 @@ const ExporterPortal: React.FC = () => {
   const BRAND_COLOR = brandPrimary; // Primary brand color for components
   
   const { notification, showSuccess, showError, showWarning, showInfo, closeNotification } = useNotification();
+  const { user, isAuthenticated } = useAuth();
   const [tabValue, setTabValue] = useState(0);
+  const getOptionalAuthHeader = (): Record<string, string> => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('authToken') : null;
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  };
+  const hasSessionAuth = (): boolean =>
+    Boolean(isAuthenticated || (typeof window !== 'undefined' && localStorage.getItem('authToken')));
   
   // State Management
   const [profile, setProfile] = useState<ExporterProfile | null>(null);
@@ -718,6 +726,36 @@ const ExporterPortal: React.FC = () => {
     unionApprovalReference: '',
     eudrCompliant: true,
   });
+  const resetNewShipmentForm = () => {
+    setNewShipment({
+      contractId: '',
+      quantity: '',
+      origin: '',
+      grade: '',
+      icoNumber: '',
+      ecxLotNumber: '',
+      bondReference: '',
+      unionApprovalReference: '',
+      channel: 'Direct Export',
+      destination: '',
+      eudrCompliant: true,
+    });
+  };
+  const blurActiveElement = () => {
+    if (typeof document === 'undefined') return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) active.blur();
+  };
+  const closeCreateShipmentDialog = () => {
+    // Move focus out of the dialog before hiding it to avoid aria-hidden focus traps.
+    blurActiveElement();
+    setCreateShipmentDialogOpen(false);
+    resetNewShipmentForm();
+  };
+  const closeDialogSafely = (closeFn: () => void) => {
+    blurActiveElement();
+    closeFn();
+  };
 
   const isECXShipment = newShipment.channel === 'ECX';
   const isUnionShipment = newShipment.channel === 'Union';
@@ -827,7 +865,8 @@ const ExporterPortal: React.FC = () => {
 
   // ?tab=<index> deep-link from global search results. Index 7 remains
   // reserved for the former Audit Trail tab; Service Charges uses 8.
-  useTabFromQuery(setTabValue, [0, 1, 2, 3, 4, 5, 6, 8, 9], {
+  useTabFromQuery(setTabValue, [0, 1, 2, 3, 4, 5, 8, 9, 12], {
+    6: '/portals/exporter?tab=12',
     7: '/settings?section=system',
   }, 'exporter');
 
@@ -840,13 +879,13 @@ const ExporterPortal: React.FC = () => {
   // shipmentId — permit.go), so the shipment join happens in the effect
   // below, via contractId, plus the shipment's own PERMIT_ISSUED status
   // (the IssueCBEExportPermit cascade sets CREATED shipments to it).
-  const loadExportPermits = async (token: string | null, exporterId: string) => {
-    if (!token || !exporterId) return;
+  const loadExportPermits = async (_token: string | null, exporterId: string) => {
+    if (!exporterId) return;
 
     try {
       console.log('[EXPORTER] Fetching export permits...');
       const response = await apiFetch(`/permits/exporter/${encodeURIComponent(exporterId)}`, {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: getOptionalAuthHeader()
       });
 
       if (!response.ok) {
@@ -892,15 +931,12 @@ const ExporterPortal: React.FC = () => {
   const hasCustomsDeclaration = (shipmentId: string) =>
     shipmentsWithDeclarations.has(normalizeShipmentKey(shipmentId));
 
-  const loadCustomsDeclarations = async (token: string | null): Promise<any[]> => {
-    if (!token) return [];
+  const loadCustomsDeclarations = async (_token: string | null): Promise<any[]> => {
     
     try {
       console.log('[EXPORTER] Loading customs declarations from backend...');
       const response = await apiFetch('/customs/declarations', {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
+        headers: getOptionalAuthHeader()
       });
       
       if (response.ok) {
@@ -942,16 +978,16 @@ const ExporterPortal: React.FC = () => {
     setShippingBookingsLoaded(false);
     setReleasedEcxLotsLoadStatus('loading');
     
-    // Get user info from token
+    // Resolve exporter identity from active session first (cookie or token).
     const token = localStorage.getItem('authToken');
-    let currentExporterId = 'EXP2120784'; // Will be updated from token
+    let currentExporterId = String((user as any)?.exporterId || (user as any)?.username || profile?.exporterId || '').trim();
     let userInfo: any = null;
     
-    if (token) {
+    if (!currentExporterId && token) {
       try {
         // Decode JWT to get user info
         const payload = JSON.parse(atob(token.split('.')[1]));
-        currentExporterId = payload.exporterId || payload.username;
+        currentExporterId = String(payload.exporterId || payload.username || '').trim();
         userInfo = payload;
         console.log('Current user:', userInfo);
       } catch (e) {
@@ -964,9 +1000,9 @@ const ExporterPortal: React.FC = () => {
     loadCustomsDeclarations(token).catch(e => console.warn('Customs declarations failed:', e));
     
     // SKIP profile API - load in background (don't block blockchain data!)
-    if (token) {
+    if (isAuthenticated) {
       apiFetch('/exporters/me/profile', {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: getOptionalAuthHeader()
       })
       .then(async (profileResponse) => {
         if (profileResponse.ok) {
@@ -1210,9 +1246,19 @@ const ExporterPortal: React.FC = () => {
       const allShipmentDocs = shipmentsResult.data || [];
       console.log(`[EXPORTER] ✅ Found ${allShipmentDocs.length} total shipments from API`);
       
-      const myShipments = allShipmentDocs.filter((s: any) => 
-        String(s.exporterId || s.ExporterID || s.exporterID || '').trim().toLowerCase() === String(currentExporterId || '').trim().toLowerCase()
+      const currentExporterIdNorm = String(currentExporterId || '').trim().toLowerCase();
+      const myContractIds = new Set(
+        contracts.map((c: any) => String(c.contractId || '').trim().toLowerCase()).filter(Boolean)
       );
+      const myShipments = allShipmentDocs.filter((s: any) => {
+        const shipmentExporterId = String(s.exporterId || s.ExporterID || s.exporterID || '').trim().toLowerCase();
+        const shipmentContractId = String(s.contractID || s.contractId || '').trim().toLowerCase();
+        const byExporter = shipmentExporterId === currentExporterIdNorm;
+        const byContract = shipmentContractId !== '' && myContractIds.has(shipmentContractId);
+        // Be tolerant to inconsistent shipment exporter fields by trusting
+        // contract ownership as a fallback.
+        return byExporter || byContract;
+      });
       console.log(`[EXPORTER] ✅ Found ${myShipments.length} shipments for exporter ${currentExporterId}`);
         
         // Filter out shipments with empty/invalid data - show ALL shipments with shipmentId
@@ -1305,9 +1351,8 @@ const ExporterPortal: React.FC = () => {
     // Released lots are selectable when registering the matching contract's
     // shipment; the lot's real number, grade, origin and quantity are reused.
     try {
-      if (!token) throw new Error('Authentication required to load ECX lots');
       const ecxLotsResponse = await apiFetch('/ecx/lots', {
-        headers: { 'Authorization': `Bearer ${token}` },
+        headers: getOptionalAuthHeader(),
       });
       const ecxLotsResult = await ecxLotsResponse.json();
       if (!ecxLotsResponse.ok || !ecxLotsResult.success || !Array.isArray(ecxLotsResult.data)) {
@@ -1335,9 +1380,9 @@ const ExporterPortal: React.FC = () => {
     // The exporter-scoped API is the source of truth; fail closed if it
     // cannot be loaded so an unavailable booking list never unlocks payment.
     try {
-      if (token) {
+      if (isAuthenticated) {
         const bookingsResponse = await apiFetch('/shipping/bookings', {
-          headers: { 'Authorization': `Bearer ${token}` },
+          headers: getOptionalAuthHeader(),
         });
         const bookingsResult = await bookingsResponse.json();
         if (!bookingsResponse.ok || !bookingsResult.success || !Array.isArray(bookingsResult.data)) {
@@ -1357,10 +1402,10 @@ const ExporterPortal: React.FC = () => {
 
     // Load Payments for current exporter
     try {
-      if (token) {
+      if (isAuthenticated) {
         console.log('[EXPORTER] Fetching payments from API...');
         const paymentsResponse = await apiFetch('/payments', {
-          headers: { 'Authorization': `Bearer ${token}` }
+          headers: getOptionalAuthHeader()
         });
         const paymentsResult = await paymentsResponse.json();
         console.log('[EXPORTER] Payments API response:', paymentsResult);
@@ -1479,7 +1524,7 @@ const ExporterPortal: React.FC = () => {
       paymentMethod: contract.paymentMethod || 'LC',
       eudrRequired: contract.eudrRequired ?? true,
     }));
-    setContractDetailDialogOpen(false);
+    closeDialogSafely(() => setContractDetailDialogOpen(false));
     setCreateContractDialogOpen(true);
   };
 
@@ -1489,8 +1534,7 @@ const ExporterPortal: React.FC = () => {
   // that is still next to this one for cases that need a new contract.
   const handleResubmitContract = async (contract: ExportContract) => {
     try {
-      const token = localStorage.getItem('authToken');
-      if (!token) {
+      if (!hasSessionAuth()) {
         showError('Authentication Required', 'You are not authenticated', 'Please login again');
         return;
       }
@@ -1498,7 +1542,7 @@ const ExporterPortal: React.FC = () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
+          ...getOptionalAuthHeader(),
         },
         body: JSON.stringify({
           resubmissionNote: `Resubmitted by exporter after ECTA feedback: ${contract.rejectionReason || 'see ECTA feedback'}`,
@@ -1522,7 +1566,7 @@ const ExporterPortal: React.FC = () => {
   };
   
   const handleContractDialogClose = () => {
-    setContractDialogOpen(false);
+    closeDialogSafely(() => setContractDialogOpen(false));
     setSelectedContract(null);
     closeDetailDialog('contractMain');
   };
@@ -1548,8 +1592,7 @@ const ExporterPortal: React.FC = () => {
       console.log('📎 Using existing draftContractId:', contractId);
     }
     
-    const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!isAuthenticated) {
       showError('Authentication Required', 'You are not authenticated', 'Please login again to upload contract documents');
       return;
     }
@@ -1578,7 +1621,7 @@ const ExporterPortal: React.FC = () => {
 
         const response = await apiFetch('/documents/upload', {
           method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
+          headers: getOptionalAuthHeader(),
           body: formData,
         });
         const result = await response.json();
@@ -1605,8 +1648,7 @@ const ExporterPortal: React.FC = () => {
     event.target.value = '';
     if (files.length === 0 || !selectedShipmentForCustoms) return;
 
-    const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!isAuthenticated) {
       showError('Authentication Required', 'You are not authenticated', 'Please login again to upload customs documents');
       return;
     }
@@ -1637,7 +1679,7 @@ const ExporterPortal: React.FC = () => {
 
         const response = await apiFetch('/documents/upload', {
           method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
+          headers: getOptionalAuthHeader(),
           body: formData,
         });
         const result = await response.json();
@@ -1679,14 +1721,13 @@ const ExporterPortal: React.FC = () => {
     });
     setCustomsDeclarationDialogOpen(true);
 
-    const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!isAuthenticated) {
       setCustomsSourcesError('Sign in again to load the inspection and shipment documents.');
       return;
     }
 
     setCustomsSourcesLoading(true);
-    const headers = { Authorization: `Bearer ${token}` };
+    const headers = getOptionalAuthHeader();
     const shipmentId = encodeURIComponent(shipment.shipmentId);
     const documentSources = [
       { entityType: 'SHIPMENT', entityId: shipment.shipmentId },
@@ -1823,14 +1864,13 @@ const ExporterPortal: React.FC = () => {
           }
         }
 
-        const token = localStorage.getItem('authToken');
-        if (!token) {
+        if (!isAuthenticated) {
           showError('Authentication Required', 'You are not authenticated', 'Please login again to continue');
           return;
         }
         const response = await apiFetch(`/contracts/${encodeURIComponent(contractId)}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          headers: { 'Content-Type': 'application/json', ...getOptionalAuthHeader() },
           body: JSON.stringify(changes),
         });
         const result = await response.json();
@@ -1839,7 +1879,7 @@ const ExporterPortal: React.FC = () => {
           return;
         }
 
-        setCreateContractDialogOpen(false);
+        closeDialogSafely(() => setCreateContractDialogOpen(false));
         setIsEditMode(false);
         setEditingOriginalContract(null);
         setDraftContractId('');
@@ -1910,8 +1950,7 @@ const ExporterPortal: React.FC = () => {
         return;
       }
 
-      const token = localStorage.getItem('authToken');
-      if (!token) {
+      if (!isAuthenticated) {
         showError('Authentication Required', 'You are not authenticated', 'Please login again to continue');
         return;
       }
@@ -2049,7 +2088,7 @@ const ExporterPortal: React.FC = () => {
         method: method,
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          ...getOptionalAuthHeader()
         },
         body: JSON.stringify(contractData)
       });
@@ -2089,7 +2128,7 @@ const ExporterPortal: React.FC = () => {
             : `Contract ID: ${contractId}\n${correctingRejectedContractId ? `Replaces: ${correctingRejectedContractId}\n` : ''}\nNext Steps:\n1. ECTA will review compliance\n2. NBE will approve for forex allocation\n3. You can track progress in the "My Contracts" tab`
         ,
           extractTxId(result));
-        setCreateContractDialogOpen(false);
+        closeDialogSafely(() => setCreateContractDialogOpen(false));
         setNewContract({
           buyerName: '',
           buyerCompany: '',
@@ -2340,18 +2379,11 @@ const ExporterPortal: React.FC = () => {
         documents: documentIDs.map(id => ({ documentId: id })) // Send as array of objects with documentId
       };
 
-      const token = localStorage.getItem('authToken');
-      if (!token) {
-        showError('Authentication Required', 'You are not authenticated', 'Please login again to continue');
-        setIsCreatingShipment(false);
-        return;
-      }
-
       const response = await apiFetch('/shipments', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          ...getOptionalAuthHeader(),
         },
         body: JSON.stringify(shipmentData)
       });
@@ -2364,6 +2396,7 @@ const ExporterPortal: React.FC = () => {
       console.log('[SHIPMENT] Success:', result.success);
       
       if (result.success) {
+        closeCreateShipmentDialog();
         showSuccess(
           '🎉 Shipment Registered',
           `Shipment ${shipmentId} has been registered on the blockchain.`,
@@ -2376,21 +2409,7 @@ const ExporterPortal: React.FC = () => {
           `Track progress in the "Shipments" tab. You'll be notified when inspection is complete.`
         ,
           extractTxId(result));
-        setCreateShipmentDialogOpen(false);
         setShipmentJustCreated(true); // Hide workflow alert during reload
-        setNewShipment({
-          contractId: '',
-          quantity: '',
-          origin: '',
-          grade: '',
-          icoNumber: '',
-          ecxLotNumber: '',
-          bondReference: '',
-          unionApprovalReference: '',
-          channel: 'Direct Export',
-          destination: '',
-          eudrCompliant: true,
-        });
         setSelectedShipmentForexRate(0);
         
         // Wait for blockchain transaction to propagate to all peers before reloading
@@ -2407,6 +2426,7 @@ const ExporterPortal: React.FC = () => {
         
         // Check if it's a duplicate shipment error
         if (result.error?.code === 'DUPLICATE_SHIPMENT') {
+          closeCreateShipmentDialog();
           showWarning(
             'Shipment Already Exists',
             `A shipment already exists for contract ${newShipment.contractId}`,
@@ -2414,7 +2434,6 @@ const ExporterPortal: React.FC = () => {
             `Each contract can only have ONE shipment. Please check the "Shipments" tab to view your existing shipment.\n\n` +
             `If you need to modify the shipment, please contact support.`
           );
-          setCreateShipmentDialogOpen(false);
           // Switch to Shipments tab to show existing shipment
           setTabValue(2);
         } else {
@@ -2452,8 +2471,7 @@ const ExporterPortal: React.FC = () => {
 
     setIsSubmittingCustoms(true);
     try {
-      const token = localStorage.getItem('authToken');
-      if (!token) {
+      if (!hasSessionAuth()) {
         showError('Authentication Required', 'You are not authenticated', 'Please login again');
         return;
       }
@@ -2461,7 +2479,7 @@ const ExporterPortal: React.FC = () => {
       // Refresh before submitting because declarations are loaded in the
       // background on portal startup. This prevents a stale "Declare"
       // button from sending a duplicate for a shipment already in ECC review.
-      const latestDeclarations = await loadCustomsDeclarations(token);
+      const latestDeclarations = await loadCustomsDeclarations(null);
       const shipmentKey = normalizeShipmentKey(selectedShipmentForCustoms.shipmentId);
       const shipmentDeclarations = latestDeclarations.filter((declaration: any) =>
         normalizeShipmentKey(declaration.shipmentId || declaration.shipmentID || declaration.shipment_id) === shipmentKey
@@ -2472,7 +2490,7 @@ const ExporterPortal: React.FC = () => {
       if (activeDeclaration) {
         const declarationId = activeDeclaration.declarationId || activeDeclaration.declarationNumber || activeDeclaration.declarationID || 'already submitted';
         const status = String(activeDeclaration.status || activeDeclaration.DeclarationStatus || 'SUBMITTED').toUpperCase();
-        setCustomsDeclarationDialogOpen(false);
+        closeDialogSafely(() => setCustomsDeclarationDialogOpen(false));
         setSelectedShipmentForCustoms(null);
         setCustomsDocuments([]);
         showInfo(
@@ -2523,7 +2541,7 @@ const ExporterPortal: React.FC = () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          ...getOptionalAuthHeader()
         },
         body: JSON.stringify(declarationData)
       });
@@ -2541,7 +2559,7 @@ const ExporterPortal: React.FC = () => {
         setDeclarationsByShipment(updatedByShipment);
         
         // Close dialog and reset form BEFORE showing success message
-        setCustomsDeclarationDialogOpen(false);
+        closeDialogSafely(() => setCustomsDeclarationDialogOpen(false));
         setSelectedShipmentForCustoms(null);
         setCustomsDocuments([]);
         setCustomsForm({
@@ -2569,14 +2587,14 @@ const ExporterPortal: React.FC = () => {
         // Force re-render by updating shipments array reference
         setShipments([...shipments]);
       } else if (result.error?.code === 'DECLARATION_EXISTS') {
-        const refreshedDeclarations = await loadCustomsDeclarations(token);
+        const refreshedDeclarations = await loadCustomsDeclarations(null);
         const existingDeclaration = refreshedDeclarations.find((declaration: any) =>
           normalizeShipmentKey(declaration.shipmentId || declaration.shipmentID || declaration.shipment_id) === shipmentKey &&
           !['REJECTED', 'CANCELLED'].includes(String(declaration.status || declaration.DeclarationStatus || '').toUpperCase())
         );
         const existingId = result.error.declarationID || existingDeclaration?.declarationId || existingDeclaration?.declarationNumber || 'already submitted';
         const existingStatus = result.error.status || existingDeclaration?.status || 'SUBMITTED';
-        setCustomsDeclarationDialogOpen(false);
+        closeDialogSafely(() => setCustomsDeclarationDialogOpen(false));
         setSelectedShipmentForCustoms(null);
         setCustomsDocuments([]);
         showInfo(
@@ -2621,8 +2639,7 @@ const ExporterPortal: React.FC = () => {
 
     setIsBookingShipping(true);
     try {
-      const token = localStorage.getItem('authToken');
-      if (!token) {
+      if (!hasSessionAuth()) {
         showError('Authentication Required', 'You are not authenticated', 'Please login again');
         return;
       }
@@ -2645,7 +2662,7 @@ const ExporterPortal: React.FC = () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          ...getOptionalAuthHeader()
         },
         body: JSON.stringify({
           shipmentID: selectedShipmentForShipping.shipmentId,
@@ -2685,7 +2702,7 @@ const ExporterPortal: React.FC = () => {
           '• Proceed to Payment Settlement'
         ,
           extractTxId(result));
-        setBookShippingDialogOpen(false);
+        closeDialogSafely(() => setBookShippingDialogOpen(false));
         setSelectedShipmentForShipping(null);
         setShippingForm({
           shippingLine: '',
@@ -2760,8 +2777,7 @@ const ExporterPortal: React.FC = () => {
 
     setIsInitiatingPayment(true);
     try {
-      const token = localStorage.getItem('authToken');
-      if (!token) {
+      if (!hasSessionAuth()) {
         showError('Authentication Required', 'You are not authenticated', 'Please login again');
         return;
       }
@@ -2803,7 +2819,7 @@ const ExporterPortal: React.FC = () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          ...getOptionalAuthHeader()
         },
         body: JSON.stringify(paymentData)
       });
@@ -2819,7 +2835,7 @@ const ExporterPortal: React.FC = () => {
             'Payment Already Initiated',
             `Payment ${paymentId} was already initiated for ${selectedShipmentForPayment.shipmentId} — no duplicate was created.`
           );
-          setPaymentSettlementDialogOpen(false);
+          closeDialogSafely(() => setPaymentSettlementDialogOpen(false));
           setSelectedShipmentForPayment(null);
           loadExporterData();
           return;
@@ -2852,7 +2868,7 @@ const ExporterPortal: React.FC = () => {
         ,
           extractTxId(result));
 
-        setPaymentSettlementDialogOpen(false);
+        closeDialogSafely(() => setPaymentSettlementDialogOpen(false));
         setSelectedShipmentForPayment(null);
         loadExporterData();
       } else {
@@ -2896,12 +2912,11 @@ const ExporterPortal: React.FC = () => {
 
     setIsLoadingPaymentDocumentReview(true);
     try {
-      const token = localStorage.getItem('authToken');
-      if (!token) {
+      if (!hasSessionAuth()) {
         showError('Authentication Required', 'You are not authenticated', 'Please login again');
         return;
       }
-      const headers = { Authorization: `Bearer ${token}` };
+      const headers = getOptionalAuthHeader();
       const declaration = declarationsByShipment.get(normalizeShipmentKey(shipment.shipmentId));
       const declarationId = declaration?.declarationNumber || declaration?.declarationId || declaration?.declarationID;
       const sourceRequests = [
@@ -3033,15 +3048,14 @@ const ExporterPortal: React.FC = () => {
 
     setIsSubmittingPaymentDocuments(true);
     try {
-      const token = localStorage.getItem('authToken');
-      if (!token) {
+      if (!hasSessionAuth()) {
         showError('Authentication Required', 'You are not authenticated', 'Please login again');
         return;
       }
       const documentIds = eligibleDocuments.map((document) => document.documentId);
       const response = await apiFetch('/payments/' + encodeURIComponent(payment.paymentId) + '/documents', {
         method: 'POST',
-        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getOptionalAuthHeader() },
         body: JSON.stringify({ documents: documentIds }),
       });
       const result = await response.json();
@@ -3101,8 +3115,7 @@ const ExporterPortal: React.FC = () => {
 
     setIsRequestingLC(true);
     try {
-      const token = localStorage.getItem('authToken');
-      if (!token) {
+      if (!hasSessionAuth()) {
         showError('Authentication Required', 'You are not authenticated', 'Please login again');
         return;
       }
@@ -3170,7 +3183,7 @@ const ExporterPortal: React.FC = () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          ...getOptionalAuthHeader()
         },
         body: JSON.stringify(lcData)
       });
@@ -3193,7 +3206,7 @@ const ExporterPortal: React.FC = () => {
           extractTxId(result));
         
         // Close dialog and reload data
-        setLcRequestDialogOpen(false);
+        closeDialogSafely(() => setLcRequestDialogOpen(false));
         setSelectedContractForLC(null);
         setLcRequestForm({
           issuingBank: '',
@@ -3227,7 +3240,7 @@ const ExporterPortal: React.FC = () => {
             ? `Existing LC: ${result.error.existingLC}${result.error.existingStatus ? ` (${result.error.existingStatus})` : ''}. Track it in the "Forex & Banking" tab.`
             : 'Track the existing LC in the "Forex & Banking" tab.'
         );
-        setLcRequestDialogOpen(false);
+        closeDialogSafely(() => setLcRequestDialogOpen(false));
         setSelectedContractForLC(null);
         setTimeout(() => {
           loadExporterData();
@@ -3262,8 +3275,7 @@ const ExporterPortal: React.FC = () => {
     const selectedContract = contracts.find((c) => c.contractId === forexRequestForm.contractId);
     setIsRequestingForex(true);
     try {
-      const token = localStorage.getItem('authToken');
-      if (!token) {
+      if (!hasSessionAuth()) {
         showError('Authentication Required', 'You are not authenticated', 'Please login again');
         return;
       }
@@ -3281,7 +3293,7 @@ const ExporterPortal: React.FC = () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
+          ...getOptionalAuthHeader(),
         },
         body: JSON.stringify({
           forexId,
@@ -3300,7 +3312,7 @@ const ExporterPortal: React.FC = () => {
           'NBE will review and confirm it; the bank then allocates the forex. Track it in the "Forex Allocations" list below.'
         ,
           extractTxId(result));
-        setForexRequestDialogOpen(false);
+        closeDialogSafely(() => setForexRequestDialogOpen(false));
         setForexRequestForm({ contractId: '', lcId: '', amount: '', currency: 'USD' });
         setTimeout(() => { loadExporterData(); }, 2000);
       } else {
@@ -3445,15 +3457,14 @@ const ExporterPortal: React.FC = () => {
     });
     setBookShippingDialogOpen(true);
 
-    const token = localStorage.getItem('authToken');
-    if (!token) {
+    if (!hasSessionAuth()) {
       setShippingBookingLoadError('Sign in again to load saved shipment and freight details.');
       return;
     }
 
     setIsLoadingShippingBooking(true);
     try {
-      const headers = { 'Authorization': `Bearer ${token}` };
+      const headers = getOptionalAuthHeader();
       const contractId = shipment.contractId || contract?.contractId || '';
       const [shipmentResponse, shippingShipmentResponse, bookingResponse, contractResponse] = await Promise.all([
         apiFetch(`/shipments/${encodeURIComponent(shipment.shipmentId)}?fresh=true`, { headers }),
@@ -3576,12 +3587,11 @@ const ExporterPortal: React.FC = () => {
     applyPaymentProfile(profile);
     if (profile?.bankAccountNumber && profile?.bankName && profile.companyName && profile.companyName !== 'Your Coffee Company') return;
 
-    const token = localStorage.getItem('authToken');
-    if (!token) return;
+    if (!hasSessionAuth()) return;
     setIsLoadingPaymentDetails(true);
     try {
       const response = await apiFetch('/exporters/me/profile', {
-        headers: { 'Authorization': `Bearer ${token}` },
+        headers: getOptionalAuthHeader(),
       });
       const result = await response.json();
       if (!response.ok || !result.success || !result.data) return;
@@ -3628,14 +3638,13 @@ const ExporterPortal: React.FC = () => {
     }
     setIsGeneratingReport(true);
     try {
-      const token = localStorage.getItem('authToken');
-      if (!token) {
+      if (!hasSessionAuth()) {
         showError('Authentication Required', 'You are not authenticated', 'Please login again');
         return;
       }
       const response = await apiFetch(
         `/analytics/export-report?format=csv&dateFrom=${encodeURIComponent(reportStartDate)}&dateTo=${encodeURIComponent(reportEndDate)}`,
-        { headers: { 'Authorization': `Bearer ${token}` } }
+        { headers: getOptionalAuthHeader() }
       );
       if (!response.ok) {
         const errorText = await response.text();
@@ -3807,8 +3816,7 @@ const ExporterPortal: React.FC = () => {
 
   const openContractForEdit = async (contractSummary: any) => {
     const contractId = String(contractSummary?.contractId || contractSummary?.contractID || '').trim();
-    const token = localStorage.getItem('authToken');
-    if (!contractId || !token) {
+    if (!contractId || !hasSessionAuth()) {
       showError('Cannot Edit Contract', 'The contract ID or login session is missing', 'Refresh the portal and sign in again before editing this contract.');
       return;
     }
@@ -3817,7 +3825,7 @@ const ExporterPortal: React.FC = () => {
     try {
       const response = await apiFetch(`/contracts/${encodeURIComponent(contractId)}?fresh=true`, {
         method: 'GET',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: getOptionalAuthHeader(),
       });
       const result = await response.json();
       if (!response.ok || !result.success || !result.data) {
@@ -4134,6 +4142,12 @@ const ExporterPortal: React.FC = () => {
         // Shipments tab only shows actual shipments (no pending contracts)
         const status = shipment.status || shipment.Status;
         const isDelivered = status === 'DELIVERED';
+        const hasActiveCustomsDeclaration = hasCustomsDeclaration(shipment.shipmentId);
+        const isCustomsCleared = isShipmentCustomsCleared(shipment);
+        const canOpenCustomsDeclaration = shipmentsWithPermits.has(shipment.shipmentId)
+          && !isDelivered
+          && !hasActiveCustomsDeclaration
+          && !isCustomsCleared;
         const existingPayment = getPaymentForShipment(shipment.shipmentId);
 
         return (
@@ -4250,7 +4264,7 @@ const ExporterPortal: React.FC = () => {
               </Tooltip>
             )}
             
-            {shipmentsWithPermits.has(shipment.shipmentId) && !isDelivered && (
+            {canOpenCustomsDeclaration && (
               <Tooltip title="Submit Customs Declaration (Export Permit Issued)">
                 <IconButton
                   size="small"
@@ -4358,7 +4372,7 @@ const ExporterPortal: React.FC = () => {
               { icon: <AttachMoney />, label: 'Completed', value: stats.paymentsReceived, color: brandPrimary },
               { icon: <CheckCircle />, label: 'Settled', value: stats.paymentsSettled, color: brandPrimary },
             ]
-          ) : tabValue === 6 ? (
+          ) : tabValue === 12 ? (
             // Reports - Overall Statistics
             [
               { icon: <AttachMoney />, label: 'Total Value', value: `$${(stats.totalExportValue / 1000000).toFixed(1)}M`, color: '#FFD700' },
@@ -4404,7 +4418,7 @@ const ExporterPortal: React.FC = () => {
       { label: `Shipments (${shipments.length})`, icon: <LocalShipping sx={{ fontSize: 20 }} /> },
       { label: `Customs (${shipments.length})`, icon: <Assignment sx={{ fontSize: 20 }} /> },
       { label: `LC & Payments (${lcStatuses.length})`, icon: <AttachMoney sx={{ fontSize: 20 }} /> },
-      { label: 'Reports', icon: <TrendingUp sx={{ fontSize: 20 }} /> },
+      { label: 'Reports', icon: <TrendingUp sx={{ fontSize: 20 }} />, value: 12 },
       { label: 'Certificates', icon: <VerifiedUser sx={{ fontSize: 20 }} />, value: 9 },
       { label: 'Service Charges', icon: <AttachMoney sx={{ fontSize: 20 }} />, value: 8 },
       // Audit Trail used to be the last tab here. It moved to the
@@ -4680,7 +4694,7 @@ const ExporterPortal: React.FC = () => {
         {/* Create Contract Dialog */}
         <PortalDialog brand='EXPORTER' 
           open={createContractDialogOpen} 
-          onClose={() => setCreateContractDialogOpen(false)}
+          onClose={() => closeDialogSafely(() => setCreateContractDialogOpen(false))}
           maxWidth="lg"
         
   icon={<Description />}
@@ -4691,7 +4705,7 @@ const ExporterPortal: React.FC = () => {
                     ? `Correct the rejected details below. This creates a new contract linked to ${correctingRejectedContractId}.`
                     : 'Complete all required fields to register your export contract'}
   actions={<>
-            <GhostButton brand='EXPORTER' onClick={() => setCreateContractDialogOpen(false)} size="large">
+            <GhostButton brand='EXPORTER' onClick={() => closeDialogSafely(() => setCreateContractDialogOpen(false))} size="large">
               Cancel
             </GhostButton>
             <PrimaryButton brand='EXPORTER' 
@@ -6173,7 +6187,7 @@ const ExporterPortal: React.FC = () => {
         />
       </PortalTabPanel>
 
-      <PortalTabPanel value={tabValue} index={6}>
+      <PortalTabPanel value={tabValue} index={12}>
         {/* Reports Tab */}
         <Grid container spacing={3}>
           
@@ -6334,8 +6348,10 @@ const ExporterPortal: React.FC = () => {
     <PortalDialog brand='EXPORTER' 
       open={lcRequestDialogOpen} 
       onClose={() => {
-        setLcRequestDialogOpen(false);
-        setSelectedContractForLC(null);
+        closeDialogSafely(() => {
+          closeDialogSafely(() => setLcRequestDialogOpen(false));
+          setSelectedContractForLC(null);
+        });
       }}
       maxWidth="md"
       PaperProps={{
@@ -6350,8 +6366,10 @@ const ExporterPortal: React.FC = () => {
   subtitle={selectedContractForLC ? `Contract: ${selectedContractForLC.contractId}` : undefined}
   actions={<>
         <GhostButton brand='EXPORTER' onClick={() => {
-          setLcRequestDialogOpen(false);
-          setSelectedContractForLC(null);
+          closeDialogSafely(() => {
+            closeDialogSafely(() => setLcRequestDialogOpen(false));
+            setSelectedContractForLC(null);
+          });
         }}>
           Cancel
         </GhostButton>
@@ -6617,13 +6635,13 @@ const ExporterPortal: React.FC = () => {
         the REQUESTED state. */}
     <PortalDialog brand='EXPORTER'
       open={forexRequestDialogOpen}
-      onClose={() => setForexRequestDialogOpen(false)}
+      onClose={() => closeDialogSafely(() => setForexRequestDialogOpen(false))}
       maxWidth="md"
       icon={<AttachMoney />}
       title="Request Forex Allocation"
       subtitle="File a foreign-exchange allocation request for one of your contracts"
       actions={<>
-        <GhostButton brand='EXPORTER' onClick={() => setForexRequestDialogOpen(false)}>
+        <GhostButton brand='EXPORTER' onClick={() => closeDialogSafely(() => setForexRequestDialogOpen(false))}>
           Cancel
         </GhostButton>
         <PrimaryButton brand='EXPORTER'
@@ -7506,9 +7524,11 @@ This contract is registered with ECTA and approved by NBE.
     <PortalDialog brand='EXPORTER'
       open={customsDeclarationDialogOpen}
       onClose={() => {
-        setCustomsDeclarationDialogOpen(false);
-        setSelectedShipmentForCustoms(null);
-        setCustomsDocuments([]);
+        closeDialogSafely(() => {
+          closeDialogSafely(() => setCustomsDeclarationDialogOpen(false));
+          setSelectedShipmentForCustoms(null);
+          setCustomsDocuments([]);
+        });
       }}
       maxWidth="md"
     
@@ -7516,9 +7536,11 @@ This contract is registered with ECTA and approved by NBE.
   title="Submit Customs Declaration"
   actions={<>
         <GhostButton brand='EXPORTER' onClick={() => {
-          setCustomsDeclarationDialogOpen(false);
-          setSelectedShipmentForCustoms(null);
-          setCustomsDocuments([]);
+          closeDialogSafely(() => {
+            closeDialogSafely(() => setCustomsDeclarationDialogOpen(false));
+            setSelectedShipmentForCustoms(null);
+            setCustomsDocuments([]);
+          });
         }}>
           Cancel
         </GhostButton>
@@ -7826,9 +7848,11 @@ This contract is registered with ECTA and approved by NBE.
     <PortalDialog brand='EXPORTER'
       open={bookShippingDialogOpen}
       onClose={() => {
-        setBookShippingDialogOpen(false);
-        setSelectedShipmentForShipping(null);
-        setShippingBookingLoadError('');
+        closeDialogSafely(() => {
+          closeDialogSafely(() => setBookShippingDialogOpen(false));
+          setSelectedShipmentForShipping(null);
+          setShippingBookingLoadError('');
+        });
       }}
       maxWidth="md"
     
@@ -7836,9 +7860,11 @@ This contract is registered with ECTA and approved by NBE.
   title="🚢 Book Shipping & Container"
   actions={<>
         <GhostButton brand='EXPORTER' onClick={() => {
-          setBookShippingDialogOpen(false);
-          setSelectedShipmentForShipping(null);
-          setShippingBookingLoadError('');
+          closeDialogSafely(() => {
+            closeDialogSafely(() => setBookShippingDialogOpen(false));
+            setSelectedShipmentForShipping(null);
+            setShippingBookingLoadError('');
+          });
         }}>
           Cancel
         </GhostButton>
@@ -8013,8 +8039,10 @@ This contract is registered with ECTA and approved by NBE.
     <PortalDialog brand='EXPORTER'
       open={paymentSettlementDialogOpen}
       onClose={() => {
-        setPaymentSettlementDialogOpen(false);
-        setSelectedShipmentForPayment(null);
+        closeDialogSafely(() => {
+          closeDialogSafely(() => setPaymentSettlementDialogOpen(false));
+          setSelectedShipmentForPayment(null);
+        });
       }}
       maxWidth="md"
     
@@ -8022,8 +8050,10 @@ This contract is registered with ECTA and approved by NBE.
   title="💰 Initiate Payment Settlement"
   actions={<>
         <GhostButton brand='EXPORTER' onClick={() => {
-          setPaymentSettlementDialogOpen(false);
-          setSelectedShipmentForPayment(null);
+          closeDialogSafely(() => {
+            closeDialogSafely(() => setPaymentSettlementDialogOpen(false));
+            setSelectedShipmentForPayment(null);
+          });
         }}>
           Cancel
         </GhostButton>
@@ -8281,27 +8311,14 @@ This contract is registered with ECTA and approved by NBE.
     <PortalDialog brand='EXPORTER' 
       open={createShipmentDialogOpen} 
       onClose={() => {
-        setCreateShipmentDialogOpen(false);
-        setNewShipment({
-          contractId: '',
-          quantity: '',
-          origin: '',
-          grade: '',
-          icoNumber: '',
-          ecxLotNumber: '',
-          bondReference: '',
-          unionApprovalReference: '',
-          channel: 'Direct Export',
-          destination: '',
-          eudrCompliant: true,
-        });
+        closeCreateShipmentDialog();
       }}
       maxWidth="md"
     
   icon={<LocalShipping />}
   title="Create New Shipment"
   actions={<>
-        <GhostButton brand='EXPORTER' onClick={() => setCreateShipmentDialogOpen(false)}>
+        <GhostButton brand='EXPORTER' onClick={closeCreateShipmentDialog}>
           Cancel
         </GhostButton>
         <AnimatedButton
@@ -8720,13 +8737,13 @@ This contract is registered with ECTA and approved by NBE.
     {/* Post-Delivery Workflow Dialog */}
     <PortalDialog brand='EXPORTER'
       open={postDeliveryDialogOpen}
-      onClose={() => setPostDeliveryDialogOpen(false)}
+      onClose={() => closeDialogSafely(() => setPostDeliveryDialogOpen(false))}
       maxWidth="md"
     
   title="Post-Delivery Workflow Status"
   subtitle={selectedShipmentForPostDelivery ? `Shipment: ${selectedShipmentForPostDelivery.shipmentId}` : undefined}
   actions={<>
-        <GhostButton brand='EXPORTER' onClick={() => setPostDeliveryDialogOpen(false)}>Close</GhostButton>
+        <GhostButton brand='EXPORTER' onClick={() => closeDialogSafely(() => setPostDeliveryDialogOpen(false))}>Close</GhostButton>
       
   </>}
 >
@@ -8745,8 +8762,10 @@ This contract is registered with ECTA and approved by NBE.
     <PortalDialog brand='EXPORTER'
       open={shipmentDetailDialogOpen && isDetailDialogOpen('shipmentDetail')}
       onClose={() => {
-        setShipmentDetailDialogOpen(false);
-        closeDetailDialog('shipmentDetail');
+        closeDialogSafely(() => {
+          setShipmentDetailDialogOpen(false);
+          closeDetailDialog('shipmentDetail');
+        });
       }}
       maxWidth="md"
     
@@ -8756,11 +8775,11 @@ This contract is registered with ECTA and approved by NBE.
         {selectedShipmentForDetail?._isPending ? (
           // PENDING shipment - show "Register Shipment" button
           <>
-            <GhostButton brand='EXPORTER' onClick={() => setShipmentDetailDialogOpen(false)}>Cancel</GhostButton>
+            <GhostButton brand='EXPORTER' onClick={() => closeDialogSafely(() => setShipmentDetailDialogOpen(false))}>Cancel</GhostButton>
             <PrimaryButton brand='EXPORTER'
               startIcon={<LocalShipping />}
               onClick={() => {
-                setShipmentDetailDialogOpen(false);
+                closeDialogSafely(() => setShipmentDetailDialogOpen(false));
                 // Pre-fill the contract in shipment dialog
                 const contract = contracts.find(c => c.contractId === selectedShipmentForDetail.contractId);
                 if (contract) {
@@ -8776,13 +8795,13 @@ This contract is registered with ECTA and approved by NBE.
         ) : (
           // REAL shipment - show audit trail button
           <>
-            <GhostButton brand='EXPORTER' onClick={() => setShipmentDetailDialogOpen(false)}>Close</GhostButton>
+            <GhostButton brand='EXPORTER' onClick={() => closeDialogSafely(() => setShipmentDetailDialogOpen(false))}>Close</GhostButton>
             {canBookFreight(selectedShipmentForDetail) && (
               <PrimaryButton brand='EXPORTER'
                 size="small"
                 startIcon={<LocalShipping />}
                 onClick={() => {
-                  setShipmentDetailDialogOpen(false);
+                  closeDialogSafely(() => setShipmentDetailDialogOpen(false));
                   openShippingBooking(selectedShipmentForDetail);
                 }}
               >
@@ -8805,7 +8824,7 @@ This contract is registered with ECTA and approved by NBE.
                 size="small"
                 startIcon={<AttachMoney />}
                 onClick={() => {
-                  setShipmentDetailDialogOpen(false);
+                  closeDialogSafely(() => setShipmentDetailDialogOpen(false));
                   openPaymentSettlement(selectedShipmentForDetail);
                 }}
               >

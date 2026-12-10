@@ -34,11 +34,18 @@ class CECBSApi {
     this.client.interceptors.request.use(
       (config) => {
         const token = localStorage.getItem('authToken');
+        const isAuthRoute = typeof config.url === 'string' && config.url.includes('/auth/');
+        const hasExplicitAuthHeader = !!config.headers?.Authorization;
         if (token) {
           // Basic token validation - ensure it has 3 parts (header.payload.signature)
           const tokenParts = token.split('.');
           if (tokenParts.length === 3) {
-            config.headers.Authorization = `Bearer ${token}`;
+            // Cookie mode is primary for auth endpoints; avoid poisoning
+            // /auth/* checks with stale legacy tokens unless caller explicitly
+            // requests bearer auth.
+            if (!isAuthRoute || hasExplicitAuthHeader) {
+              config.headers.Authorization = `Bearer ${token}`;
+            }
           } else {
             // Token is malformed, remove it
             console.warn('Malformed token detected, removing from localStorage');
@@ -76,6 +83,15 @@ class CECBSApi {
         
         // Handle authentication errors (401 Unauthorized)
         if (error.response?.status === 401 && !originalRequest._retry) {
+          // Cookie-auth fallback: a stale legacy bearer token in localStorage
+          // can fail while the HttpOnly cookie session is still valid.
+          // Retry once without Authorization before forcing logout.
+          if (originalRequest?.headers?.Authorization && !originalRequest._cookieRetry) {
+            originalRequest._cookieRetry = true;
+            delete originalRequest.headers.Authorization;
+            return this.client.request(originalRequest);
+          }
+
           // Auth routes have their own recovery behavior. In particular,
           // validate may reject an expired access cookie while its refresh
           // cookie is still valid, so the session context must get a chance

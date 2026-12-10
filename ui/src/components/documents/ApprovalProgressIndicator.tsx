@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { API_BASE_URL } from '@/config/api.config';
 
 interface ApprovalRequirement {
   minApprovers: number;
@@ -64,19 +65,22 @@ export const ApprovalProgressIndicator: React.FC<ApprovalProgressIndicatorProps>
   const [error, setError] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
 
+  const getAuthConfig = () => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('authToken') : null;
+    return {
+      withCredentials: true,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
+  };
+
   const fetchApprovalStatus = async () => {
     try {
       setLoading(true);
       setError(null);
 
-      const token = localStorage.getItem('authToken');
       const response = await axios.get(
-        `${process.env.REACT_APP_API_URL || 'http://localhost:3001/api/v1'}/documents/${documentId}/approval-status`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        }
+        `${API_BASE_URL}/documents/${documentId}/approval-status`,
+        getAuthConfig()
       );
 
       if (response.data.success) {
@@ -108,18 +112,13 @@ export const ApprovalProgressIndicator: React.FC<ApprovalProgressIndicatorProps>
       setApproving(true);
       setError(null);
 
-      const token = localStorage.getItem('authToken');
       const response = await axios.post(
-        `${process.env.REACT_APP_API_URL || 'http://localhost:3001/api/v1'}/documents/${documentId}/sign`,
+        `${API_BASE_URL}/documents/${documentId}/sign`,
         {
           signatureType: 'APPROVE',
           remarks: 'Document approved'
         },
-        {
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        }
+        getAuthConfig()
       );
 
       if (response.data.success) {

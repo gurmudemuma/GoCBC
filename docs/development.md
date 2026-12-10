@@ -46,6 +46,14 @@ This dispatcher does not emulate host services: nginx/systemd/apt maintenance sc
 - `ui/.env` from `ui/.env.example`
 - `CECBS_E2E_TEST=1` for automated test runs (auth rate limits)
 
+For production-parity local runs, use dev mirror mode in `api/.env`:
+- `CECBS_DEPLOYMENT_PROFILE=dev-mirror`
+- `FABRIC_REQUIRED=true`
+- `SKIP_SERVICE_CHARGES=false`
+- `CBE_BIRR_MOCK_ENABLED=false`
+- `SWIFT_MOCK_SEND_ENABLED=false`
+- `SWIFT_SIMULATION_ENABLED=false`
+
 ## Code layout conventions
 
 - API routes: one file per domain under `api/src/routes/`, mounted in `server.ts`

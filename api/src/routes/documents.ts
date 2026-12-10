@@ -152,7 +152,7 @@ function assertOwnApplication(user: any, entityType: string | undefined, entityI
 
 router.post('/',
   authMiddleware,
-  requireRole('EXPORTER', 'ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER', 'ECX', 'ECX_ADMIN', 'BANKS', 'BANK_ADMIN', 'NBE', 'NBE_ADMIN', 'CUSTOMS', 'CUSTOMS_ADMIN', 'SHIPPING', 'SHIPPING_ADMIN', 'APPLICANT'),
+  requireRole('EXPORTER', 'ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER', 'ECX', 'ECX_ADMIN', 'BANKS', 'BANK_ADMIN', 'NBE', 'NBE_ADMIN', 'CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER', 'CUSTOMS_INSPECTOR', 'SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER', 'APPLICANT'),
   [
     body('documentID').notEmpty(),
     body('documentType').notEmpty(),
@@ -725,7 +725,7 @@ router.get('/verification', authMiddleware, requireRole('ECTA', 'ECTA_ADMIN', 'B
 // ✅ FIX: Add general upload endpoint with authentication
 router.post('/upload',
   authMiddleware,
-  requireRole('EXPORTER', 'ECTA', 'ECTA_ADMIN', 'ECX', 'ECX_ADMIN', 'BANKS', 'BANK_ADMIN', 'NBE', 'NBE_ADMIN', 'CUSTOMS', 'CUSTOMS_ADMIN', 'SHIPPING', 'SHIPPING_ADMIN', 'APPLICANT'),
+  requireRole('EXPORTER', 'ECTA', 'ECTA_ADMIN', 'ECX', 'ECX_ADMIN', 'BANKS', 'BANK_ADMIN', 'NBE', 'NBE_ADMIN', 'CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER', 'CUSTOMS_INSPECTOR', 'SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER', 'APPLICANT'),
   upload.single('file'),
   async (req: Request, res: Response) => {
     // Hoisted for the catch below: the uploaded file must be KEPT when
@@ -1681,6 +1681,50 @@ router.get('/entity/:entityType/:entityId',
       // in the list; reviewers see everything (see canAccessDocument).
       const user = (req as any).user;
       allDocuments = allDocuments.filter((d: any) => canAccessDocument(user, d));
+
+      // Enrich uploader metadata so UI can display human-readable names.
+      try {
+        const uploadedByValues = Array.from(new Set(
+          allDocuments
+            .map((d: any) => d?.uploaded_by)
+            .filter((v: any) => v !== undefined && v !== null && String(v).trim() !== '')
+            .map((v: any) => String(v).trim())
+        ));
+
+        if (uploadedByValues.length > 0) {
+          const userRows = await postgresDb.all(
+            `SELECT id, username, full_name
+             FROM users
+             WHERE CAST(id AS TEXT) = ANY($1::text[])
+                OR username = ANY($1::text[])`,
+            [uploadedByValues]
+          );
+
+          const uploaderMap = new Map<string, string>();
+          for (const row of userRows || []) {
+            const displayName = row.full_name || row.username || String(row.id);
+            if (row.id !== undefined && row.id !== null) {
+              uploaderMap.set(String(row.id), displayName);
+            }
+            if (row.username) {
+              uploaderMap.set(String(row.username), displayName);
+            }
+          }
+
+          allDocuments = allDocuments.map((doc: any) => {
+            const uploadedByKey = doc?.uploaded_by !== undefined && doc?.uploaded_by !== null
+              ? String(doc.uploaded_by).trim()
+              : '';
+            const uploadedByName = uploadedByKey ? uploaderMap.get(uploadedByKey) : null;
+            return {
+              ...doc,
+              uploaded_by_name: uploadedByName || uploadedByKey || 'Unknown',
+            };
+          });
+        }
+      } catch (uploaderError) {
+        logger.warn('Failed to enrich uploaded_by with user names:', uploaderError);
+      }
 
       logger.info(`Total: Found ${allDocuments.length} unique documents for ${entityType}/${entityId} (after deduplication)`);
       
@@ -2950,13 +2994,13 @@ router.get('/:documentId/approval-status',
 
       // Get all signatures for this document
       const signatures = await postgresDb.all(
-        `SELECT id, signature_type as "signatureType", signer_id as "signedBy", 
-                signed_by_role as "signedByRole", signer_org as "signedByOrg",
-                approval_status as "approvalStatus", approval_level as "approvalLevel",
-                created_at as "createdAt", blockchain_tx_id as "blockchainTxId"
+        `SELECT id, signature_type as "signatureType", signer_id as "signedBy",
+                NULL::TEXT as "signedByRole", signer_org as "signedByOrg",
+                NULL::TEXT as "approvalStatus", NULL::INTEGER as "approvalLevel",
+                COALESCE(signed_at, created_at) as "createdAt", blockchain_tx_id as "blockchainTxId"
          FROM document_signatures
-         WHERE document_id = $1 AND signature_type = 'approve'
-         ORDER BY created_at ASC`,
+         WHERE document_id = $1 AND UPPER(signature_type) = 'APPROVE'
+         ORDER BY COALESCE(signed_at, created_at) ASC`,
         [documentId]
       );
 

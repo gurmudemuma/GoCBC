@@ -232,6 +232,15 @@ router.get(['/', '/allocations'], authMiddleware, async (req, res) => {
     // Wait for PostgreSQL first (instant response)
     const pgForex = await pgPromise;
     logger.info(`[FOREX] ✅ Retrieved ${pgForex.length} forex allocations from PostgreSQL`);
+    const pgPayments = await postgresDb.all(`
+      SELECT contract_id, exporter_id, lc_id, status, confirmation_type,
+             retention_released, retention_converted
+      FROM payments
+      WHERE UPPER(COALESCE(status, '')) = 'CONFIRMED'
+    `).catch((err) => {
+      logger.warn('[FOREX] Payments mirror query failed during retention projection:', err);
+      return [];
+    });
 
     // D5-style read-time reconciliation (2026-11-19, pg-ledger-equality
     // fix round): GET /forex is PG-first while GET /banking/forex reads
@@ -253,6 +262,10 @@ router.get(['/', '/allocations'], authMiddleware, async (req, res) => {
       allocatedAmount?: number;
       exchangeRate?: number;
       retentionRate?: number;
+      retentionStatus?: string;
+      retentionPercentage?: number;
+      retentionAmountUsd?: number;
+      fcyAccountNumber?: string;
       expiryDate?: string;
       allocationDate?: string;
       nbeApprovalRef?: string;
@@ -267,6 +280,10 @@ router.get(['/', '/allocations'], authMiddleware, async (req, res) => {
           allocatedAmount: typeof doc?.allocatedAmount === 'number' ? doc.allocatedAmount : undefined,
           exchangeRate: Number(doc?.exchangeRate ?? doc?.ExchangeRate) || undefined,
           retentionRate: Number(doc?.retentionRate ?? doc?.RetentionRate) || undefined,
+          retentionStatus: String(doc?.retentionStatus || doc?.RetentionStatus || '').trim().toUpperCase() || undefined,
+          retentionPercentage: Number(doc?.retentionPercentage ?? doc?.RetentionPercentage) || undefined,
+          retentionAmountUsd: Number(doc?.retentionAmountUsd ?? doc?.RetentionAmountUSD) || undefined,
+          fcyAccountNumber: String(doc?.fcyAccountNumber || doc?.FCYAccountNumber || ''),
           expiryDate: String(doc?.expiryDate || doc?.ExpiryDate || ''),
           allocationDate: String(doc?.allocationDate || doc?.AllocationDate || ''),
           nbeApprovalRef: String(doc?.nbeApprovalRef || doc?.NBEApprovalRef || ''),
@@ -302,6 +319,30 @@ router.get(['/', '/allocations'], authMiddleware, async (req, res) => {
       const shownAllocated = ledgerRow && typeof ledgerRow.allocatedAmount === 'number'
         ? ledgerRow.allocatedAmount
         : (fx?.allocated_amount ?? 0);
+      const normalizedStatus = String(shownStatus || '').toUpperCase();
+      const fxContractId = String(fx?.contract_id || '').trim().toUpperCase();
+      const fxExporterId = String(fx?.exporter_id || '').trim().toUpperCase();
+      const fxLcId = String(fx?.lc_id || '').trim().toUpperCase();
+      const settlementRetentionComplete = (pgPayments as any[]).some((p: any) => {
+        const paymentContract = String(p?.contract_id || '').trim().toUpperCase();
+        const paymentExporter = String(p?.exporter_id || '').trim().toUpperCase();
+        const paymentLc = String(p?.lc_id || '').trim().toUpperCase();
+        const confirmationType = String(p?.confirmation_type || '').trim().toUpperCase();
+        const released = Boolean(p?.retention_released);
+        const converted = Boolean(p?.retention_converted);
+        return paymentContract === fxContractId &&
+          paymentExporter === fxExporterId &&
+          (!fxLcId || paymentLc === fxLcId) &&
+          confirmationType === 'NBE_APPROVAL' &&
+          released &&
+          converted;
+      });
+      const effectiveRetentionStatus = (() => {
+        const ledgerOrPg = String(ledgerRow?.retentionStatus || fx?.retention_status || '').trim().toUpperCase();
+        if (ledgerOrPg) return ledgerOrPg;
+        if (normalizedStatus === 'UTILIZED' && settlementRetentionComplete) return 'COMPLIED';
+        return 'PENDING';
+      })();
       return {
         forexId: String(fx?.forex_id || fx?.allocation_id || ''),
         contractId: String(fx?.contract_id || ''),
@@ -311,16 +352,16 @@ router.get(['/', '/allocations'], authMiddleware, async (req, res) => {
         buyerCountry: fx?.buyer_country || '',
         amount: fx?.amount ?? 0,
         currency: fx?.currency || 'USD',
-        status: shownStatus,
+        status: normalizedStatus || 'REQUESTED',
         requestedAmount: fx?.requested_amount ?? 0,
         allocatedAmount: shownAllocated,
         exchangeRate: ledgerRow?.exchangeRate ?? fx?.exchange_rate ?? 0,
         retention: fx?.retention ?? 0,
         retentionRate: ledgerRow?.retentionRate ?? fx?.retention_rate ?? 0,
-        retentionPercentage: fx?.retention_percentage ?? 0,
-        retentionAmountUsd: fx?.retention_amount_usd ?? 0,
-        fcyAccountNumber: fx?.fcy_account_number || '',
-        retentionStatus: fx?.retention_status || 'PENDING',
+        retentionPercentage: ledgerRow?.retentionPercentage ?? fx?.retention_percentage ?? 0,
+        retentionAmountUsd: ledgerRow?.retentionAmountUsd ?? fx?.retention_amount_usd ?? 0,
+        fcyAccountNumber: ledgerRow?.fcyAccountNumber || fx?.fcy_account_number || '',
+        retentionStatus: effectiveRetentionStatus,
         expiryDate: ledgerRow?.expiryDate || fx?.expiry_date || null,
         requestDate: fx?.request_date || null,
         allocationDate: ledgerRow?.allocationDate || fx?.allocation_date || null,
