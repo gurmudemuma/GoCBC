@@ -9,6 +9,7 @@ import { validateRequest } from '../middleware/validation';
 import { DatabaseService } from '../services/databaseService';
 import { createOrGetServiceChargeInvoice, publicInvoice } from '../services/serviceChargeService';
 import { logAuditBestEffort } from '../utils/auditBestEffort';
+import { normalizeEthiopianMobile } from '../utils/ethiopianMobile';
 import { logger } from '../utils/logger';
 import { canVerifyServiceChargePayment, canViewServiceChargeReviewQueue } from '../utils/serviceChargePermissions';
 import { isStrictWorkflowMode } from '../utils/runtimeProfile';
@@ -47,13 +48,6 @@ function userOf(req: Request) {
 
 function cbeBirrMockEnabled(): boolean {
   return !isStrictWorkflowMode() && process.env.CBE_BIRR_MOCK_ENABLED !== 'false';
-}
-
-function normalizeEthiopianMobile(value: unknown): string | null {
-  const phone = String(value || '').replace(/[\s()-]/g, '');
-  if (/^09\d{8}$/.test(phone)) return `+251${phone.slice(1)}`;
-  if (/^(?:\+251|251)9\d{8}$/.test(phone)) return phone.startsWith('+') ? phone : `+${phone}`;
-  return null;
 }
 
 function maskPhone(phone: string): string {
@@ -408,7 +402,7 @@ router.post('/invoices/:invoiceId/payment-reference', optionalAuth, uploadReceip
 
 router.post('/invoices/:invoiceId/cbe-birr/mock-push', optionalAuth, [
   param('invoiceId').isLength({ min: 6, max: 80 }),
-  body('phoneNumber').isString().trim().isLength({ min: 9, max: 16 }),
+  body('phoneNumber').isString().trim().isLength({ min: 9, max: 32 }),
   body('payerEmail').optional().isEmail(),
 ], validateRequest, async (req: Request, res: Response) => {
   if (!cbeBirrMockEnabled()) {
@@ -430,7 +424,7 @@ router.post('/invoices/:invoiceId/cbe-birr/mock-push', optionalAuth, [
     }
     const phoneNumber = normalizeEthiopianMobile(req.body.phoneNumber);
     if (!phoneNumber) {
-      return res.status(400).json({ success: false, error: { code: 'CBE_BIRR_PHONE_INVALID', message: 'Enter an Ethiopian mobile number in 09XXXXXXXX or +2519XXXXXXXX format' } });
+      return res.status(400).json({ success: false, error: { code: 'CBE_BIRR_PHONE_INVALID', message: 'Enter an Ethiopian mobile number as 9XXXXXXXX, 09XXXXXXXX, or +2519XXXXXXXX. Spaces, dashes, and parentheses are allowed.' } });
     }
 
     await db.run(

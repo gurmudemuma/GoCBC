@@ -331,9 +331,13 @@ const RegisterExporterPage = () => {
     setError('');
     setPaymentNotice('');
     try {
-      const res = await api.get(`/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}?email=${encodeURIComponent(formData.email.trim())}`);
-      const invoice = res.data.data as RegistrationInvoice;
+      const [invoiceResponse, catalogResponse] = await Promise.all([
+        api.get(`/service-charges/invoices/${encodeURIComponent(registrationInvoice.invoiceId)}?email=${encodeURIComponent(formData.email.trim())}`),
+        api.get('/service-charges/catalog?portal=ECTA'),
+      ]);
+      const invoice = invoiceResponse.data.data as RegistrationInvoice;
       setRegistrationInvoice(invoice);
+      setMockCbeBirrEnabled(catalogResponse.data?.mockCbeBirrEnabled === true);
       if (invoice.status === 'PAYMENT_SUBMITTED' && invoice.paymentMethod) {
         setRegistrationPaymentMethod(invoice.paymentMethod);
       }
@@ -918,6 +922,7 @@ const RegisterExporterPage = () => {
                               size="small"
                               label="Ethiopian mobile number"
                               placeholder="09XXXXXXXX"
+                              helperText="Use 9XXXXXXXX, 09XXXXXXXX, or +2519XXXXXXXX. Spaces, dashes, and +251 09… are accepted."
                               value={mockCbeBirrPhone}
                               onChange={(event) => setMockCbeBirrPhone(event.target.value)}
                             />
