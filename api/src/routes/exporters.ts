@@ -208,21 +208,29 @@ router.get('/applications/:applicationId',
 // 3. Sends immediate email with credentials for status tracking
 router.post('/exporter-applications',
   [
-    body('companyName').notEmpty().withMessage('Company name is required'),
+    body('companyName').isString().withMessage('Company name must be a string').bail()
+      .trim().notEmpty().withMessage('Company name is required'),
     body('tinNumber').notEmpty().withMessage('TIN number is required').bail().custom(tinValidator),
-    body('businessLicenseNumber').notEmpty().withMessage('Business license number is required'),
+    body('businessLicenseNumber').isString().withMessage('Business license number must be a string').bail()
+      .trim().notEmpty().withMessage('Business license number is required'),
     body('capitalRequirement').notEmpty().withMessage('Capital requirement is required'),
-    body('professionalTaster').notEmpty().withMessage('Professional taster is required'),
-    body('tasterCertificate').optional({ values: 'falsy' }).isString().withMessage('Taster certificate must be a string'),
-    body('contactPerson').notEmpty().withMessage('Contact person is required'),
+    body('professionalTaster').isString().withMessage('Professional taster must be a string').bail()
+      .trim().notEmpty().withMessage('Professional taster is required'),
+    body('tasterCertificate').isString().withMessage('Taster certificate must be a string').bail()
+      .trim().notEmpty().withMessage('Taster certificate is required'),
+    body('contactPerson').isString().withMessage('Contact person must be a string').bail()
+      .trim().notEmpty().withMessage('Contact person is required'),
     body('email').isEmail().withMessage('Valid email is required'),
     // Field validation 2026-11-16: phone must be valid E.164 for the
     // selected country (ET +251: exactly 9 digits after the code).
     body('phone').notEmpty().withMessage('Phone number is required').bail()
       .customSanitizer(phoneSanitizer).custom(phoneValidator),
-    body('address').notEmpty().withMessage('Address is required'),
-    body('city').notEmpty().withMessage('City is required'),
-    body('region').optional().isString().withMessage('Region must be a string'),
+    body('address').isString().withMessage('Address must be a string').bail()
+      .trim().notEmpty().withMessage('Address is required'),
+    body('city').isString().withMessage('City must be a string').bail()
+      .trim().notEmpty().withMessage('City is required'),
+    body('region').isString().withMessage('Region must be a string').bail()
+      .trim().notEmpty().withMessage('Region is required'),
     body('bankName').optional().isString().withMessage('Bank name must be a string'),
     // E2E leg 1 (F16): bank account number is required — applications
     // were created without one, leaving ECTA to approve exporters with
@@ -242,10 +250,13 @@ router.post('/exporter-applications',
     body('bankBranchCode').optional().isString().withMessage('Bank branch code must be a string'),
     body('comments').optional().isString().withMessage('Comments must be a string'),
     body('documents').optional().isArray().withMessage('Documents must be an array'),
-    body('exporterType').optional().isIn(['private','company','individual']).withMessage('Exporter type must be private, company, or individual'),
-    body('laboratoryFacility').optional().isString().withMessage('Laboratory facility flag must be a string'),
+    body('exporterType').isString().withMessage('Exporter type is required').bail()
+      .trim().notEmpty().withMessage('Exporter type is required').bail()
+      .isIn(['private','company','individual']).withMessage('Exporter type must be private, company, or individual'),
+    body('laboratoryFacility').isString().withMessage('Laboratory facility is required').bail()
+      .trim().notEmpty().withMessage('Laboratory facility is required').bail()
+      .isIn(['yes','contracted','farmer']).withMessage('Laboratory facility must be yes, contracted, or farmer'),
     body('laboratoryCertificateNumber').optional().isString().withMessage('Laboratory certificate number must be a string'),
-    body('registrationDate').optional().isISO8601().withMessage('Registration date must be a valid ISO date'),
   ],
   validateRequest,
   async (req, res) => {
@@ -285,6 +296,7 @@ router.post('/exporter-applications',
         });
       }
       const submittedAt = new Date().toISOString();
+      const registrationDate = submittedAt.slice(0, 10);
 
       // Check if email already exists
       const existingUser = await postgresDb.get('SELECT id FROM users WHERE email = $1', [applicationData.email]);
@@ -379,7 +391,7 @@ router.post('/exporter-applications',
         applicationData.tinNumber,
         applicationData.businessLicenseNumber,
         applicationData.address,
-        applicationData.registrationDate || null,
+        registrationDate,
         applicationData.capitalRequirement,
         applicationData.professionalTaster,
         applicationData.tasterCertificate || '',
@@ -1209,7 +1221,6 @@ router.post('/exporter-applications/:applicationId/resubmit',
     body('companyName').optional().notEmpty().withMessage('Company name is required when provided'),
     body('tinNumber').optional({ values: 'falsy' }).custom(tinValidator),
     body('businessLicenseNumber').optional().notEmpty().withMessage('Business license number is required when provided'),
-    body('registrationDate').optional().isISO8601().withMessage('Registration date must be a valid ISO date'),
     body('exporterType').optional().isIn(['private','company','individual']).withMessage('Exporter type must be private, company, or individual'),
     body('capitalRequirement').optional().isNumeric().withMessage('Capital requirement must be a number'),
     // LEG 1 (F1): professionalTaster is a NAME string (VARCHAR(100) in
@@ -1310,10 +1321,6 @@ router.post('/exporter-applications/:applicationId/resubmit',
       if (updateData.businessLicenseNumber) {
         fieldsToUpdate.push(`business_license_number = $${paramIndex++}`);
         values.push(updateData.businessLicenseNumber);
-      }
-      if (updateData.registrationDate) {
-        fieldsToUpdate.push(`registration_date = $${paramIndex++}`);
-        values.push(updateData.registrationDate);
       }
       if (updateData.capitalRequirement) {
         fieldsToUpdate.push(`capital_requirement = $${paramIndex++}`);

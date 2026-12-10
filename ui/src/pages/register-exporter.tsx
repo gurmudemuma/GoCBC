@@ -73,13 +73,22 @@ type DocFiles = Record<DocKey, File | null>;
 type RegistrationPaymentMethod = 'BANK_TRANSFER' | 'CBE_BIRR_USSD';
 
 interface FormData {
-  companyName: string; tinNumber: string; businessLicenseNumber: string; registrationDate: string;
+  companyName: string; tinNumber: string; businessLicenseNumber: string;
   exporterType: string; capitalRequirement: string; professionalTaster: string;
   tasterCertificate: string; laboratoryFacility: string; laboratoryCertificateNumber: string;
-  contactPerson: string; email: string; phone: string; address: string;
+  contactPerson: string; email: string; phone: string;
+  addressStreet: string; addressBuilding: string; addressLocality: string; addressLandmark: string;
   city: string; region: string; bankName: string; bankAccountNumber: string;
   bankBranchName: string; bankBranchCode: string; comments: string;
 }
+
+const formatPhysicalAddress = (data: Pick<FormData, 'addressStreet' | 'addressBuilding' | 'addressLocality' | 'addressLandmark'>) =>
+  [
+    data.addressStreet.trim(),
+    data.addressBuilding.trim(),
+    data.addressLocality.trim(),
+    data.addressLandmark.trim() ? `Near ${data.addressLandmark.trim()}` : '',
+  ].filter(Boolean).join(', ');
 
 interface RegistrationInvoice {
   invoiceId: string;
@@ -281,10 +290,12 @@ const RegisterExporterPage = () => {
   React.useEffect(() => { setMounted(true); }, []);
 
   const [formData, setFormData] = useState<FormData>({
-    companyName: '', tinNumber: '', businessLicenseNumber: '', registrationDate: '',
+    companyName: '', tinNumber: '', businessLicenseNumber: '',
     exporterType: '', capitalRequirement: '', professionalTaster: '', tasterCertificate: '',
     laboratoryFacility: '', laboratoryCertificateNumber: '',
-    contactPerson: '', email: '', phone: '', address: '', city: '', region: '',
+    contactPerson: '', email: '', phone: '',
+    addressStreet: '', addressBuilding: '', addressLocality: '', addressLandmark: '',
+    city: '', region: '',
     bankName: '', bankAccountNumber: '', bankBranchName: '', bankBranchCode: '', comments: '',
   });
 
@@ -467,7 +478,6 @@ const RegisterExporterPage = () => {
     if (!docFiles.tinDoc)                       return 'Please upload your TIN Certificate';
     if (!formData.businessLicenseNumber.trim()) return 'Business license number is required';
     if (!docFiles.businessLicenseDoc)           return 'Please upload your Business License';
-    if (!formData.registrationDate)             return 'Registration date is required';
     if (!formData.exporterType)                 return 'Exporter type is required';
     if (!formData.capitalRequirement || Number(formData.capitalRequirement) <= 0)
       return 'Valid capital amount is required';
@@ -489,7 +499,7 @@ const RegisterExporterPage = () => {
     // Field validation 2026-11-16: the account must fit the selected
     // bank — CBE: exactly 13 digits starting with 1000.
     { const acctCheck = validateBankAccount(formData.bankName, formData.bankAccountNumber); if (!acctCheck.valid) return acctCheck.error || 'Bank account number is required'; }
-    if (!formData.address.trim())              return 'Physical address is required';
+    if (!formData.addressStreet.trim())        return 'Street or area is required';
     if (!formData.region)                      return 'Region is required';
     if (!formData.city)                        return 'City is required';
     return null;
@@ -564,10 +574,19 @@ const RegisterExporterPage = () => {
         }
       }
 
+      const {
+        addressStreet: _addressStreet,
+        addressBuilding: _addressBuilding,
+        addressLocality: _addressLocality,
+        addressLandmark: _addressLandmark,
+        ...applicationData
+      } = formData;
       const res = await api.post('/exporters/exporter-applications', {
         // Field validation 2026-11-16: phone is already a full E.164
         // value from PhoneInput — do not re-prefix +251.
-        ...formData, documents: [],
+        ...applicationData,
+        address: formatPhysicalAddress(formData),
+        documents: [],
         ...(serviceChargeInvoiceId ? { serviceChargeInvoiceId } : {}),
       });
       if (!res.data.success) throw new Error(res.data.error?.message || 'Submission failed');
@@ -725,7 +744,7 @@ const RegisterExporterPage = () => {
         title: 'Company Information', icon: <Business />, color: C.purple,
         rows: [
           ['Company Name', formData.companyName], ['TIN Number', formData.tinNumber],
-          ['Business License', formData.businessLicenseNumber], ['Registration Date', formData.registrationDate],
+          ['Business License', formData.businessLicenseNumber],
         ],
       },
       {
@@ -743,7 +762,7 @@ const RegisterExporterPage = () => {
         title: 'Contact Details', icon: <Person />, color: C.gold,
         rows: [
           ['Contact Person', formData.contactPerson], ['Email', formData.email],
-          ['Phone', formData.phone], ['Address', formData.address],
+          ['Phone', formData.phone], ['Address', formatPhysicalAddress(formData)],
           ['Region', formData.region], ['City', formData.city],
           ...(formData.bankName ? [['Bank', formData.bankName] as [string,string]] : []),
           ...(formData.bankAccountNumber ? [['Account No.', formData.bankAccountNumber] as [string,string]] : []),
@@ -1100,11 +1119,6 @@ const RegisterExporterPage = () => {
                         }} />
                     </Grid>
 
-                    {/* Registration date */}
-                    <Grid item xs={12} md={6}>
-                      <TextField fullWidth required type="date" label="Registration Date" value={formData.registrationDate} onChange={handleChange('registrationDate')} InputLabelProps={{ shrink: true }} size="small" />
-                    </Grid>
-
                   </Grid>
 
                   {/* ══ 2. ECTA Requirements ══ */}
@@ -1226,9 +1240,26 @@ const RegisterExporterPage = () => {
                       />
                     </Grid>
 
-                    <Grid item xs={12}>
-                      <TextField fullWidth required label="Physical Address" value={formData.address} onChange={handleChange('address')} size="small" multiline rows={2} placeholder="Street address, building name, floor…"
+                    <Grid item xs={12} md={6}>
+                      <TextField fullWidth required label="Street / Area" value={formData.addressStreet} onChange={handleChange('addressStreet')} size="small"
+                        placeholder="Street name, neighborhood, or rural area"
+                        helperText="Required. Enter the street, neighborhood, or local area."
                         InputProps={{ startAdornment: <InputAdornment position="start"><LocationOn sx={{ color: C.gold, fontSize: 18 }} /></InputAdornment> }} />
+                    </Grid>
+
+                    <Grid item xs={12} md={6}>
+                      <TextField fullWidth label="Building / House Number" value={formData.addressBuilding} onChange={handleChange('addressBuilding')} size="small"
+                        placeholder="Building name, house number, floor or unit" />
+                    </Grid>
+
+                    <Grid item xs={12} md={6}>
+                      <TextField fullWidth label="Sub-city / Woreda / Kebele" value={formData.addressLocality} onChange={handleChange('addressLocality')} size="small"
+                        placeholder="Enter sub-city, woreda, or kebele" />
+                    </Grid>
+
+                    <Grid item xs={12} md={6}>
+                      <TextField fullWidth label="Nearby Landmark (optional)" value={formData.addressLandmark} onChange={handleChange('addressLandmark')} size="small"
+                        placeholder="A nearby recognizable place" />
                     </Grid>
 
                     <Grid item xs={12} md={6}>

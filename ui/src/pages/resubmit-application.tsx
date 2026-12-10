@@ -51,7 +51,6 @@ const ResubmitApplicationPage: React.FC = () => {
     companyName: '',
     tinNumber: '',
     businessLicenseNumber: '',
-    registrationDate: '',
     capitalRequirement: '',
     // LEG 1 (F1): the professional taster is a NAME string (the DB
     // column is VARCHAR). The old boolean default `true` was posted on
@@ -113,7 +112,6 @@ const ResubmitApplicationPage: React.FC = () => {
           companyName: app.company_name || '',
           tinNumber: app.tin_number || '',
           businessLicenseNumber: app.business_license_number || '',
-          registrationDate: app.registration_date ? String(app.registration_date).slice(0, 10) : '',
           capitalRequirement: app.capital_requirement != null ? String(app.capital_requirement) : '',
           professionalTaster: typeof app.professional_taster === 'string' ? app.professional_taster : '',
           tasterCertificate: app.taster_certificate || '',
@@ -454,27 +452,6 @@ const ResubmitApplicationPage: React.FC = () => {
                           </Grid>
 
                           <Grid container spacing={2}>
-                            <Grid item xs={12} sm={6}>
-                              <TextField
-                                fullWidth
-                                label="Registration Date"
-                                type="date"
-                                value={formData.registrationDate}
-                                onChange={(e) =>
-                                  setFormData({
-                                    ...formData,
-                                    registrationDate: e.target.value,
-                                  })
-                                }
-                                InputLabelProps={{ shrink: true }}
-                                sx={{
-                                  '& .MuiOutlinedInput-root': {
-                                    backgroundColor: '#fffbea',
-                                  }
-                                }}
-                                helperText="✏️ Editable - business registration date"
-                              />
-                            </Grid>
                             <Grid item xs={12} sm={6}>
                               <TextField
                                 fullWidth
