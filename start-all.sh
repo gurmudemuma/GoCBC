@@ -1867,218 +1867,40 @@ initialize_database() {
         return 0
     fi
 
-    # Test database connection
-    if command -v psql &> /dev/null; then
-        if psql "$DATABASE_URL" -c "SELECT 1;" &>/dev/null; then
-            write_success "Database connection successful"
-            DATABASE_REACHABLE=true
+    write_step "Testing database connection with Node.js..."
+    if ! (cd "$API_DIR" && DATABASE_URL="$DATABASE_URL" node -e '
+        const { Pool } = require("pg");
+        const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+        pool.query("SELECT 1")
+            .then(() => { process.exitCode = 0; })
+            .catch(() => { process.exitCode = 1; })
+            .finally(() => pool.end());
+    '); then
+        write_error "Cannot connect to the database"
+        write_info "Database was NOT initialized and migrations were NOT applied"
+        return 1
+    fi
+    write_success "Database connection successful"
+    DATABASE_REACHABLE=true
 
-            # Run migrations using Node.js migration runner
-            write_step "Running database migrations..."
-            cd "$API_DIR"
-            
-            # Build the API first to ensure migrations are up to date
-            if [ ! -d "$API_DIR/dist" ]; then
-                write_step "Building API..."
-                npm run build >/dev/null 2>&1 || write_warning "API build failed"
-            fi
-            
-            # Only migrate inside the container when it is actually running (not restarting).
-            cecbs_api_running=false
-            if docker ps --filter "name=^cecbs-api$" --filter "status=running" --format '{{.Names}}' | grep -q '^cecbs-api$'; then
-                cecbs_api_running=true
-            fi
-
-            if [ "$cecbs_api_running" = true ]; then
-                # Run migrations inside the Docker container where pg module is available
-                write_step "Running migrations inside API container..."
-                
-                # Create migration script on host, then copy to container
-                cat > /tmp/run-migrations-host.js << 'MIGRATION_EOF'
-const { Pool } = require('pg');
-const fs = require('fs');
-const path = require('path');
-
-async function runMigrations() {
-    const databaseUrl = process.env.DATABASE_URL || process.argv[2];
-    const migrationsDir = path.join('/app', 'dist', 'migrations');
-    
-    if (!databaseUrl) {
-        console.error('DATABASE_URL not provided');
-        process.exit(1);
-    }
-    
-    const pool = new Pool({ connectionString: databaseUrl });
-    
-    try {
-        await pool.query(`
-            CREATE TABLE IF NOT EXISTS _schema_migrations (
-                migration_name VARCHAR(255) PRIMARY KEY,
-                applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-        `);
-        
-        const { rows: applied } = await pool.query(
-            'SELECT migration_name FROM _schema_migrations ORDER BY migration_name'
-        );
-        const appliedSet = new Set(applied.map(r => r.migration_name));
-        
-        const files = fs.readdirSync(migrationsDir)
-            .filter(f => f.endsWith('.sql'))
-            .sort();
-        
-        console.log(`Found ${files.length} migration file(s)`);
-        
-        let appliedCount = 0;
-        let skippedCount = 0;
-        
-        for (const file of files) {
-            const migrationName = file.replace('.sql', '');
-            
-            if (appliedSet.has(migrationName)) {
-                console.log(`  Skipping: ${migrationName}`);
-                skippedCount++;
-                continue;
-            }
-            
-            console.log(`  Applying: ${migrationName}`);
-            
-            const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
-            
-            try {
-                await pool.query('BEGIN');
-                await pool.query(sql);
-                await pool.query(
-                    'INSERT INTO _schema_migrations (migration_name) VALUES ($1)',
-                    [migrationName]
-                );
-                await pool.query('COMMIT');
-                console.log(`  Applied: ${migrationName}`);
-                appliedCount++;
-            } catch (error) {
-                await pool.query('ROLLBACK');
-                console.error(`  Failed: ${migrationName}`);
-                console.error(`  Error: ${error.message}`);
-                process.exit(1);
-            }
-        }
-        
-        if (appliedCount > 0) {
-            console.log(`\nSuccessfully applied ${appliedCount} migration(s)`);
-        } else {
-            console.log(`\nAll migrations up to date (${skippedCount} already applied)`);
-        }
-        
-    } catch (error) {
-        console.error('Migration error:', error.message);
-        process.exit(1);
-    } finally {
-        await pool.end();
-    }
-}
-
-runMigrations();
-MIGRATION_EOF
-                
-                migration_result=1
-                if docker cp /tmp/run-migrations-host.js cecbs-api:/app/run-migrations.js 2>/dev/null; then
-                    if docker exec -w /app cecbs-api node run-migrations.js "$DATABASE_URL"; then
-                        migration_result=0
-                    fi
-                    docker exec cecbs-api rm -f /app/run-migrations.js 2>/dev/null || true
-                else
-                    write_warning "Could not copy migration runner into cecbs-api; using host migration runner"
-                fi
-                rm -f /tmp/run-migrations-host.js
-
-                if [ $migration_result -ne 0 ]; then
-                    write_step "Running migrations on host (api/scripts/run-dist-migrations.js)..."
-                    if DATABASE_URL="$DATABASE_URL" node "$API_DIR/scripts/run-dist-migrations.js"; then
-                        migration_result=0
-                    fi
-                fi
-
-                if [ $migration_result -eq 0 ]; then
-                    write_success "All migrations completed successfully"
-                    DATABASE_MIGRATED=true
-                else
-                    write_error "Migration failed! Check the output above"
-                    write_info "You may need to fix migration files and re-run"
-                    return 1
-                fi
-            else
-                write_step "Running migrations on host (api/scripts/run-dist-migrations.js)..."
-                if DATABASE_URL="$DATABASE_URL" node "$API_DIR/scripts/run-dist-migrations.js"; then
-                    write_success "All migrations completed successfully"
-                    DATABASE_MIGRATED=true
-                else
-                    write_error "Host migration failed"
-                    return 1
-                fi
-            fi
-            cd "$PROJECT_ROOT"
-
-            # Check if users table exists and has data
-            write_step "Checking for seed data..."
-            USER_COUNT=$(psql "$DATABASE_URL" -t -c "SELECT COUNT(*) FROM users WHERE status='active';" 2>/dev/null | tr -d ' ' || echo "0")
-            
-            if [ "$USER_COUNT" -gt 0 ]; then
-                write_success "Found $USER_COUNT active users in database"
-            else
-                write_info "No users found, seeding database..."
-                
-                # Prefer the JS seeding script as it handles password hashing properly.
-                # NOTE: seed-users.js needs the native `bcrypt` binding
-                # (api/node_modules/bcrypt). If that binding is missing or was
-                # never built for the installed Node version, the JS seed fails
-                # at require time — that is NOT fatal: fall back to
-                # seed-users.sql, which carries pre-computed bcrypt hashes.
-                # Both scripts only refresh password_hash on conflict for the
-                # portal admins; neither fixes a wrong role on an existing row
-                # (e.g. a legacy BANK row stays BANK until fixed by hand).
-                SEEDED=false
-                if [ -f "$SCRIPTS_DIR/seed-users.js" ]; then
-                    cd "$PROJECT_ROOT"
-                    SEED_LOG="$(mktemp /tmp/seed-users-js.XXXXXX.log)"
-                    if node "$SCRIPTS_DIR/seed-users.js" >"$SEED_LOG" 2>&1; then
-                        write_success "Database seeded with test users"
-                        write_info "Default login: admin / admin123"
-                        SEEDED=true
-                        rm -f "$SEED_LOG"
-                    else
-                        write_warning "JS seed failed — falling back to SQL seed"
-                        write_info "JS seed output (last 20 lines; full log kept at $SEED_LOG):"
-                        tail -n 20 "$SEED_LOG"
-                    fi
-                fi
-                if [ "$SEEDED" = false ]; then
-                    if [ -f "$SCRIPTS_DIR/seed-users.sql" ]; then
-                        SQL_LOG="$(mktemp /tmp/seed-users-sql.XXXXXX.log)"
-                        if psql "$DATABASE_URL" -f "$SCRIPTS_DIR/seed-users.sql" >"$SQL_LOG" 2>&1; then
-                            write_success "Database seeded with test users (SQL)"
-                            write_info "Default login: admin / admin123"
-                            rm -f "$SQL_LOG"
-                        else
-                            write_error "Database seeding failed: the SQL seed failed too"
-                            write_info "SQL seed output (last 20 lines; full log kept at $SQL_LOG):"
-                            tail -n 20 "$SQL_LOG"
-                            write_info "No test users were created — fix the seed scripts and re-run"
-                            return 1
-                        fi
-                    else
-                        write_error "Database seeding failed: no seed script found at $SCRIPTS_DIR/"
-                        return 1
-                    fi
-                fi
-            fi
-        else
-            write_warning "Cannot connect to database (it may not be ready yet)"
-            write_info "Database was NOT initialized and migrations were NOT applied by this script"
-            write_info "They run when the API starts (api/src/server.ts runMigrations) — start the API for migrations to apply"
+    write_step "Running database migrations..."
+    if [ -d "$API_DIR/dist/migrations" ]; then
+        if ! (cd "$API_DIR" && DATABASE_URL="$DATABASE_URL" node "$API_DIR/scripts/run-dist-migrations.js"); then
+            write_error "Database migration failed"
+            return 1
         fi
+        DATABASE_MIGRATED=true
     else
-        write_info "psql is not installed; Docker pg_isready confirmed PostgreSQL is accepting connections"
-        write_info "Migrations were NOT applied by this script: they run when the API starts — start the API for migrations to apply"
+        write_step "Building API to produce migration files..."
+        if ! (cd "$API_DIR" && npm run build >/dev/null 2>&1); then
+            write_error "API build failed; migrations could not be resolved"
+            return 1
+        fi
+        if ! (cd "$API_DIR" && DATABASE_URL="$DATABASE_URL" node "$API_DIR/scripts/run-dist-migrations.js"); then
+            write_error "Database migration failed"
+            return 1
+        fi
+        DATABASE_MIGRATED=true
     fi
 }
 
@@ -2087,15 +1909,22 @@ MIGRATION_EOF
 ################################################################################
 
 start_api_server() {
-    write_header "Phase 7: API Server Check (Manual Start Required)"
+    write_header "Phase 7: Starting API Server"
 
-    # Check if API is already running and healthy
+    # A healthy /health response may still hide a stale Fabric gateway after
+    # peers or orderers were restarted. Verify /ready and refresh the API if
+    # the gateway is no longer connected to the ledger.
     if is_api_healthy; then
-        write_success "API server is healthy on http://localhost:$API_PORT"
-        API_STARTED=true
-        API_RESPONDING=true
-        if is_api_ipfs_configured; then API_IPFS_CONFIGURED=true; fi
-        return 0
+        local existing_readiness
+        existing_readiness=$(api_fabric_readiness_response)
+        if api_fabric_is_ready "$existing_readiness"; then
+            write_success "API server is healthy and Fabric-ready on http://localhost:$API_PORT"
+            API_STARTED=true
+            API_RESPONDING=true
+            if is_api_ipfs_configured; then API_IPFS_CONFIGURED=true; fi
+            return 0
+        fi
+        write_warning "API is healthy but its Fabric gateway is stale or not ready"
     fi
 
     local api_health
@@ -2106,36 +1935,65 @@ start_api_server() {
         API_RESPONDING=true
         return 0
     fi
-    
-    # Stop any Docker API container if it exists
-    if docker ps -a --format '{{.Names}}' | grep -q '^cecbs-api$'; then
-        write_step "Stopping Docker API container (host-based API preferred)..."
-        docker stop cecbs-api 2>/dev/null || true
-        docker rm cecbs-api 2>/dev/null || true
-        write_success "Docker API container removed"
+
+    # If this is the Docker-managed API, give its current process time to
+    # initialize, but never replace or remove it merely because /ready is not
+    # ready yet.
+    if docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^cecbs-api$'; then
+        if [ -n "$(api_health_response)" ]; then
+            write_step "Restarting Docker API to refresh its Fabric gateway..."
+            if ! docker restart cecbs-api >/dev/null 2>&1; then
+                write_error "Failed to restart Docker API container"
+                return 1
+            fi
+        fi
+        for attempt in $(seq 1 30); do
+            local readiness
+            readiness=$(api_fabric_readiness_response)
+            if api_fabric_is_ready "$readiness"; then
+                write_success "Docker API became healthy and Fabric-ready on http://localhost:$API_PORT"
+                API_STARTED=true
+                API_RESPONDING=true
+                if is_api_ipfs_configured; then API_IPFS_CONFIGURED=true; fi
+                return 0
+            fi
+            sleep 2
+        done
+        write_error "The Docker API did not become healthy"
+        return 1
     fi
-    
-    # Kill any existing API process on the port (cleanup only)
-    write_step "Cleaning up any existing API process on port $API_PORT..."
-    if lsof -ti:$API_PORT 2>/dev/null >/dev/null; then
-        lsof -ti:$API_PORT 2>/dev/null | xargs kill -9 2>/dev/null || true
-        sleep 1
-        write_success "Port $API_PORT cleaned up"
-    else
-        write_info "Port $API_PORT is already free"
+
+    if test_port "$API_PORT" "$API_HOST"; then
+        if [ -n "$(api_health_response)" ] && stop_host_api_for_reconfiguration; then
+            write_success "Host API stopped so it can reconnect to the restarted Fabric network"
+        else
+            write_error "Port $API_PORT is occupied by an unhealthy process"
+            return 1
+        fi
     fi
-    
-    # Do NOT start the API - leave it for manual startup
-    echo ""
-    write_warning "API server is NOT started automatically"
-    write_info "To start the API manually, run:"
-    write_info "  cd $API_DIR && npm run dev"
-    write_info "Or for production mode:"
-    write_info "  cd $API_DIR && node dist/server.js"
-    echo ""
-    
-    API_STARTED=false
-    return 0
+
+    mkdir -p "$PROJECT_ROOT/logs"
+    write_step "Starting host API server..."
+    (
+        cd "$API_DIR" || exit 1
+        nohup npm run dev >> "$PROJECT_ROOT/logs/api.log" 2>&1 </dev/null &
+        echo $! > "$PROJECT_ROOT/.api.pid"
+    )
+
+    for attempt in $(seq 1 60); do
+        if is_api_healthy; then
+            write_success "API became healthy on http://localhost:$API_PORT"
+            API_STARTED=true
+            API_RESPONDING=true
+            if is_api_ipfs_configured; then API_IPFS_CONFIGURED=true; fi
+            return 0
+        fi
+        sleep 2
+    done
+
+    write_error "API server did not become healthy within 120 seconds"
+    write_info "Inspect $PROJECT_ROOT/logs/api.log"
+    return 1
 }
 
 ################################################################################
@@ -2143,7 +2001,7 @@ start_api_server() {
 ################################################################################
 
 start_ui_server() {
-    write_header "Phase 8: UI Server Check (Manual Start Required)"
+    write_header "Phase 8: Starting UI Server"
     
     # Check if UI is already running and healthy
     if curl -s --max-time 2 -I "http://localhost:$UI_PORT" 2>/dev/null | grep -qi "Next.js\|x-powered-by"; then
@@ -2152,25 +2010,31 @@ start_ui_server() {
         return 0
     fi
     
-    # Kill any existing process on the port (cleanup only)
-    write_step "Cleaning up any existing UI process on port $UI_PORT..."
-    if lsof -ti:$UI_PORT 2>/dev/null >/dev/null; then
-        lsof -ti:$UI_PORT 2>/dev/null | xargs kill -9 2>/dev/null || true
-        sleep 1
-        write_success "Port $UI_PORT cleaned up"
-    else
-        write_info "Port $UI_PORT is already free"
+    if test_port "$UI_PORT" "localhost"; then
+        write_error "Port $UI_PORT is occupied by a process that is not Next.js"
+        return 1
     fi
-    
-    # Do NOT start the UI - leave it for manual startup
-    echo ""
-    write_warning "UI server is NOT started automatically"
-    write_info "To start the UI manually, run:"
-    write_info "  cd $UI_DIR && npm run dev"
-    echo ""
-    
-    UI_STARTED=false
-    return 0
+
+    mkdir -p "$PROJECT_ROOT/logs"
+    write_step "Starting host UI server..."
+    (
+        cd "$UI_DIR" || exit 1
+        nohup npm run dev >> "$PROJECT_ROOT/logs/ui.log" 2>&1 </dev/null &
+        echo $! > "$PROJECT_ROOT/.ui.pid"
+    )
+
+    for attempt in $(seq 1 60); do
+        if curl -s --max-time 2 -I "http://localhost:${UI_PORT}" 2>/dev/null | grep -qi "Next.js\|x-powered-by"; then
+            write_success "UI became available at http://localhost:$UI_PORT"
+            UI_STARTED=true
+            return 0
+        fi
+        sleep 2
+    done
+
+    write_error "UI server did not become available within 120 seconds"
+    write_info "Inspect $PROJECT_ROOT/logs/ui.log"
+    return 1
 }
 
 ################################################################################
@@ -2367,7 +2231,7 @@ initialize_nbe_data() {
     api_readiness=$(api_fabric_readiness_response)
     if ! api_fabric_is_ready "$api_readiness"; then
         if [ -n "$api_readiness" ]; then
-            NBE_STATUS="api-not-healthy"
+            NBE_STATUS="fabric-not-ready"
             write_warning "API is responding at http://${API_HOST}:${API_PORT}, but Fabric readiness is not ready: $api_readiness"
             write_info "NBE data initialization is skipped until the ledger and orderer are ready"
         else
@@ -2603,6 +2467,9 @@ main() {
     initialize_chaincode
     initialize_database
     prepare_ipfs_and_api
+    if ! start_api_server; then
+        write_warning "API startup did not complete; see the API log and Phase 7 output."
+    fi
     if ! initialize_nbe_data; then
         write_warning "NBE initialization did not complete; see Phase 7 and rerun after correcting its reported cause."
     fi
@@ -2662,10 +2529,13 @@ show_manual_startup_instructions() {
         write_warning "⚠ Chaincode deployment NOT confirmed by this run"
     fi
     if [ "$DATABASE_MIGRATED" = true ]; then
-        write_success "✅ Database migrations applied (in the API container)"
+        write_success "✅ Database migrations checked and verified by the migration runner"
+    elif [ "$DATABASE_REACHABLE" = true ] && [ "$API_STARTED" = true ]; then
+        write_success "✅ Database is reachable; migrations are managed by API startup"
+        write_info "    The API runs runMigrations() before accepting requests"
     elif [ "$DATABASE_REACHABLE" = true ]; then
-        write_warning "⚠ Database is reachable but migrations were NOT applied by this script"
-        write_info "    Migrations run when the API starts (api/src/server.ts runMigrations) — start the API"
+        write_warning "Database is reachable but migrations are not confirmed"
+        write_info "    Start the API so api/src/server.ts can run runMigrations()"
     else
         write_info "⏭ SKIPPED: Database migrations not verified (see Phase 6 output — the API applies them on startup)"
     fi
@@ -2695,6 +2565,9 @@ show_manual_startup_instructions() {
             ;;
         api-not-healthy)
             write_error "✗ NBE data NOT set — API is running but not healthy; resolve the health-check issue and retry"
+            ;;
+        fabric-not-ready)
+            write_error "✗ NBE data NOT set — Fabric readiness is not ready; inspect /ready and restart the API gateway if peers were restarted"
             ;;
         rate-input-missing)
             write_error "✗ NBE data NOT set — rerun start-all.sh interactively and enter approved USD buy/sell rates"
@@ -2766,8 +2639,8 @@ show_manual_startup_instructions() {
     echo -e "  ${COLOR_CYAN}${COLOR_BOLD}API Docs:${COLOR_RESET} http://localhost:${API_PORT}/api-docs"
     echo ""
     write_step "Selected application startup mode: $START_MODE"
-    write_info "API/UI are not launched by this preparation script; run the commands below in separate terminals."
-    write_info "A healthy API/UI already running is preserved and must be restarted manually to apply this mode."
+    write_info "API/UI startup is managed automatically; a healthy existing API or UI is preserved."
+    write_info "Manual commands are shown below for troubleshooting or restarting services."
     if [ "$START_MODE" = "production" ]; then
         write_info "Strict local profile with simulated CBE Birr and SWIFT flows; simulated payments are not real provider transactions."
         write_info "API (build, then run with explicit local simulation opt-in):"

@@ -67,6 +67,17 @@ async function ipfsResponds() {
 }
 
 function startComposeDependencies() {
+  const dockerInfo = spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], {
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  if (dockerInfo.error || dockerInfo.status !== 0) {
+    const detail = (dockerInfo.stderr || dockerInfo.error?.message || '').trim();
+    throw new Error(
+      `Docker Desktop's Linux engine is unavailable. Start Docker Desktop, wait for the engine, and retry.${detail ? `\n${detail}` : ''}`,
+    );
+  }
+
   const composeEnv = { ...process.env };
   const redisPassword = resolveRedisPassword();
   if (redisPassword) {
@@ -81,6 +92,33 @@ function startComposeDependencies() {
   if (result.error || result.status !== 0) {
     const reason = result.error ? result.error.message : `exit code ${result.status}`;
     throw new Error(`Could not start local PostgreSQL/IPFS with Docker Compose (${reason}).`);
+  }
+}
+
+function stopComposeApiContainer() {
+  const running = spawnSync('docker', [
+    'ps',
+    '--filter', 'name=^cecbs-api$',
+    '--filter', 'status=running',
+    '--format', '{{.Names}}',
+  ], {
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  if (running.error || running.status !== 0) {
+    const detail = (running.stderr || running.error?.message || '').trim();
+    throw new Error(`Could not check the Docker API container.${detail ? `\n${detail}` : ''}`);
+  }
+  if (!running.stdout.split(/\r?\n/).some(name => name.trim() === 'cecbs-api')) return;
+
+  console.log('Stopping Docker API container to make port 3001 available for the host API...');
+  const stopped = spawnSync('docker', ['stop', 'cecbs-api'], {
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  if (stopped.error || stopped.status !== 0) {
+    const detail = (stopped.stderr || stopped.error?.message || '').trim();
+    throw new Error(`Could not stop the Docker API container.${detail ? `\n${detail}` : ''}`);
   }
 }
 
@@ -129,22 +167,23 @@ async function main() {
   let ipfsReady = await ipfsResponds();
   if (databaseReady && ipfsReady) {
     console.log('PostgreSQL and IPFS are already ready; starting the API.');
-    return;
+  } else {
+    console.log('Preparing PostgreSQL and IPFS for the local API...');
+    try {
+      startComposeDependencies();
+    } catch (error) {
+      [databaseReady, ipfsReady] = await Promise.all([databaseResponds(), ipfsResponds()]);
+      if (databaseReady && ipfsReady) {
+        console.log('Compose reported an error but PostgreSQL and IPFS are responding; starting the API.');
+      } else {
+        throw error;
+      }
+    }
+    await waitForDependencies();
+    console.log('PostgreSQL and IPFS are ready; starting the API.');
   }
 
-  console.log('Preparing PostgreSQL and IPFS for the local API...');
-  try {
-    startComposeDependencies();
-  } catch (error) {
-    [databaseReady, ipfsReady] = await Promise.all([databaseResponds(), ipfsResponds()]);
-    if (databaseReady && ipfsReady) {
-      console.log('Compose reported an error but PostgreSQL and IPFS are responding; starting the API.');
-      return;
-    }
-    throw error;
-  }
-  await waitForDependencies();
-  console.log('PostgreSQL and IPFS are ready; starting the API.');
+  stopComposeApiContainer();
 }
 
 main().catch(error => {

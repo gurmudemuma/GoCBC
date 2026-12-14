@@ -462,7 +462,7 @@ services:
     image: coffee-chaincode:1
     environment:
       - CHAINCODE_SERVER_ADDRESS=0.0.0.0:9999
-      - CORE_CHAINCODE_ID_NAME=coffee:14ef6fc622f4652d0ca0ccfc640b2d65117bd93e2c4a50b1ecc3eedb8e9ffb06
+      - CORE_CHAINCODE_ID_NAME=coffee:d16349d187006b82a895d843e4517bb27cc7950be82b1a567b5156051a13d431
       - NODE_ENV=development
       - CHAINCODE_TLS_CERT_FILE=/certs/tls/server.crt
       - CHAINCODE_TLS_KEY_FILE=/certs/tls/server.key
