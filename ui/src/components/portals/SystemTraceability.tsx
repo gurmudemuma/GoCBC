@@ -14,7 +14,6 @@ import {
   CircularProgress,
   TextField,
   MenuItem,
-  Button,
   Stack,
   Chip,
   Divider,
@@ -35,6 +34,7 @@ import {
   Select,
   InputAdornment,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import {
   Timeline as TimelineIcon,
   Search as SearchIcon,

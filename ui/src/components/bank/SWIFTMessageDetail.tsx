@@ -7,7 +7,6 @@ import {
   Tabs,
   Descriptions,
   Timeline,
-  Button,
   Space,
   Tag,
   Alert,
@@ -20,6 +19,7 @@ import {
   notification,
   Popconfirm,
 } from 'antd';
+import { PendingClockAntButton as Button } from '@/components/common/PendingClockAntButton';
 import {
   DownloadOutlined,
   PrinterOutlined,

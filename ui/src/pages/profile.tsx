@@ -4,7 +4,6 @@ import {
   Alert,
   Avatar,
   Box,
-  Button,
   Card,
   CardContent,
   Chip,
@@ -33,10 +32,12 @@ import {
   Refresh,
   VerifiedUser,
 } from '@mui/icons-material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import { useRouter } from 'next/router';
 import { useAuth } from '@/contexts/AuthContext';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 
 interface ExporterRecord {
   exporterId?: string;
@@ -307,7 +308,7 @@ const ProfilePage: React.FC = () => {
                 <Tooltip title="Reload profile and history">
                   <span>
                     <IconButton onClick={() => void loadProfile()} disabled={loading} sx={{ color: 'white', border: '1px solid rgba(255,255,255,.3)' }}>
-                      {loading ? <CircularProgress size={20} color="inherit" /> : <Refresh />}
+                      {loading ? <PendingClockIcon /> : <Refresh />}
                     </IconButton>
                   </span>
                 </Tooltip>
@@ -345,7 +346,7 @@ const ProfilePage: React.FC = () => {
           {(profileError || historyError) && (
             <Stack spacing={1.2} sx={{ mt: 3 }}>
               {profileError && (
-                <Alert severity="warning" action={<Button color="inherit" size="small" onClick={() => void loadProfile()}>Retry</Button>}>
+                <Alert severity="warning" action={<Button color="inherit" size="small" onClick={() => loadProfile()}>Retry</Button>}>
                   {profileError} Account details below are shown from the information currently available.
                 </Alert>
               )}

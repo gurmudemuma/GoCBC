@@ -32,21 +32,25 @@ This page describes **implemented** end-to-end paths validated by `test/e2e/COMP
 ## 5. Shipment and documents
 
 1. `POST /shipments` on `coffeechannel`.
-2. Upload shipment documents (B/L, invoice, COO, insurance, phyto, packing list).
-3. ECTA `POST /documents/:id/verify` (`verified: true|false`); exporter may re-upload after reject.
-4. ECTA `POST /documents/:id/sign` (`APPROVE` on B/L); signature verify/history endpoints.
+2. The canonical contract requires EUDR; shipment creation starts with EUDR compliance false.
+3. ECTA submits and verifies plot evidence for that shipment; verification updates the ledger shipment and PostgreSQL mirror before customs.
+4. Upload shipment documents (B/L, invoice, COO, insurance, phyto, packing list).
+5. ECTA `POST /documents/:id/verify` (`verified: true|false`); exporter may re-upload after reject.
+6. ECTA `POST /documents/:id/sign` (`APPROVE` on B/L); signature verify/history endpoints.
 
 ## 6. Quality and customs
 
 1. Quality: `POST /quality/inspections` → perform → approve → `…/issue-permit`.
-2. Customs: exporter `POST /customs` → review → complete inspection → calculate duty → clear.
+2. Customs: exporter submits the same shipment; the ledger derives EUDR state from the shipment and refuses a mismatch or missing required verification → review → complete inspection → calculate duty → clear.
 3. Auxiliary shipment/declaration used in E2E only to test **customs reject** without breaking the main shipment.
 
 ## 7. Shipping lifecycle (ledger chain)
 
-Shipping org advances the main shipment through nine API steps, including `book-freight`, land transport, port, container, vessel, in transit, destination, `delivery/complete` → status **DELIVERED**.
+Border crossing can begin only after its linked customs declaration is CLEARED and the shipment is `CUSTOMS_CLEARED`. Shipping org then advances the main shipment through nine API steps, including `book-freight`, land transport, port, container, vessel, in transit, destination, `delivery/complete` → status **DELIVERED**.
+The insurance policy is registered against this shipment before transport; its
+claim is filed after delivery and before the final payment audit and contract closure.
 
-## 8. Payment settlement (canonical)
+## 8. Payment settlement and post-delivery closure (canonical)
 
 1. Exporter `POST /payments/initiate` → id **`PAY-<shipmentId>`** (requires freight booking in PG).
 2. Exporter `POST /payments/:id/documents` — payment document bundle.
@@ -55,8 +59,21 @@ Shipping org advances the main shipment through nine API steps, including `book-
 5. Bank `POST /banking/lc/:lcId/release-payment` (may create/link **MT103**).
 6. MT103: `approve` → `send` → `receive` → `process` → `settle`.
 7. Bank `POST /payments/:id/settle` with exchange rate, retention, NBE approval ref → status **SETTLED**.
+8. NBE `PUT /payments/:id/confirm` → `POST /payments/:id/release` → `POST /payments/:id/convert-retention` → `POST /payments/:id/forex-repatriation`.
+9. ECTA verifies the post-delivery payment, LC, and repatriation milestones, records a passing final audit, then closes the contract with `POST /post-delivery/:shipmentId/close-contract`.
 
-## Deprecated / not in canonical E2E
+## 9. Additional modules connected by the canonical E2E
+
+The canonical script assigns a released ECX lot to the shipment; verifies the
+shipment's EUDR record before customs; issues a phytosanitary certificate;
+completes border crossing against that shipment's cleared customs declaration
+and courier receipt for the same shipment; and
+registers and claims the shipment's insurance policy after delivery but before
+final closure. It performs read-only smoke checks for market, warehouse, land
+transport, permits, and compliance lists. Coverage is representative, not
+every route or role combination.
+
+## Deprecated / not exhaustively tested
 
 - `POST /banking/lc/:id/examine-documents` returns **410**; bank reviews payment documents via payment + portal flows.
-- Full ECX warehouse, market trading, and post-delivery dispute modules exist in API/chaincode but are outside the canonical export-payment E2E spine.
+- Admin/operations functions and alternate payment branches are not exhaustively covered by the canonical E2E.

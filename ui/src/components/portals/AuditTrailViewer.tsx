@@ -25,9 +25,9 @@ import {
   Alert,
   Tabs,
   Tab,
-  IconButton,
   Tooltip,
 } from '@mui/material';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import {
   ExpandMore as ExpandMoreIcon,
   Verified as VerifiedIcon,

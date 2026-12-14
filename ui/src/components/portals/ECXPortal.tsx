@@ -3,12 +3,13 @@
 
 import React, { useState, useEffect } from 'react';
 import {
-  Box, Grid, Card, CardContent, Typography, Button, TextField,
+  Box, Grid, Card, CardContent, Typography, TextField,
   Dialog, DialogTitle, DialogContent, DialogActions, Chip, Divider,
   Alert, Tabs, Tab, FormControl, InputLabel, Select, MenuItem,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   Paper, Tooltip, IconButton, LinearProgress, Snackbar, TablePagination,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import {
   Add, Warehouse, Assignment, CheckCircle, LocalShipping,
   Coffee, TrendingUp, Assessment, Visibility, Refresh,

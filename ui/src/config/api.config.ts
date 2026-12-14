@@ -129,6 +129,7 @@ async function handleServiceChargeRequired(response: Response): Promise<void> {
       notifyServiceChargeRequired({
         invoice,
         mockCbeBirrEnabled: payload.data.mockCbeBirrEnabled === true,
+        mockMobileBankingEnabled: payload.data.mockMobileBankingEnabled === true,
       });
     }
   } catch (error) {

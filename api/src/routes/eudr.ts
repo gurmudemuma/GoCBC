@@ -219,6 +219,70 @@ router.post('/:dueDiligenceID/verify',
       ]);
 
       if (result.success) {
+        const recordResult = await fabricService.queryChaincode('ReadEUDRDueDiligence', [dueDiligenceID]);
+        if (!recordResult.success || !recordResult.data) {
+          logger.error(`[EUDR] Verification committed but linked record could not be read: ${dueDiligenceID}`);
+          return res.status(503).json({
+            success: false,
+            error: {
+              code: 'LEDGER_COMMITTED_READBACK_FAILED',
+              message: 'EUDR verification was committed, but its linked shipment could not be synchronized',
+            },
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        const shipmentID = recordResult.data.shipmentId || recordResult.data.shipmentID;
+        if (shipmentID) {
+          const existsResult = await fabricService.queryChaincode('ShipmentExists', [shipmentID]);
+          if (!existsResult.success) {
+            logger.error(`[EUDR] Verification committed but linked shipment existence could not be checked: ${shipmentID}`);
+            return res.status(503).json({
+              success: false,
+              error: {
+                code: 'LEDGER_COMMITTED_LINK_CHECK_FAILED',
+                message: 'EUDR verification was committed, but its linked shipment could not be checked',
+              },
+              timestamp: new Date().toISOString(),
+            });
+          }
+
+          if (existsResult.data === true) {
+            const shipmentResult = await fabricService.queryChaincode('ReadShipment', [shipmentID]);
+            if (!shipmentResult.success || !shipmentResult.data) {
+              logger.error(`[EUDR] Verification committed but linked shipment could not be read: ${shipmentID}`);
+              return res.status(503).json({
+                success: false,
+                error: {
+                  code: 'LEDGER_COMMITTED_SHIPMENT_READBACK_FAILED',
+                  message: 'EUDR verification was committed, but the linked shipment could not be read',
+                },
+                timestamp: new Date().toISOString(),
+              });
+            }
+
+            try {
+              await postgresDb.run(
+                'UPDATE shipments SET eudr_compliant = $1, updated_at = NOW() WHERE shipment_id = $2',
+                [Boolean(shipmentResult.data.eudrCompliant), shipmentID]
+              );
+            } catch (mirrorError: any) {
+              logger.error(`[EUDR] Verification committed but shipment mirror sync failed for ${shipmentID}:`, mirrorError);
+              return res.status(503).json({
+                success: false,
+                error: {
+                  code: 'LEDGER_COMMITTED_MIRROR_SYNC_FAILED',
+                  message: 'EUDR verification was committed, but the shipment database mirror could not be synchronized',
+                },
+                timestamp: new Date().toISOString(),
+              });
+            }
+
+            const { CacheInvalidation } = await import('../services/blockchainCacheService');
+            CacheInvalidation.shipment(shipmentID);
+          }
+        }
+
         logger.info(`✅ EUDR compliance verified: ${dueDiligenceID} - ${verified ? 'PASSED' : 'FAILED'}`);
         // Audit: this chain move never wrote an audit_trail row.
         // Best-effort — a failed audit write must not fail the move.

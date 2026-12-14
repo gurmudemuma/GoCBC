@@ -11,7 +11,6 @@ import {
   Alert,
   InputAdornment,
   IconButton,
-  CircularProgress,
   Divider,
   Grid,
   Stack,
@@ -33,6 +32,7 @@ import {
 } from '@mui/icons-material';
 import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/router';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 
 const ProfessionalLoginPage: React.FC = () => {
   const [username, setUsername] = useState('');
@@ -548,6 +548,7 @@ const ProfessionalLoginPage: React.FC = () => {
                       variant="contained"
                       size="medium"
                       disabled={loading}
+                      startIcon={loading ? <PendingClockIcon /> : undefined}
                       sx={{
                         py: 1.25,
                         borderRadius: 2,
@@ -571,11 +572,7 @@ const ProfessionalLoginPage: React.FC = () => {
                         },
                       }}
                     >
-                      {loading ? (
-                        <CircularProgress size={24} sx={{ color: 'white' }} />
-                      ) : (
-                        'Sign In'
-                      )}
+                      Sign In
                     </Button>
                   </Stack>
                 </form>

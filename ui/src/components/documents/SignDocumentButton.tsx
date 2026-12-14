@@ -18,7 +18,6 @@ import {
   Box,
   Typography,
   Alert,
-  CircularProgress,
   Stack,
   Chip,
   Paper,
@@ -36,6 +35,7 @@ import {
 } from '@mui/icons-material';
 import axios from 'axios';
 import { API_BASE_URL } from '@/config/api.config';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 
 interface SignDocumentButtonProps {
   documentId: string;
@@ -407,7 +407,7 @@ const SignDocumentButton: React.FC<SignDocumentButtonProps> = ({
             disabled={loading || success}
             variant="contained"
             color={currentTypeInfo.color}
-            startIcon={loading ? <CircularProgress size={20} /> : currentTypeInfo.icon}
+            startIcon={loading ? <PendingClockIcon /> : currentTypeInfo.icon}
           >
             {loading ? 'Signing...' : `Sign as ${currentTypeInfo.label}`}
           </Button>

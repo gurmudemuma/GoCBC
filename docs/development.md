@@ -25,9 +25,20 @@ replace missing identities when it detects those volumes.
 ## Start / stop
 
 ```bash
-node scripts/run-script.js start-all.sh    # Fabric, coffee chaincode, API :3001, UI :3000
+node scripts/run-script.js start-all.sh --mode dev
 node scripts/run-script.js stop-all.sh
 ```
+
+`start-all.sh` prepares the local dependencies and prints the API/UI launch
+commands; it does not launch those two host processes. Both `--mode dev` and
+`--mode production` enable simulated CBE Birr, mobile banking, and SWIFT
+payment flows. The latter uses `dev-mirror` plus an explicit local-test-only opt-in and serves a
+production-built UI. Simulated transactions do not contact CBE or SWIFT and
+are not real provider payments. This is not a real production deployment and
+does not satisfy the consortium infrastructure or security requirements in
+[deployment.md](./deployment.md). If a healthy API or UI is already running,
+the startup script preserves it; restart it manually with the commands printed
+for the selected mode.
 
 The dispatcher resolves scripts from the checkout, selects Bash/PowerShell on the host, and uses Git Bash or WSL2 for Bash scripts on Windows. Bash launches receive `GO_CBC_ROOT` and the shared portability helpers. From native PowerShell:
 
@@ -46,13 +57,13 @@ This dispatcher does not emulate host services: nginx/systemd/apt maintenance sc
 - `ui/.env` from `ui/.env.example`
 - `CECBS_E2E_TEST=1` for automated test runs (auth rate limits)
 
-For production-parity local runs, use dev mirror mode in `api/.env`:
-- `CECBS_DEPLOYMENT_PROFILE=dev-mirror`
-- `FABRIC_REQUIRED=true`
-- `SKIP_SERVICE_CHARGES=false`
-- `CBE_BIRR_MOCK_ENABLED=false`
-- `SWIFT_MOCK_SEND_ENABLED=false`
-- `SWIFT_SIMULATION_ENABLED=false`
+`--mode production` supplies production-parity local settings to the API
+launch command without changing `api/.env`. It enables simulations only when
+`CECBS_DEPLOYMENT_PROFILE=dev-mirror`,
+`CECBS_LOCAL_TEST_SIMULATIONS_ENABLED=true`, and `NODE_ENV=development` are all
+set together. The API rejects that opt-in in actual production mode. Use actual
+production configuration only with the organization-operated infrastructure
+and managed secrets described in [deployment.md](./deployment.md).
 
 ## Code layout conventions
 

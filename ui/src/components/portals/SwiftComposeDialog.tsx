@@ -1,5 +1,6 @@
 import React from 'react';
-import { Button, Box, TextField, MenuItem } from '@mui/material';
+import { Box, TextField, MenuItem } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import { PortalDialog } from '@/components/shared/portal';
 
 interface SwiftForm {

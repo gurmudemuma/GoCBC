@@ -3,7 +3,9 @@
 // Manages border checkpoint verification and clearance
 
 import React, { useState, useEffect } from 'react';
-import { Box, Grid, Card, CardContent, Typography, Button, TextField, MenuItem, Chip, IconButton, Tooltip, Alert, Paper, InputAdornment } from '@mui/material';
+import { Box, Grid, Card, CardContent, Typography, TextField, MenuItem, Chip, Tooltip, Alert, Paper, InputAdornment } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import { GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
 import { PortalDataGrid, getPortalBrand } from '@/components/shared/portal';
 import { Visibility, CheckCircle, Cancel, LocalShipping, Warning, Assessment, FilterList, Refresh, VerifiedUser, LocationOn } from '@mui/icons-material';

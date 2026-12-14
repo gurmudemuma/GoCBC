@@ -12,11 +12,11 @@ import {
   MenuItem,
   FormControl,
   InputLabel,
-  Button,
   CircularProgress,
   Tabs,
   Tab,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import {
   TrendingUp,
   Assessment,

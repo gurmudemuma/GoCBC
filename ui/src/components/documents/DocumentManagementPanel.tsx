@@ -10,7 +10,6 @@ import {
   CardContent,
   Typography,
   Button,
-  IconButton,
   Chip,
   Stack,
   Alert,
@@ -47,6 +46,8 @@ import SignatureStatusBadge from './SignatureStatusBadge';
 import ApprovalProgressIndicator from './ApprovalProgressIndicator';
 import SignatureOverlay from './SignatureOverlay';
 import PDFViewer from './PDFViewer';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 
 interface Document {
   document_id: string;
@@ -437,7 +438,7 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
                       variant="outlined"
                       size="small"
                       component="label"
-                      startIcon={uploadingRequiredType === requiredType ? <CircularProgress size={16} /> : <UploadIcon />}
+                      startIcon={uploadingRequiredType === requiredType ? <PendingClockIcon /> : <UploadIcon />}
                       disabled={uploading}
                     >
                       {uploadingRequiredType === requiredType ? 'Uploading…' : 'Upload'}
@@ -593,7 +594,7 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
               onClick={handleUpload}
               variant="contained"
               disabled={uploading || !selectedFile}
-              startIcon={uploading ? <CircularProgress size={20} /> : <UploadIcon />}
+              startIcon={uploading ? <PendingClockIcon /> : <UploadIcon />}
             >
               {uploading ? 'Uploading...' : 'Upload'}
             </Button>

@@ -17,11 +17,11 @@ import {
   TableHead,
   TableRow,
   Paper,
-  IconButton,
   Tooltip,
   alpha,
   useTheme,
 } from '@mui/material';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import {
   CheckCircle,
   Error as ErrorIcon,

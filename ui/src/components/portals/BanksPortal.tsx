@@ -9,7 +9,6 @@ import {
   Card,
   CardContent,
   Typography,
-  Button,
   TextField,
   MenuItem,
   InputAdornment,
@@ -38,6 +37,7 @@ import {
   Badge,
   TablePagination,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import { 
   ExpandMore,
   Visibility as VisibilityIcon,
@@ -118,6 +118,7 @@ import BlockchainBadge from '@/components/blockchain/BlockchainBadge';
 import { BlockchainStatusIcon, BlockchainTxChip } from '@/components/blockchain';
 
 import { useNotification } from '@/hooks/useNotification';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 import { useSingleDialogState } from '@/hooks/useSingleDialogState';
 import { extractTxId } from '@/utils/txId';
 import { UnifiedPaymentWorkflow } from './UnifiedPaymentWorkflow';
@@ -4966,7 +4967,7 @@ const BanksPortal: React.FC = () => {
             <Alert
               severity="error"
               sx={{ mb: 2 }}
-              action={<Button color="inherit" size="small" onClick={() => { void loadBankingData(); }}>Retry</Button>}
+              action={<Button color="inherit" size="small" onClick={() => loadBankingData()}>Retry</Button>}
             >
               Forex allocations could not be refreshed ({forexLoadError}). Any displayed rows are from the last successful load; no new draft requests were generated.
             </Alert>
@@ -7926,7 +7927,7 @@ const BanksPortal: React.FC = () => {
                                 <SecondaryButton
                                   brand="BANKS"
                                   size="small"
-                                  startIcon={swiftNetworkResponseLoadingId === (msg.messageId || msg.messageID || msg.MessageID) ? <CircularProgress size={14} /> : <Sync />}
+                                  startIcon={swiftNetworkResponseLoadingId === (msg.messageId || msg.messageID || msg.MessageID) ? <PendingClockIcon /> : <Sync />}
                                   disabled={swiftNetworkResponseLoadingId === (msg.messageId || msg.messageID || msg.MessageID)}
                                   onClick={() => void handleFetchAllianceCloudBuyerResponse(msg)}
                                 >
@@ -7960,7 +7961,7 @@ const BanksPortal: React.FC = () => {
                             <SecondaryButton
                               brand="BANKS"
                               size="small"
-                              startIcon={swiftBuyerResponseLoadingId === (msg.messageId || msg.messageID || msg.MessageID) ? <CircularProgress size={14} /> : <Sync />}
+                              startIcon={swiftBuyerResponseLoadingId === (msg.messageId || msg.messageID || msg.MessageID) ? <PendingClockIcon /> : <Sync />}
                               disabled={swiftBuyerResponseLoadingId === (msg.messageId || msg.messageID || msg.MessageID)}
                               onClick={() => void handleSimulateBuyerBankResponse(msg)}
                             >
@@ -8057,7 +8058,7 @@ const BanksPortal: React.FC = () => {
             <Alert
               severity="error"
               sx={{ mb: 2 }}
-              action={<Button color="inherit" size="small" onClick={() => { void loadBankingData(); }}>Retry</Button>}
+              action={<Button color="inherit" size="small" onClick={() => loadBankingData()}>Retry</Button>}
             >
               The payment review queue could not be refreshed ({paymentsLoadError}).
               {payments.length > 0 ? ' Showing the last successfully loaded records.' : ' The empty list below does not confirm that there are no submissions.'}
@@ -9315,7 +9316,7 @@ const BanksPortal: React.FC = () => {
                               <PrimaryButton
                                 brand="BANKS"
                                 component="span"
-                                startIcon={isUploading ? <CircularProgress size={16} /> : <CloudUpload />}
+                                startIcon={isUploading ? <PendingClockIcon /> : <CloudUpload />}
                                 size="small"
                                 disabled={uploadingDocType !== null && !isUploading}
                                 sx={{ 

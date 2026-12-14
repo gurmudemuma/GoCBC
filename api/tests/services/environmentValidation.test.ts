@@ -1,4 +1,10 @@
 import { getJwtSecret, validateEnvironment } from '../../src/config/env.validation';
+import {
+  isCbeBirrMockEnabled,
+  isLocalTestSimulationMode,
+  isMobileBankingMockEnabled,
+} from '../../src/utils/runtimeProfile';
+import { getSwiftTransportConfiguration } from '../../src/services/swiftAllianceCloudService';
 
 describe('production environment validation', () => {
   const originalEnvironment = { ...process.env };
@@ -58,6 +64,39 @@ describe('production environment validation', () => {
     expect(() => validateEnvironment()).toThrow(
       'FABRIC_DEV_LOCAL_MSP_IDENTITIES must not be enabled in production.'
     );
+  });
+
+  it('allows payment simulations in explicitly opted-in local dev-mirror mode', () => {
+    process.env.NODE_ENV = 'development';
+    process.env.CECBS_DEPLOYMENT_PROFILE = 'dev-mirror';
+    process.env.CECBS_LOCAL_TEST_SIMULATIONS_ENABLED = 'true';
+    process.env.FABRIC_REQUIRED = 'true';
+    process.env.SKIP_SERVICE_CHARGES = 'false';
+    process.env.CBE_BIRR_MOCK_ENABLED = 'true';
+    process.env.SWIFT_TRANSPORT_MODE = 'mock';
+    process.env.SWIFT_MOCK_SEND_ENABLED = 'true';
+    process.env.SWIFT_SIMULATION_ENABLED = 'true';
+
+    expect(validateEnvironment().deploymentProfile).toBe('dev-mirror');
+    expect(isLocalTestSimulationMode()).toBe(true);
+    expect(isCbeBirrMockEnabled()).toBe(true);
+    expect(isMobileBankingMockEnabled()).toBe(true);
+    expect(getSwiftTransportConfiguration()).toMatchObject({
+      mode: 'mock',
+      configured: true,
+      missingSettings: [],
+    });
+  });
+
+  it('rejects local simulation opt-in in production', () => {
+    process.env.CECBS_DEPLOYMENT_PROFILE = 'production';
+    process.env.CECBS_LOCAL_TEST_SIMULATIONS_ENABLED = 'true';
+
+    expect(() => validateEnvironment()).toThrow(
+      'CECBS_LOCAL_TEST_SIMULATIONS_ENABLED=true is only allowed in dev-mirror mode with NODE_ENV=development.'
+    );
+    expect(isLocalTestSimulationMode()).toBe(false);
+    expect(isMobileBankingMockEnabled()).toBe(false);
   });
 
   it('rejects missing production document encryption key', () => {

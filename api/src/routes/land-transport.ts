@@ -66,7 +66,7 @@ router.get('/',
  */
 router.post('/:shipmentID/start',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [
     param('shipmentID').notEmpty(),
     body('transportCompany').notEmpty().withMessage('Transport company is required'),
@@ -152,7 +152,7 @@ router.post('/:shipmentID/start',
  */
 router.post('/:shipmentID/border-crossing',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'CUSTOMS', 'CUSTOMS_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER', 'CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER'),
   [
     param('shipmentID').notEmpty(),
     body('crossingTime').notEmpty().withMessage('Border crossing time is required'),
@@ -246,7 +246,7 @@ router.post('/:shipmentID/border-crossing',
  */
 router.post('/:shipmentID/arrive',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [
     param('shipmentID').notEmpty(),
     body('arrivalTime').notEmpty().withMessage('Arrival time is required'),

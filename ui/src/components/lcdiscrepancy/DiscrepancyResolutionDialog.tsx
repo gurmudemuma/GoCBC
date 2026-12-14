@@ -1,9 +1,10 @@
 // Discrepancy Resolution Dialog
 import React, { useState } from 'react';
-import { Dialog, DialogTitle, DialogContent, DialogActions, Button, Box, Grid, Typography, TextField, MenuItem, Divider, IconButton, CircularProgress, Alert, RadioGroup, FormControlLabel, Radio } from '@mui/material';
+import { Dialog, DialogTitle, DialogContent, DialogActions, Button, Box, Grid, Typography, TextField, MenuItem, Divider, IconButton, Alert, RadioGroup, FormControlLabel, Radio } from '@mui/material';
 import { Close, CheckCircle, Send } from '@mui/icons-material';
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
 import { useNotification } from '@/hooks/useNotification';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 
 const CBE_COLORS = { purple: '#9b30b7', success: '#4caf50' };
 
@@ -120,7 +121,7 @@ const DiscrepancyResolutionDialog: React.FC<DiscrepancyResolutionDialogProps> = 
       <Divider />
       <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
         <Button onClick={onClose} disabled={submitting}>Cancel</Button>
-        <Button variant="contained" onClick={handleSubmit} disabled={submitting} startIcon={submitting ? <CircularProgress size={16} /> : <Send />} sx={{ bgcolor: CBE_COLORS.success }}>
+        <Button variant="contained" onClick={handleSubmit} disabled={submitting} startIcon={submitting ? <PendingClockIcon /> : <Send />} sx={{ bgcolor: CBE_COLORS.success }}>
           {submitting ? 'Processing...' : 'Resolve Discrepancy'}
         </Button>
       </DialogActions>

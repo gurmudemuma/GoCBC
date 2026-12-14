@@ -25,12 +25,10 @@ import {
   Paper,
   Chip,
   CircularProgress,
-  IconButton,
   Tooltip,
   Alert,
   Divider,
   Snackbar,
-  Button,
   InputAdornment,
   List,
   ListItem,
@@ -39,6 +37,8 @@ import {
   MenuItem,
   Stack,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import { alpha } from '@mui/material/styles';
 import {
   Add,
@@ -89,6 +89,7 @@ import { BankBranch } from '@/utils/bankBranches';
 import { bankAccountHelperText, validateBankAccount } from '@/utils/fieldValidation';
 import { DocumentValidationDialog } from './DocumentValidationDialog';
 import { useAuth } from '@/contexts/AuthContext';
+import { getPaymentStatusIcon } from '@/utils/paymentStatusIcon';
 
 // Modern Components - 2026 Design
 import {
@@ -2248,7 +2249,14 @@ The exporter can reapply once all requirements are met.`,
                       <TableCell>
                         {(() => {
                           const fee = registrationFeeStatus(application);
-                          return <Chip size="small" color={fee.color} label={fee.label} />;
+                          return (
+                            <Chip
+                              size="small"
+                              color={fee.color}
+                              label={fee.label}
+                              icon={getPaymentStatusIcon(application.registration_fee_status || '')}
+                            />
+                          );
                         })()}
                       </TableCell>
                       <TableCell>
@@ -2276,7 +2284,7 @@ The exporter can reapply once all requirements are met.`,
                               disabled={!applicationRegistrationFeeVerified(application)}
                               onClick={() => {
                                 setSelectedApplication(application);
-                                generateApprovalData(application);
+                                return generateApprovalData(application);
                               }}
                             >
                               <CheckCircle />

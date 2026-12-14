@@ -1,10 +1,11 @@
 // Clearance Decision Dialog
 import React, { useState } from 'react';
-import { Dialog, DialogTitle, DialogContent, DialogActions, Button, Box, Grid, Typography, TextField, Divider, IconButton, CircularProgress, Alert, RadioGroup, FormControlLabel, Radio } from '@mui/material';
+import { Dialog, DialogTitle, DialogContent, DialogActions, Button, Box, Grid, Typography, TextField, Divider, IconButton, Alert, RadioGroup, FormControlLabel, Radio } from '@mui/material';
 import { Close, CheckCircle, Cancel, Send } from '@mui/icons-material';
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
 import { useNotification } from '@/hooks/useNotification';
 import { getPortalBrand } from '@/components/shared/portal';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 
 const CUSTOMS_COLORS = { navy: getPortalBrand('CUSTOMS').primary, success: '#4caf50', error: '#d32f2f' };
 
@@ -73,7 +74,7 @@ const ClearanceDecisionDialog: React.FC<ClearanceDecisionDialogProps> = ({ open,
       <Divider />
       <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
         <Button onClick={onClose} disabled={submitting}>Cancel</Button>
-        <Button variant="contained" onClick={handleSubmit} disabled={submitting} startIcon={submitting ? <CircularProgress size={16} /> : <Send />} sx={{ bgcolor: decision === 'CLEAR' ? CUSTOMS_COLORS.success : CUSTOMS_COLORS.error }}>
+        <Button variant="contained" onClick={handleSubmit} disabled={submitting} startIcon={submitting ? <PendingClockIcon /> : <Send />} sx={{ bgcolor: decision === 'CLEAR' ? CUSTOMS_COLORS.success : CUSTOMS_COLORS.error }}>
           {submitting ? 'Processing...' : decision === 'CLEAR' ? 'Clear Shipment' : 'Detain Shipment'}
         </Button>
       </DialogActions>

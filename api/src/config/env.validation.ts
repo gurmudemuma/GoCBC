@@ -12,7 +12,11 @@
 // value anyone can read in the public repository.
 
 import { logger } from '../utils/logger';
-import { getDeploymentProfile, isStrictWorkflowMode } from '../utils/runtimeProfile';
+import {
+  getDeploymentProfile,
+  isLocalTestSimulationMode,
+  isStrictWorkflowMode,
+} from '../utils/runtimeProfile';
 
 export interface EnvironmentConfig {
   nodeEnv: string;
@@ -77,6 +81,13 @@ export function validateEnvironment(): EnvironmentConfig {
 
   const isProduction = nodeEnv === 'production' || deploymentProfile === 'production';
   const strictWorkflowMode = isStrictWorkflowMode();
+  const localSimulationsRequested = process.env.CECBS_LOCAL_TEST_SIMULATIONS_ENABLED === 'true';
+  const localTestSimulationsEnabled = isLocalTestSimulationMode();
+  if (localSimulationsRequested && !localTestSimulationsEnabled) {
+    throw new Error(
+      'CECBS_LOCAL_TEST_SIMULATIONS_ENABLED=true is only allowed in dev-mirror mode with NODE_ENV=development.'
+    );
+  }
   const fabricRequired = process.env.FABRIC_REQUIRED === 'true';
   if (isProduction && !fabricRequired) {
     throw new Error('FABRIC_REQUIRED=true is mandatory in production.');
@@ -108,13 +119,13 @@ export function validateEnvironment(): EnvironmentConfig {
   if (strictWorkflowMode && process.env.SKIP_SERVICE_CHARGES === 'true') {
     throw new Error('Strict workflow mode requires SKIP_SERVICE_CHARGES=false.');
   }
-  if (strictWorkflowMode && process.env.CBE_BIRR_MOCK_ENABLED === 'true') {
+  if (strictWorkflowMode && !localTestSimulationsEnabled && process.env.CBE_BIRR_MOCK_ENABLED === 'true') {
     throw new Error('Strict workflow mode requires CBE_BIRR_MOCK_ENABLED=false.');
   }
-  if (strictWorkflowMode && process.env.SWIFT_MOCK_SEND_ENABLED === 'true') {
+  if (strictWorkflowMode && !localTestSimulationsEnabled && process.env.SWIFT_MOCK_SEND_ENABLED === 'true') {
     throw new Error('Strict workflow mode requires SWIFT_MOCK_SEND_ENABLED=false.');
   }
-  if (strictWorkflowMode && process.env.SWIFT_SIMULATION_ENABLED === 'true') {
+  if (strictWorkflowMode && !localTestSimulationsEnabled && process.env.SWIFT_SIMULATION_ENABLED === 'true') {
     throw new Error('Strict workflow mode requires SWIFT_SIMULATION_ENABLED=false.');
   }
 

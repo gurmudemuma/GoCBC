@@ -20,7 +20,7 @@ import { validateBankAccount, validatePhoneNumber, validateTIN } from '../utils/
 import { checkApplicationRegistrationCharge, requireServiceCharge } from '../services/serviceChargeService';
 import { CryptoUserService } from '../services/cryptoUserService';
 import DigitalSignatureService, { type X509Certificate } from '../services/digitalSignatureService';
-import { isStrictWorkflowMode } from '../utils/runtimeProfile';
+import { isCbeBirrMockEnabled, isMobileBankingMockEnabled } from '../utils/runtimeProfile';
 
 /** express-validator custom: phone must be valid E.164 for its country. */
 const phoneValidator = (value: unknown) => {
@@ -290,7 +290,8 @@ router.post('/exporter-applications',
           error: { code: error.code, message: error.message },
           data: {
             invoice: registrationCharge.invoice || null,
-            mockCbeBirrEnabled: !isStrictWorkflowMode() && process.env.CBE_BIRR_MOCK_ENABLED !== 'false',
+            mockCbeBirrEnabled: isCbeBirrMockEnabled(),
+            mockMobileBankingEnabled: isMobileBankingMockEnabled(),
           },
           timestamp: new Date().toISOString(),
         });

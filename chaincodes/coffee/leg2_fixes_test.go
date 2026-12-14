@@ -109,6 +109,10 @@ func TestLeg2BorderPrescribedOrder(t *testing.T) {
 	setTestCreator(t, stub, "CustomsMSP")
 
 	crossing := "BC-LEG2-1"
+	seedState(t, stub, "SHIPMENT_SHIP-LEG2-1",
+		`{"shipmentId":"SHIP-LEG2-1","contractId":"CONT-LEG2-1","exporterId":"EXP-LEG2-1","status":"CUSTOMS_CLEARED"}`)
+	seedState(t, stub, "DECL_CD-LEG2-1",
+		`{"declarationId":"CD-LEG2-1","shipmentId":"SHIP-LEG2-1","contractId":"CONT-LEG2-1","exporterId":"EXP-LEG2-1","status":"CLEARED"}`)
 	code, payload := invoke(t, stub, "InitiateBorderCrossing",
 		crossing, "SHIP-LEG2-1", "CONT-LEG2-1", "EXP-LEG2-1",
 		"Galafi", "Djibouti", "LAND", "Djibouti", "New York, USA",
@@ -177,6 +181,24 @@ func TestLeg2BorderPrescribedOrder(t *testing.T) {
 	}
 	if got := readStatus(t, stub, "ReadBorderCrossing", crossing); got != "CLEARED" {
 		t.Fatalf("after clear from ARRIVED: status %q, want CLEARED", got)
+	}
+}
+
+func TestBorderCrossingRequiresCustomsClearedShipmentAndDeclaration(t *testing.T) {
+	stub := newTestStub(t)
+	setTestCreator(t, stub, "CustomsMSP")
+	seedState(t, stub, "SHIPMENT_SHIP-LEG2-PENDING",
+		`{"shipmentId":"SHIP-LEG2-PENDING","contractId":"CONT-LEG2-PENDING","exporterId":"EXP-LEG2-PENDING","status":"CUSTOMS_DECLARED"}`)
+	seedState(t, stub, "DECL_CD-LEG2-PENDING",
+		`{"declarationId":"CD-LEG2-PENDING","shipmentId":"SHIP-LEG2-PENDING","status":"UNDER_REVIEW"}`)
+
+	code, payload := invokeFull(t, stub, "InitiateBorderCrossing",
+		"BC-LEG2-PENDING", "SHIP-LEG2-PENDING", "CONT-LEG2-PENDING", "EXP-LEG2-PENDING",
+		"Galafi", "Djibouti", "LAND", "Djibouti", "Hamburg, Germany",
+		"CLR-LEG2-PENDING", "CD-LEG2-PENDING", "TRUCK", "ET-LEG2-PENDING",
+		"Test Driver", "SEAL-LEG2-PENDING", "50000", "834")
+	if code == 200 || !strings.Contains(payload, "CUSTOMS_CLEARED") {
+		t.Fatalf("crossing before customs clearance: %d %s, want a CUSTOMS_CLEARED refusal", code, payload)
 	}
 }
 

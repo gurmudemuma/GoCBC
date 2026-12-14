@@ -30,7 +30,7 @@ const fabricService = FabricService.getInstance();
  */
 router.post('/:shipmentID/send',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [
     param('shipmentID').notEmpty(),
     body('courierCompany').notEmpty().withMessage('Courier company is required'),
@@ -108,7 +108,7 @@ router.post('/:shipmentID/send',
  */
 router.post('/:shipmentID/receive',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [
     param('shipmentID').notEmpty(),
     body('receivedDate').notEmpty().withMessage('Received date is required'),
@@ -229,7 +229,7 @@ router.get('/:shipmentID/status',
  */
 router.put('/:shipmentID/update-status',
   authMiddleware,
-  requireRole('SHIPPING', 'SHIPPING_ADMIN'),
+  requireRole('SHIPPING', 'SHIPPING_ADMIN', 'SHIPPING_APPROVER'),
   [
     param('shipmentID').notEmpty(),
     body('status').notEmpty().withMessage('Status is required'),

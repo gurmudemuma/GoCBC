@@ -4,11 +4,34 @@
 
 | Script | Purpose |
 |--------|---------|
-| `test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh` | Full export → **payment SETTLED**; strict pass/fail only |
+| `test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh` | Exporter onboarding through **payment repatriation and contract closure**, with linked ECX, EUDR, phytosanitary, border crossing, courier, insurance, and module read checks |
 | `test/e2e/exporter-individual-application.sh` | Exporter onboarding slice |
-| `.cursor/verify-system-ready.sh` | Postgres, Fabric, IPFS, admin login |
+
+The previously referenced `.cursor/verify-system-ready.sh` is not present in
+this checkout. Check runtime health with:
+
+```bash
+curl -fsS http://localhost:3001/health
+curl -sS -o /dev/null -w 'UI HTTP %{http_code}\n' http://localhost:3000/
+```
+
+The canonical E2E script also verifies portal-role authentication. It exercises
+the principal documented workflows but is not a route-by-route test of every
+endpoint, role, or rejection branch.
 
 Prerequisites: `./start-all.sh` or cloud bootstrap; NBE rate seed: `scripts/set-nbe-initial-data.sh`.
+
+Run the canonical E2E only against an isolated local/test environment. It
+creates users and business records in the configured database and ledger and
+does not clean those records up. Its payment and SWIFT steps exercise the
+configured local workflow; they do not prove live provider connectivity or
+production readiness.
+The run links the released ECX lot and verified EUDR record to its canonical
+shipment; EUDR verification updates the shipment's ledger and database mirror.
+Phytosanitary, border-crossing, courier, and insurance records use that same
+shipment. The insurance claim is filed after delivery and before contract
+closure, using only the test policy created by that run. Market, warehouse,
+logistics, permit, and compliance checks are read-only.
 
 ```bash
 export CECBS_E2E_TEST=1   # set by E2E scripts; higher API login limits

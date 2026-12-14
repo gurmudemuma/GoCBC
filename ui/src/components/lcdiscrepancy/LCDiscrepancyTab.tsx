@@ -3,7 +3,8 @@
 // Manages Letter of Credit discrepancies and resolution workflow
 
 import React, { useState, useEffect } from 'react';
-import { Box, Typography, Button, TextField, MenuItem, Chip, IconButton, Tooltip, InputAdornment } from '@mui/material';
+import { Box, Typography, TextField, MenuItem, Chip, IconButton, Tooltip, InputAdornment } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import { GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
 import { Visibility, Warning, CheckCircle, FilterList, Refresh } from '@mui/icons-material';
 import { PortalCard, PortalDataGrid } from '@/components/shared/portal';

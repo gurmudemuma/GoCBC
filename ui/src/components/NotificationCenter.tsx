@@ -46,12 +46,10 @@ import {
   Divider,
   ListItemText,
   Badge,
-  IconButton,
   Chip,
   Tooltip,
   Tabs,
   Tab,
-  Button,
   CircularProgress,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
@@ -78,6 +76,8 @@ export { normalizeNotificationRole };
 import { PortalDialog } from '@/components/shared/portal/PortalDialog';
 import { PortalOrgKey } from '@/components/shared/portal/PortalBrand';
 import { isPortalTabIndexSupported, portalSlugFromPath, resolvePortalTabUrl } from '@/utils/portalTabNames';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 
 interface NotificationCenterProps {
   userRole: string;
@@ -738,7 +738,7 @@ const NotificationCenter: React.FC<NotificationCenterProps> = ({ userRole }) => 
             <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
               {unreadCount > 0 ? (
                 <Tooltip title="Mark all as read">
-                  <IconButton size="small" onClick={() => void markAllRead()} aria-label="Mark all as read">
+                  <IconButton size="small" onClick={() => markAllRead()} aria-label="Mark all as read">
                     <MarkEmailRead fontSize="small" />
                   </IconButton>
                 </Tooltip>
@@ -922,7 +922,7 @@ const NotificationCenter: React.FC<NotificationCenterProps> = ({ userRole }) => 
               Close
             </Button>
             {unreadCount > 0 ? (
-              <Button onClick={() => void markAllRead()} color="inherit">
+              <Button onClick={() => markAllRead()} color="inherit">
                 Mark all as read
               </Button>
             ) : null}
@@ -981,7 +981,7 @@ const NotificationCenter: React.FC<NotificationCenterProps> = ({ userRole }) => 
             })}
             {allPage < allTotalPages ? (
               <Box sx={{ display: 'flex', justifyContent: 'center', pt: 2 }}>
-                <Button onClick={() => void loadAllPage(allPage + 1)} disabled={allLoading}>
+                <Button onClick={() => loadAllPage(allPage + 1)} disabled={allLoading}>
                   Load more
                 </Button>
               </Box>

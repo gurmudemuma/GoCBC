@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'crypto';
 import { NextFunction, Request, Response } from 'express';
 import { DatabaseService } from './databaseService';
 import { logger } from '../utils/logger';
-import { isStrictWorkflowMode } from '../utils/runtimeProfile';
+import { isCbeBirrMockEnabled, isMobileBankingMockEnabled } from '../utils/runtimeProfile';
 
 export interface ServiceChargeInvoiceInput {
   serviceCode: string;
@@ -85,6 +85,17 @@ export function publicInvoice(invoice: any): any {
     : ['PUSH_SENT', 'PIN_REQUIRED'].includes(invoice.mock_attempt_status) &&
       mockPaymentExpiresAt !== null &&
       new Date(mockPaymentExpiresAt).getTime() > Date.now();
+  const mockMobileBankingExpiresAt = invoice.mock_mobile_banking_attempt_expires_at || null;
+  const mockMobileBankingStatus = invoice.mock_mobile_banking_attempt_status === 'PUSH_SENT' &&
+    mockMobileBankingExpiresAt !== null &&
+    new Date(mockMobileBankingExpiresAt).getTime() <= Date.now()
+    ? 'EXPIRED'
+    : invoice.mock_mobile_banking_attempt_status || null;
+  const mockMobileBankingInProgress = invoice.mock_mobile_banking_in_progress !== undefined
+    ? invoice.mock_mobile_banking_in_progress === true
+    : mockMobileBankingStatus === 'PUSH_SENT' &&
+      mockMobileBankingExpiresAt !== null &&
+      new Date(mockMobileBankingExpiresAt).getTime() > Date.now();
   return {
     invoiceId: invoice.invoice_id || invoice.invoiceId,
     serviceCode: invoice.service_code || invoice.serviceCode,
@@ -103,6 +114,11 @@ export function publicInvoice(invoice: any): any {
     mockPaymentExpiresAt,
     mockPaymentInProgress,
     mockPaymentPinAttempts: Number(invoice.mock_attempt_pin_attempts || 0),
+    mockMobileBankingAttemptId: invoice.mock_mobile_banking_attempt_id || null,
+    mockMobileBankingStatus,
+    mockMobileBankingPhone: invoice.mock_mobile_banking_phone_number_masked || null,
+    mockMobileBankingExpiresAt,
+    mockMobileBankingInProgress,
     receiptAvailable: Boolean(invoice.receipt_file_data || invoice.receipt_file_name),
     receiptFileName: invoice.receipt_file_name || null,
     receiptMimeType: invoice.receipt_mime_type || null,
@@ -184,7 +200,22 @@ export async function serviceChargeGateResult(inputRaw: ServiceChargeInvoiceInpu
        WHERE invoice_id = $1 ORDER BY created_at DESC LIMIT 1`,
       [invoice.invoice_id]
     );
-    return { required: true, paid: false, invoice: publicInvoice({ ...invoice, ...mockAttempt }) };
+    const mockMobileBankingAttempt = await db.get(
+      `SELECT attempt_id AS mock_mobile_banking_attempt_id,
+              CASE WHEN status = 'PUSH_SENT' AND expires_at <= CURRENT_TIMESTAMP THEN 'EXPIRED' ELSE status END
+                AS mock_mobile_banking_attempt_status,
+              phone_number_masked AS mock_mobile_banking_phone_number_masked,
+              expires_at AS mock_mobile_banking_attempt_expires_at,
+              (status = 'PUSH_SENT' AND expires_at > CURRENT_TIMESTAMP) AS mock_mobile_banking_in_progress
+       FROM service_charge_mobile_banking_attempts
+       WHERE invoice_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [invoice.invoice_id]
+    );
+    return {
+      required: true,
+      paid: false,
+      invoice: publicInvoice({ ...invoice, ...mockAttempt, ...mockMobileBankingAttempt }),
+    };
   } catch (error: any) {
     return {
       required: true,
@@ -229,7 +260,8 @@ export function requireServiceCharge(
         error: { code: error.code, message: error.message },
         data: {
           invoice: result.invoice || null,
-          mockCbeBirrEnabled: !isStrictWorkflowMode() && process.env.CBE_BIRR_MOCK_ENABLED !== 'false',
+          mockCbeBirrEnabled: isCbeBirrMockEnabled(),
+          mockMobileBankingEnabled: isMobileBankingMockEnabled(),
         },
         timestamp: new Date().toISOString(),
       });
@@ -267,13 +299,25 @@ export async function checkApplicationRegistrationCharge(input: {
             a.phone_number_masked AS mock_phone_number_masked, a.pin_attempts AS mock_attempt_pin_attempts,
             a.expires_at AS mock_attempt_expires_at,
             (a.status IN ('PUSH_SENT', 'PIN_REQUIRED')
-              AND a.expires_at > CURRENT_TIMESTAMP) AS mock_payment_in_progress
+              AND a.expires_at > CURRENT_TIMESTAMP) AS mock_payment_in_progress,
+            mobile.attempt_id AS mock_mobile_banking_attempt_id,
+            CASE WHEN mobile.status = 'PUSH_SENT' AND mobile.expires_at <= CURRENT_TIMESTAMP THEN 'EXPIRED' ELSE mobile.status END
+              AS mock_mobile_banking_attempt_status,
+            mobile.phone_number_masked AS mock_mobile_banking_phone_number_masked,
+            mobile.expires_at AS mock_mobile_banking_attempt_expires_at,
+            (mobile.status = 'PUSH_SENT' AND mobile.expires_at > CURRENT_TIMESTAMP)
+              AS mock_mobile_banking_in_progress
      FROM service_charge_invoices i JOIN service_charge_catalog c USING (service_code)
      LEFT JOIN LATERAL (
        SELECT attempt_id, status, phone_number_masked, pin_attempts, expires_at
        FROM service_charge_cbe_birr_attempts WHERE invoice_id = i.invoice_id
        ORDER BY created_at DESC LIMIT 1
      ) a ON TRUE
+     LEFT JOIN LATERAL (
+       SELECT attempt_id, status, phone_number_masked, expires_at
+       FROM service_charge_mobile_banking_attempts WHERE invoice_id = i.invoice_id
+       ORDER BY created_at DESC LIMIT 1
+     ) mobile ON TRUE
      WHERE i.service_code = $1 AND i.reference_id = $2
        AND LOWER(i.payer_email) = $3${invoiceIdClause}
      ORDER BY i.created_at DESC LIMIT 1`,
@@ -284,7 +328,8 @@ export async function checkApplicationRegistrationCharge(input: {
   // disabled. New applicants are only charged while the catalog is enabled.
   if (invoice) {
     const paid = invoice.status === 'PAID';
-    const paymentInProgress = invoice.mock_payment_in_progress === true;
+    const paymentInProgress = invoice.mock_payment_in_progress === true ||
+      invoice.mock_mobile_banking_in_progress === true;
     return {
       required: true,
       paid,

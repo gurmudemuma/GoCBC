@@ -22,7 +22,6 @@ import {
   LinearProgress,
   IconButton,
   Tooltip,
-  Button,
   Dialog,
   DialogTitle,
   DialogContent,
@@ -37,6 +36,7 @@ import {
   Stack,
   alpha,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import {
   Person,
   Security,
@@ -1429,10 +1429,12 @@ const AdminPortal: React.FC = () => {
                       variant="outlined"
                       startIcon={<Refresh />}
                       onClick={() => {
-                        loadSystemStats();
-                        loadOrganizationStats();
-                        loadRecentActivities();
-                        loadExpiringCertificates();
+                        return Promise.all([
+                          loadSystemStats(),
+                          loadOrganizationStats(),
+                          loadRecentActivities(),
+                          loadExpiringCertificates(),
+                        ]);
                       }}
                     >
                       Refresh All Data
@@ -1552,7 +1554,7 @@ const AdminPortal: React.FC = () => {
                   bgcolor: 'rgba(155, 48, 183, 0.15)'
                 } 
               }}
-              onClick={() => router.push('/portals/ecta')}
+              onClick={() => { void router.push('/portals/ecta'); }}
             >
               <CardContent>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
@@ -1599,7 +1601,7 @@ const AdminPortal: React.FC = () => {
                   bgcolor: 'rgba(255, 215, 0, 0.15)'
                 } 
               }}
-              onClick={() => router.push('/portals/ecx')}
+              onClick={() => { void router.push('/portals/ecx'); }}
             >
               <CardContent>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
@@ -1646,7 +1648,7 @@ const AdminPortal: React.FC = () => {
                   bgcolor: 'rgba(155, 48, 183, 0.15)'
                 } 
               }}
-              onClick={() => router.push('/portals/nbe')}
+              onClick={() => { void router.push('/portals/nbe'); }}
             >
               <CardContent>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
@@ -1693,7 +1695,7 @@ const AdminPortal: React.FC = () => {
                   bgcolor: 'rgba(255, 215, 0, 0.15)'
                 } 
               }}
-              onClick={() => router.push('/portals/banks')}
+              onClick={() => { void router.push('/portals/banks'); }}
             >
               <CardContent>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
@@ -1740,7 +1742,7 @@ const AdminPortal: React.FC = () => {
                   bgcolor: 'rgba(155, 48, 183, 0.15)'
                 } 
               }}
-              onClick={() => router.push('/portals/customs')}
+              onClick={() => { void router.push('/portals/customs'); }}
             >
               <CardContent>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
@@ -1787,7 +1789,7 @@ const AdminPortal: React.FC = () => {
                   bgcolor: 'rgba(255, 215, 0, 0.15)'
                 } 
               }}
-              onClick={() => router.push('/portals/shipping')}
+              onClick={() => { void router.push('/portals/shipping'); }}
             >
               <CardContent>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
@@ -1834,7 +1836,7 @@ const AdminPortal: React.FC = () => {
                   bgcolor: 'rgba(155, 48, 183, 0.15)'
                 } 
               }}
-              onClick={() => router.push('/portals/exporter')}
+              onClick={() => { void router.push('/portals/exporter'); }}
             >
               <CardContent>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>

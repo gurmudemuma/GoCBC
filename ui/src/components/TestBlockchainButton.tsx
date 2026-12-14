@@ -10,7 +10,8 @@
  */
 
 import React, { useState } from 'react';
-import { Button, Dialog, DialogTitle, DialogContent, DialogActions, Typography, Box, Alert } from '@mui/material';
+import { Dialog, DialogTitle, DialogContent, DialogActions, Typography, Box, Alert } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import { Science } from '@mui/icons-material';
 import { apiFetch } from '@/config/api.config';
 
@@ -79,7 +80,7 @@ export const TestBlockchainButton: React.FC = () => {
         startIcon={<Science />}
         onClick={() => {
           setOpen(true);
-          testBlockchainAccess();
+          return testBlockchainAccess();
         }}
         sx={{ ml: 2 }}
       >

@@ -14,7 +14,6 @@ import {
   TablePagination,
   Typography,
   Chip,
-  IconButton,
   Tooltip,
   TextField,
   MenuItem,
@@ -33,6 +32,7 @@ import {
   DialogContent,
   DialogActions,
 } from '@mui/material';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import {
   Refresh,
   Info,

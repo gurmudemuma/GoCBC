@@ -36,6 +36,7 @@ import { useRouter } from 'next/router';
 import api from '@/utils/api';
 import Head from 'next/head';
 import { validateBankAccount, validatePhoneNumber, validateTIN } from '@/utils/fieldValidation';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 
 const ResubmitApplicationPage: React.FC = () => {
   const { user, logout } = useAuth();
@@ -728,7 +729,7 @@ const ResubmitApplicationPage: React.FC = () => {
                           variant="contained"
                           size="large"
                           disabled={submitting}
-                          endIcon={submitting ? <CircularProgress size={20} /> : <Send />}
+                          startIcon={submitting ? <PendingClockIcon /> : <Send />}
                           sx={{
                             background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
                             '&:hover': {

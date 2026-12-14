@@ -288,6 +288,19 @@ func (c *CoffeeContract) SubmitCustomsDeclaration(ctx contractapi.TransactionCon
 	if err := json.Unmarshal(shipmentJSON, &shipment); err != nil {
 		return fmt.Errorf("failed to parse shipment %s: %v", shipmentID, err)
 	}
+	if shipment.ExporterID != "" && shipment.ExporterID != exporterID {
+		return fmt.Errorf("customs declaration exporter %s does not match shipment exporter %s", exporterID, shipment.ExporterID)
+	}
+	var linkedContract *SalesContract
+	if shipment.ContractID != "" {
+		linkedContract, err = c.ReadSalesContract(ctx, shipment.ContractID)
+		if err != nil {
+			return fmt.Errorf("failed to read linked sales contract %s: %w", shipment.ContractID, err)
+		}
+		if linkedContract.ExporterID != "" && linkedContract.ExporterID != shipment.ExporterID {
+			return fmt.Errorf("shipment exporter %s does not match linked contract exporter %s", shipment.ExporterID, linkedContract.ExporterID)
+		}
+	}
 	// Check shipment status - must have PERMIT_ISSUED from ECTA.
 	// F-7: CUSTOMS_REJECTED is also admissible — a shipment
 	// whose declaration was rejected is resubmitted with a
@@ -317,12 +330,18 @@ func (c *CoffeeContract) SubmitCustomsDeclaration(ctx contractapi.TransactionCon
 		return fmt.Errorf("SubmitCustomsDeclaration: %w", err)
 	}
 
-	eudrCompliant := false
+	eudrCompliant := shipment.EUDRCompliant
 	if eudrCompliantStr != "" {
-		eudrCompliant, err = strconv.ParseBool(eudrCompliantStr)
+		requestedEUDRCompliance, err := strconv.ParseBool(eudrCompliantStr)
 		if err != nil {
 			return fmt.Errorf("invalid EUDR compliant value: %v", err)
 		}
+		if requestedEUDRCompliance != shipment.EUDRCompliant {
+			return fmt.Errorf("customs declaration EUDR compliance must match shipment %s ledger state", shipmentID)
+		}
+	}
+	if linkedContract != nil && linkedContract.EUDRRequired && !shipment.EUDRCompliant {
+		return fmt.Errorf("customs declaration cannot be submitted: contract %s requires verified EUDR compliance for shipment %s", linkedContract.ContractID, shipmentID)
 	}
 
 	existingDecl, err := ctx.GetStub().GetState("DECL_" + declarationID)

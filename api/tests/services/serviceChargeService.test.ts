@@ -10,6 +10,7 @@ jest.mock("../../src/services/databaseService", () => {
 
 import {
   checkApplicationRegistrationCharge,
+  publicInvoice,
   requireServiceCharge,
   serviceChargeGateResult,
 } from "../../src/services/serviceChargeService";
@@ -91,6 +92,30 @@ describe("service charge enforcement", () => {
       required: true,
       paid: true,
     });
+  });
+
+  it("serializes mobile banking mock attempt state without exposing an unmasked phone", () => {
+    const invoice = publicInvoice({
+      invoice_id: "SC-MOBILE-MOCK",
+      service_code: "ECX_GRADING",
+      amount: "250",
+      currency: "ETB",
+      status: "PENDING_PAYMENT",
+      mock_mobile_banking_attempt_id: "MOBILE-MOCK-123",
+      mock_mobile_banking_attempt_status: "PUSH_SENT",
+      mock_mobile_banking_phone_number_masked: "+25191****78",
+      phone_number: "0912345678",
+      mock_mobile_banking_attempt_expires_at: new Date(Date.now() + 60_000),
+      mock_mobile_banking_in_progress: true,
+    });
+
+    expect(invoice).toMatchObject({
+      mockMobileBankingAttemptId: "MOBILE-MOCK-123",
+      mockMobileBankingStatus: "PUSH_SENT",
+      mockMobileBankingPhone: "+25191****78",
+      mockMobileBankingInProgress: true,
+    });
+    expect(JSON.stringify(invoice)).not.toContain("0912345678");
   });
 
   it("creates an invoice and blocks until it is paid when the fee is enabled", async () => {

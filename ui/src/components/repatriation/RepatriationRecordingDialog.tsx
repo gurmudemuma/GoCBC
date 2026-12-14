@@ -4,7 +4,6 @@ import {
   Autocomplete,
   Box,
   Button,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -16,6 +15,7 @@ import {
 } from '@mui/material';
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
 import { useNotification } from '@/hooks/useNotification';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 
 interface RepatriationRecord {
   repatriationId: string;
@@ -254,7 +254,7 @@ const RepatriationRecordingDialog: React.FC<Props> = ({ open, onClose, onSuccess
                     size="small"
                     disabled={syncingHistoryId !== null}
                     onClick={() => void handleSyncForexRequest(request)}
-                    startIcon={syncingHistoryId === request.id ? <CircularProgress size={14} /> : undefined}
+                    startIcon={syncingHistoryId === request.id ? <PendingClockIcon /> : undefined}
                   >
                     {syncingHistoryId === request.id ? 'Submitting…' : 'Submit as bank'}
                   </Button>
@@ -316,7 +316,7 @@ const RepatriationRecordingDialog: React.FC<Props> = ({ open, onClose, onSuccess
           variant="contained"
           onClick={handleSubmit}
           disabled={submitting || !selected || exchangeRate === null || (!Number(repatriatedAmount) && !Number(convertedAmount)) || Number(repatriatedAmount) > remainingRetention || Number(convertedAmount) > remainingConversion || !swiftReference.trim() || !bankCertificate.trim()}
-          startIcon={submitting ? <CircularProgress size={16} /> : undefined}
+          startIcon={submitting ? <PendingClockIcon /> : undefined}
         >
           {submitting ? 'Recording…' : 'Record on ledger'}
         </Button>

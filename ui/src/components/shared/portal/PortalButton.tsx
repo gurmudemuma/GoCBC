@@ -8,7 +8,7 @@
 //  - DangerButton    contained MUI error (reject / delete)
 //  - GhostButton     plain text button (Cancel / Close)
 // Loading/success dialog submits keep using the shared AnimatedButton
-// (it has spinner + success-check behaviour); its brandColor should be
+// (it has pending-clock + success-check behaviour); its brandColor should be
 // the portal brand.
 //
 // Loading behaviour (smoothness round, 2026-11-13) — identical for all
@@ -19,7 +19,7 @@
 //    loading state for the common case. A synchronous ref guard refuses
 //    a second click in the same tick (the API clients also dedupe
 //    in-flight mutations — belt and braces, Round 3 Area 2).
-//  - While pending: disabled, aria-busy, a spinner as startIcon and the
+//  - While pending: disabled, aria-busy, an animated clock as startIcon and the
 //    LABEL STAYS VISIBLE (the old AnimatedButton hid the label behind
 //    a centred spinner; the old hand-rolled sites each did something
 //    different). `loadingLabel` replaces the label, e.g. "Approving…".
@@ -31,7 +31,8 @@
 //    few seconds. Pair it with <LedgerProgress> inside the dialog for
 //    the full in-flight note.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { alpha, Button, ButtonProps, CircularProgress } from '@mui/material';
+import { alpha, Button, ButtonProps } from '@mui/material';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 import { getPortalBrand, PortalOrgKey } from './PortalBrand';
 import { useElapsedSeconds } from './LedgerProgress';
 
@@ -148,7 +149,7 @@ const PortalButtonBase = React.forwardRef<HTMLButtonElement, VariantProps>(({
       aria-label={pending && ledgerWrite ? `${typeof children === 'string' ? children : 'Working'} — ${LEDGER_HINT.toLowerCase()}` : undefined}
       title={pending && hint ? hint : title}
       startIcon={
-        pending ? <CircularProgress size={18} color="inherit" /> : startIcon
+        pending ? <PendingClockIcon /> : startIcon
       }
       sx={mergeSx(baseSx, sx)}
     >

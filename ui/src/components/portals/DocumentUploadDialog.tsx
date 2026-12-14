@@ -9,7 +9,6 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
-  Button,
   Box,
   Typography,
   Alert,
@@ -31,6 +30,7 @@ import {
   Checkbox,
   FormControlLabel,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import {
   CloudUpload,
   Description,

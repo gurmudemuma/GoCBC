@@ -10,7 +10,6 @@ import {
   CardContent,
   Alert,
   CircularProgress,
-  Button,
   Chip,
   Divider,
   Grid,
@@ -26,6 +25,7 @@ import {
   DialogContent,
   DialogActions,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import {
   ExpandMore,
   Link as LinkIcon,

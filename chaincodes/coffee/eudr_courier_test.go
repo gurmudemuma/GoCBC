@@ -176,6 +176,95 @@ func TestEUDRVerifyRejectAndReverifyRefused(t *testing.T) {
 	}
 }
 
+func TestEUDRVerificationUpdatesLinkedShipment(t *testing.T) {
+	tests := []struct {
+		name                string
+		exporterID          string
+		initiallyCompliant  string
+		verified            string
+		wantCompliant       bool
+		wantVerificationErr bool
+	}{
+		{name: "verified", exporterID: "EXP-EC-1", initiallyCompliant: "false", verified: "true", wantCompliant: true},
+		{name: "rejected", exporterID: "EXP-EC-1", initiallyCompliant: "true", verified: "false"},
+		{name: "exporter mismatch", exporterID: "EXP-OTHER", initiallyCompliant: "false", verified: "true", wantVerificationErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := newTestStub(t)
+			setTestCreator(t, stub, "ECTAMSP")
+
+			seedState(t, stub, "SHIPMENT_SHIP-EUDR-LINK",
+				`{"shipmentId":"SHIP-EUDR-LINK","exporterId":"`+tt.exporterID+`","status":"CREATED","eudrCompliant":`+tt.initiallyCompliant+`}`)
+
+			code, payload := invoke(t, stub, "SubmitEUDRDueDiligence", "DD-EUDR-LINK", "SHIP-EUDR-LINK", "EXP-EC-1",
+				eudrGeoJSON, "12.5", "Yirgacheffe Farm", "Yirgacheffe",
+				"true", "true", "2026-09-15", "DOCUMENTED", eudrDocsJSON)
+			if code != 200 {
+				t.Fatalf("submit: %d %s", code, payload)
+			}
+
+			code, payload = invokeFull(t, stub, "VerifyEUDRCompliance", "DD-EUDR-LINK", "ECTA Officer", tt.verified, "E2E verdict")
+			if tt.wantVerificationErr {
+				if code == 200 || !strings.Contains(payload, "exporter") {
+					t.Fatalf("verification: %d %s, want exporter mismatch error", code, payload)
+				}
+				if got := readStatus(t, stub, "ReadEUDRDueDiligence", "DD-EUDR-LINK"); got != EUDRStatusSubmitted {
+					t.Fatalf("record status after mismatch: %q, want %s", got, EUDRStatusSubmitted)
+				}
+			} else if code != 200 {
+				t.Fatalf("verify: %d %s", code, payload)
+			}
+
+			shipmentJSON, exists := stub.State["SHIPMENT_SHIP-EUDR-LINK"]
+			if !exists {
+				t.Fatal("linked shipment was removed")
+			}
+			var shipment CoffeeShipment
+			if err := json.Unmarshal(shipmentJSON, &shipment); err != nil {
+				t.Fatalf("unmarshal linked shipment: %v", err)
+			}
+			if shipment.EUDRCompliant != tt.wantCompliant {
+				t.Fatalf("shipment eudrCompliant = %t, want %t", shipment.EUDRCompliant, tt.wantCompliant)
+			}
+		})
+	}
+}
+
+func TestEUDRShipmentRequiresAllLinkedRecordsVerified(t *testing.T) {
+	stub := newTestStub(t)
+	setTestCreator(t, stub, "ECTAMSP")
+	seedState(t, stub, "SHIPMENT_SHIP-EUDR-MULTI",
+		`{"shipmentId":"SHIP-EUDR-MULTI","exporterId":"EXP-EC-1","status":"CREATED","eudrCompliant":false}`)
+
+	for _, id := range []string{"DD-EUDR-MULTI-1", "DD-EUDR-MULTI-2"} {
+		code, payload := invoke(t, stub, "SubmitEUDRDueDiligence", id, "SHIP-EUDR-MULTI", "EXP-EC-1",
+			eudrGeoJSON, "12.5", "Yirgacheffe Farm", "Yirgacheffe",
+			"true", "true", "2026-09-15", "DOCUMENTED", eudrDocsJSON)
+		if code != 200 {
+			t.Fatalf("submit %s: %d %s", id, code, payload)
+		}
+	}
+
+	for i, id := range []string{"DD-EUDR-MULTI-1", "DD-EUDR-MULTI-2"} {
+		code, payload := invoke(t, stub, "VerifyEUDRCompliance", id, "ECTA Officer", "true", "E2E verdict")
+		if code != 200 {
+			t.Fatalf("verify %s: %d %s", id, code, payload)
+		}
+		shipmentJSON := stub.State["SHIPMENT_SHIP-EUDR-MULTI"]
+		var shipment CoffeeShipment
+		if err := json.Unmarshal(shipmentJSON, &shipment); err != nil {
+			t.Fatalf("unmarshal linked shipment: %v", err)
+		}
+		wantCompliant := i == 1
+		if shipment.EUDRCompliant != wantCompliant {
+			t.Fatalf("after verifying %s, shipment eudrCompliant = %t, want %t",
+				id, shipment.EUDRCompliant, wantCompliant)
+		}
+	}
+}
+
 func TestEUDRErrors(t *testing.T) {
 	stub := newTestStub(t)
 	setTestCreator(t, stub, "ECTAMSP")

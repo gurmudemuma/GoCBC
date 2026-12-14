@@ -9,7 +9,6 @@ import {
   Statistic,
   Table,
   Tag,
-  Button,
   Space,
   Input,
   Select,
@@ -23,6 +22,7 @@ import {
   Timeline,
   Tooltip,
 } from 'antd';
+import { PendingClockAntButton as Button } from '@/components/common/PendingClockAntButton';
 import {
   MessageOutlined,
   ClockCircleOutlined,

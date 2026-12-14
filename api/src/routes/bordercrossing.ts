@@ -164,7 +164,7 @@ router.get('/status/:status', authMiddleware, async (req, res) => {
 
 // POST /api/v1/bordercrossing/initiate — Initiate border crossing
 router.post('/initiate', authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'),
+  requireRole('CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER'),
   [
     body('crossingId').notEmpty().withMessage('Crossing ID is required'),
     body('shipmentId').notEmpty().withMessage('Shipment ID is required'),
@@ -304,7 +304,7 @@ router.post('/initiate', authMiddleware,
 // ARRIVED clear to terminal CLEARED. Read the crossing back after the
 // submit and report its real status instead of hardcoding CLEARED.
 router.post('/:id/clear', authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'), async (req, res) => {
+  requireRole('CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER'), async (req, res) => {
   try {
     const { id } = req.params;
     const { clearanceOfficer, certificateNumber } = req.body;
@@ -366,7 +366,7 @@ router.post('/:id/clear', authMiddleware,
 
 // POST /api/v1/bordercrossing/:id/detain — Detain shipment
 router.post('/:id/detain', authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'),
+  requireRole('CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER'),
   [
     // The decision dialog marks the detention reason required, but the
     // route used to default an empty reason to 'Inspection required' —
@@ -436,7 +436,7 @@ router.post('/:id/detain', authMiddleware,
 // deliberately sends both blank (it collects neither), so empty
 // strings must still land — only a missing field is an error.
 router.post('/:id/clear-exit', authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'),
+  requireRole('CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER'),
   [
     body('customsOfficer').exists().withMessage('customsOfficer is required (clear-exit takes customsOfficer and clearanceRef)'),
     body('clearanceRef').exists().withMessage('clearanceRef is required (clear-exit takes customsOfficer and clearanceRef)'),
@@ -490,7 +490,7 @@ router.post('/:id/clear-exit', authMiddleware,
 
 // POST /api/v1/bordercrossing/:id/departure — Record departure
 router.post('/:id/departure', authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'), async (req, res) => {
+  requireRole('CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER'), async (req, res) => {
   try {
     const { id } = req.params;
     const { departureDate } = req.body;
@@ -538,7 +538,7 @@ router.post('/:id/departure', authMiddleware,
 
 // POST /api/v1/bordercrossing/:id/crossing — Record border crossing
 router.post('/:id/crossing', authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'), async (req, res) => {
+  requireRole('CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER'), async (req, res) => {
   try {
     const { id } = req.params;
     const {
@@ -594,7 +594,7 @@ router.post('/:id/crossing', authMiddleware,
 
 // POST /api/v1/bordercrossing/:id/location — Update location
 router.post('/:id/location', authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'), async (req, res) => {
+  requireRole('CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER'), async (req, res) => {
   try {
     const { id } = req.params;
     const { location, checkpoint } = req.body;
@@ -643,7 +643,7 @@ router.post('/:id/location', authMiddleware,
 
 // POST /api/v1/bordercrossing/:id/delay — Report delay
 router.post('/:id/delay', authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'), async (req, res) => {
+  requireRole('CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER'), async (req, res) => {
   try {
     const { id } = req.params;
     const { delayReason, delayDuration } = req.body;
@@ -692,7 +692,7 @@ router.post('/:id/delay', authMiddleware,
 
 // POST /api/v1/bordercrossing/:id/arrival — Record arrival
 router.post('/:id/arrival', authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'), async (req, res) => {
+  requireRole('CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER'), async (req, res) => {
   try {
     const { id } = req.params;
     const { arrivalDate, arrivalLocation } = req.body;
@@ -745,7 +745,7 @@ router.post('/:id/arrival', authMiddleware,
  */
 router.post('/:id/inspect',
   authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'),
+  requireRole('CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER'),
   [
     // The inspection dialog requires the inspector's name, but the route
     // used to pass an undefined inspector straight into the ledger note.
@@ -824,7 +824,7 @@ router.post('/:id/inspect',
  * Verify compliance
  */
 router.post('/:id/verify', authMiddleware,
-  requireRole('CUSTOMS', 'CUSTOMS_ADMIN'), async (req, res) => {
+  requireRole('CUSTOMS', 'CUSTOMS_ADMIN', 'CUSTOMS_APPROVER'), async (req, res) => {
   try {
     const { id } = req.params;
     const { complianceStatus, complianceNotes } = req.body;

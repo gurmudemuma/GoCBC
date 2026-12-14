@@ -2619,7 +2619,7 @@ const NBEPortal: React.FC = () => {
                           size="small"
                           ledgerWrite
                           disabled={!confirmedSettlementsLedgerReady}
-                          onClick={() => void openPaymentRepatriation(row)}
+                          onClick={() => openPaymentRepatriation(row)}
                         >
                           Record Payment Repatriation
                         </PrimaryButton>

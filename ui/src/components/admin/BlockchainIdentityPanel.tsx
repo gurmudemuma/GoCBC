@@ -17,7 +17,6 @@ import {
   DialogActions,
   Divider,
   Grid,
-  IconButton,
   Tooltip,
   List,
   ListItem,
@@ -25,6 +24,7 @@ import {
   ListItemIcon,
   TextField,
 } from '@mui/material';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import { AnimatedButton } from '@/components/modern';
 import {
   VpnKey,

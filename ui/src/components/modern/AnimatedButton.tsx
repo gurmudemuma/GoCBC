@@ -5,12 +5,12 @@ import React, { useRef, useState } from 'react';
 import {
   Button,
   ButtonProps,
-  CircularProgress,
   styled,
   alpha,
 } from '@mui/material';
 import { Check as CheckIcon } from '@mui/icons-material';
 import { useElapsedSeconds } from '@/components/shared/portal/LedgerProgress';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 
 interface AnimatedButtonProps extends Omit<ButtonProps, 'onClick'> {
   /**
@@ -303,20 +303,13 @@ export const AnimatedButton: React.FC<AnimatedButtonProps> = ({
       success={success}
       {...props}
     >
-      {/* Loading keeps the label visible (spinner inline, before the
-          text) — the old render hid the label behind a centred spinner,
+      {/* Loading keeps the label visible (pending clock inline, before the
+          text) — the old render hid the label behind a centred indicator,
           so every portal's buttons looked different while working. The
           success check still replaces the label, but only after the
           request has actually succeeded. */}
       <ButtonContent visible={!success}>
-        {loading && (
-          <CircularProgress
-            size={18}
-            sx={{
-              color: variant === 'contained' ? '#ffffff' : brandColor || 'primary.main',
-            }}
-          />
-        )}
+        {loading && <PendingClockIcon />}
         {loading && loadingLabel ? loadingLabel : children}
         {loading && elapsed >= 3 ? (
           <span style={{ opacity: 0.85 }}>· {elapsed}s</span>

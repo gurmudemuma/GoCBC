@@ -112,6 +112,50 @@ func (c *CoffeeContract) InitiateBorderCrossing(ctx contractapi.TransactionConte
 	if err := ValidateID(crossingID, "crossingID"); err != nil {
 		return fmt.Errorf("InitiateBorderCrossing: %w", err)
 	}
+	if err := ValidateID(shipmentID, "shipmentID"); err != nil {
+		return fmt.Errorf("InitiateBorderCrossing: %w", err)
+	}
+	if err := ValidateID(customsDeclaration, "customsDeclaration"); err != nil {
+		return fmt.Errorf("InitiateBorderCrossing: %w", err)
+	}
+
+	shipment, err := c.ReadShipment(ctx, shipmentID)
+	if err != nil {
+		return fmt.Errorf("InitiateBorderCrossing: %w", err)
+	}
+	if shipment.Status != "CUSTOMS_CLEARED" {
+		return fmt.Errorf("InitiateBorderCrossing: shipment %s must be CUSTOMS_CLEARED, current status: %s", shipmentID, shipment.Status)
+	}
+	if shipment.ContractID != "" && shipment.ContractID != contractID {
+		return fmt.Errorf("InitiateBorderCrossing: contract %s does not match shipment contract %s", contractID, shipment.ContractID)
+	}
+	if shipment.ExporterID != "" && shipment.ExporterID != exporterID {
+		return fmt.Errorf("InitiateBorderCrossing: exporter %s does not match shipment exporter %s", exporterID, shipment.ExporterID)
+	}
+
+	declarationJSON, err := ctx.GetStub().GetState("DECL_" + customsDeclaration)
+	if err != nil {
+		return fmt.Errorf("InitiateBorderCrossing: failed to read customs declaration: %w", err)
+	}
+	if declarationJSON == nil {
+		return fmt.Errorf("InitiateBorderCrossing: customs declaration %s does not exist", customsDeclaration)
+	}
+	var declaration CustomsDeclaration
+	if err := json.Unmarshal(declarationJSON, &declaration); err != nil {
+		return fmt.Errorf("InitiateBorderCrossing: failed to unmarshal customs declaration: %w", err)
+	}
+	if declaration.Status != "CLEARED" {
+		return fmt.Errorf("InitiateBorderCrossing: customs declaration %s must be CLEARED, current status: %s", customsDeclaration, declaration.Status)
+	}
+	if declaration.ShipmentID != shipmentID {
+		return fmt.Errorf("InitiateBorderCrossing: customs declaration %s belongs to shipment %s, not %s", customsDeclaration, declaration.ShipmentID, shipmentID)
+	}
+	if declaration.ContractID != "" && declaration.ContractID != contractID {
+		return fmt.Errorf("InitiateBorderCrossing: customs declaration contract %s does not match %s", declaration.ContractID, contractID)
+	}
+	if declaration.ExporterID != "" && declaration.ExporterID != exporterID {
+		return fmt.Errorf("InitiateBorderCrossing: customs declaration exporter %s does not match %s", declaration.ExporterID, exporterID)
+	}
 
 	// Parse numeric values
 	cargoWeight, err := parseFloat(cargoWeightStr)
@@ -709,7 +753,7 @@ func (c *CoffeeContract) RecordBorderInspection(ctx contractapi.TransactionConte
 	// Record inspection details
 	inspectionNote := fmt.Sprintf("INSPECTION by %s on %s | Seal: %s | Condition: %s | Docs: %s | Findings: %s | Passed: %s",
 		inspectorName, inspectionDate, sealIntact, physicalCondition, documentationComplete, findings, passed)
-	
+
 	crossing.ComplianceNotes = inspectionNote
 	if passed == "true" {
 		crossing.ComplianceStatus = "COMPLIANT"
@@ -719,7 +763,7 @@ func (c *CoffeeContract) RecordBorderInspection(ctx contractapi.TransactionConte
 		crossing.Status = "INSPECTION_FAILED"
 		crossing.IssuesEncountered = append(crossing.IssuesEncountered, findings)
 	}
-	
+
 	crossing.LastUpdatedBy = clientID
 	crossing.LastUpdatedByMSP = mspID
 	crossing.UpdatedAt = ledgerNow

@@ -11,7 +11,6 @@ import {
   LinearProgress,
   Chip,
   Avatar,
-  IconButton,
   Tooltip,
   Paper,
   Table,
@@ -23,6 +22,7 @@ import {
   alpha,
   useTheme,
 } from '@mui/material';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import {
   TrendingUp,
   TrendingDown,

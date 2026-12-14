@@ -34,6 +34,7 @@ Beyond the core export–LC–shipment–payment path (`docs/workflows.md`), the
 - Prefix: `/service-charges`
 - Fee catalog, invoices, reconciliation (often bank/exporter facing)
 - CBE Birr USSD push simulation is enabled by default outside production (`CBE_BIRR_MOCK_ENABLED=false` disables it). It follows push → accept/decline → simulated PIN verification → payment submission → staff reconciliation. The mock never requests/stores an actual PIN, connects to CBE Birr, or marks an invoice paid automatically.
+- Mobile banking is a separate phone-prompt simulation enabled outside strict production mode. Confirmed mock payments are submitted for staff reconciliation; the flow does not connect to a bank or move money.
 
 ## SWIFT
 
@@ -54,6 +55,23 @@ Beyond the core export–LC–shipment–payment path (`docs/workflows.md`), the
 
 - `/monitoring`, `/cache`, `/blockchain-sync`, `/audit`, `/analytics`, `/stats`
 - Restricted to admin or org-specific roles per `docs/portals-and-roles.md`
+
+## Canonical E2E coverage
+
+`test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh` exercises:
+
+- ECX lot intake → grading → contract assignment → release, then links the released lot to the E2E shipment.
+- EUDR evidence submission and ECTA verification.
+- Phytosanitary certificate request → inspection → issuance.
+- Customs border crossing from inspection through final clearance.
+- Courier dispatch → tracking update → buyer receipt.
+- A uniquely named insurance policy through registration, read, and a test claim.
+- Read-only market, warehouse, land-transport, permit, and compliance endpoints.
+
+These are local ledger/database workflow checks, not proof of live bank,
+SWIFT, courier, or government-service connectivity. The suite does not attempt
+to cover every route, permission combination, or alternate business branch;
+remaining route-specific and admin/operations checks should be run separately.
 
 ## Deprecated / removed routes
 

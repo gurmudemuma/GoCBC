@@ -16,8 +16,9 @@ import (
 // verified (or rejected) by ECTA.
 //
 // NOTE: this is NOT QueryEUDRCompliantShipments (main.go), which reads
-// the eudrCompliant flag on shipments. These are standalone due
-// diligence records keyed EUDR_<dueDiligenceID>.
+// the eudrCompliant flag on shipments. These are due diligence records
+// keyed EUDR_<dueDiligenceID>; verification also updates an existing
+// linked shipment in the same Fabric transaction.
 //
 // JSON tags: camelCase throughout, EXCEPT the ID field, which is
 // `dueDiligenceID` (capital ID) because api/src/routes/eudr.ts
@@ -307,16 +308,62 @@ func (c *CoffeeContract) VerifyEUDRCompliance(ctx contractapi.TransactionContext
 		return fmt.Errorf("VerifyEUDRCompliance: only SUBMITTED records can be verified, current status: %s", record.Status)
 	}
 
+	shipmentKey := "SHIPMENT_" + record.ShipmentID
+	shipmentJSON, err := ctx.GetStub().GetState(shipmentKey)
+	if err != nil {
+		return fmt.Errorf("VerifyEUDRCompliance: failed to read linked shipment: %w", err)
+	}
+	if shipmentJSON == nil {
+		shipmentKey = record.ShipmentID
+		shipmentJSON, err = ctx.GetStub().GetState(shipmentKey)
+		if err != nil {
+			return fmt.Errorf("VerifyEUDRCompliance: failed to read linked shipment: %w", err)
+		}
+	}
+	var linkedShipment *CoffeeShipment
+	if shipmentJSON != nil {
+		var shipment CoffeeShipment
+		if err := json.Unmarshal(shipmentJSON, &shipment); err != nil {
+			return fmt.Errorf("VerifyEUDRCompliance: failed to unmarshal linked shipment: %w", err)
+		}
+		if shipment.ShipmentID != "" && shipment.ShipmentID != record.ShipmentID {
+			return fmt.Errorf("VerifyEUDRCompliance: linked shipment ID %s does not match record shipment %s", shipment.ShipmentID, record.ShipmentID)
+		}
+		if shipment.ExporterID != "" && shipment.ExporterID != record.ExporterID {
+			return fmt.Errorf("VerifyEUDRCompliance: linked shipment exporter %s does not match record exporter %s", shipment.ExporterID, record.ExporterID)
+		}
+		linkedShipment = &shipment
+	}
+
 	ledgerNow, err := ledgerTransactionTime(ctx)
 	if err != nil {
 		return fmt.Errorf("VerifyEUDRCompliance: failed to read Fabric transaction timestamp: %w", err)
 	}
 
 	previousStatus := record.Status
+	previousShipmentCompliance := false
+	shipmentCompliant := verified
+	if linkedShipment != nil && verified {
+		records, err := c.queryEUDRRecordsByRange(ctx, "EUDR_", "EUDR_~", record.ShipmentID)
+		if err != nil {
+			return fmt.Errorf("VerifyEUDRCompliance: failed to load shipment due diligence records: %w", err)
+		}
+		for _, existingRecord := range records {
+			if existingRecord.DueDiligenceID != dueDiligenceID && existingRecord.Status != EUDRStatusVerified {
+				shipmentCompliant = false
+				break
+			}
+		}
+	}
 	if verified {
 		record.Status = EUDRStatusVerified
 	} else {
 		record.Status = EUDRStatusRejected
+	}
+	if linkedShipment != nil {
+		previousShipmentCompliance = linkedShipment.EUDRCompliant
+		linkedShipment.EUDRCompliant = shipmentCompliant
+		linkedShipment.UpdatedAt = ledgerNow
 	}
 	record.Verified = verified
 	record.VerifiedBy = verifiedBy
@@ -331,10 +378,27 @@ func (c *CoffeeContract) VerifyEUDRCompliance(ctx contractapi.TransactionContext
 	if err := ctx.GetStub().PutState("EUDR_"+dueDiligenceID, recordJSON); err != nil {
 		return fmt.Errorf("VerifyEUDRCompliance: failed to put state: %w", err)
 	}
+	if linkedShipment != nil {
+		shipmentJSON, err = json.Marshal(linkedShipment)
+		if err != nil {
+			return fmt.Errorf("VerifyEUDRCompliance: failed to marshal linked shipment: %w", err)
+		}
+		if err := ctx.GetStub().PutState(shipmentKey, shipmentJSON); err != nil {
+			return fmt.Errorf("VerifyEUDRCompliance: failed to update linked shipment: %w", err)
+		}
+	}
 
 	changes := []FieldChange{
 		{FieldName: "status", OldValue: previousStatus, NewValue: record.Status, DataType: "string"},
 		{FieldName: "verifiedBy", OldValue: "", NewValue: verifiedBy, DataType: "string"},
+	}
+	if linkedShipment != nil {
+		changes = append(changes, FieldChange{
+			FieldName: "shipment.eudrCompliant",
+			OldValue:  fmt.Sprintf("%t", previousShipmentCompliance),
+			NewValue:  fmt.Sprintf("%t", shipmentCompliant),
+			DataType:  "boolean",
+		})
 	}
 	compliance := ComplianceMetadata{
 		ECTACompliance: true,

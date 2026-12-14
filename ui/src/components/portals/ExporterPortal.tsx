@@ -8,9 +8,7 @@ import {
   Card,
   CardContent,
   Typography,
-  Button,
   Chip,
-  IconButton,
   Tooltip,
   Alert,
   TextField,
@@ -35,11 +33,16 @@ import {
   Paper,
   Stack,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import { createOrganizationTheme } from '@/theme/organizationThemes';
 import BankSelect from '@/components/common/BankSelect';
 import PhoneInput from '@/components/common/PhoneInput';
 import { bankAccountHelperText, validateBankAccount, validateBIC, validatePhoneNumber } from '@/utils/fieldValidation';
 import { ALL_BANKS } from '@/utils/banks';
+import { getPaymentStatusIcon } from '@/utils/paymentStatusIcon';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
+import ServiceChargePaymentMethodSelector from '@/components/common/ServiceChargePaymentMethodSelector';
 // DocumentUploadDialog removed - using simple file input instead
 // Commented out until @mui/lab is installed
 // import {
@@ -160,11 +163,15 @@ interface ServiceChargeInvoiceDetails {
   bankAccount?: string | null;
   bankBranch?: string | null;
   paymentInstructions?: string | null;
-  paymentMethod?: 'BANK_TRANSFER' | 'CBE_BIRR_USSD' | null;
+  paymentMethod?: 'BANK_TRANSFER' | 'CBE_BIRR_USSD' | 'MOBILE_BANKING_MOCK' | null;
   mockPaymentAttemptId?: string | null;
   mockPaymentStatus?: string | null;
   mockPaymentPhone?: string | null;
   mockPaymentInProgress?: boolean;
+  mockMobileBankingAttemptId?: string | null;
+  mockMobileBankingStatus?: string | null;
+  mockMobileBankingPhone?: string | null;
+  mockMobileBankingInProgress?: boolean;
 }
 
 interface ExportContract {
@@ -669,7 +676,7 @@ const ExporterPortal: React.FC = () => {
   const [customsDocuments, setCustomsDocuments] = useState<any[]>([]);
   const [draftContractId, setDraftContractId] = useState('');
   const [serviceChargeInvoice, setServiceChargeInvoice] = useState<ServiceChargeInvoiceDetails | null>(null);
-  const [serviceChargePaymentMethod, setServiceChargePaymentMethod] = useState<'BANK_TRANSFER' | 'CBE_BIRR_USSD'>('BANK_TRANSFER');
+  const [serviceChargePaymentMethod, setServiceChargePaymentMethod] = useState<'BANK_TRANSFER' | 'CBE_BIRR_USSD' | 'MOBILE_BANKING_MOCK'>('BANK_TRANSFER');
   const [serviceChargePaymentReference, setServiceChargePaymentReference] = useState('');
   const [serviceChargePaymentDate, setServiceChargePaymentDate] = useState('');
   const [serviceChargeReceipt, setServiceChargeReceipt] = useState<File | null>(null);
@@ -677,7 +684,9 @@ const ExporterPortal: React.FC = () => {
   const [serviceChargePaymentMessage, setServiceChargePaymentMessage] = useState('');
   const [isSubmittingServiceChargePayment, setIsSubmittingServiceChargePayment] = useState(false);
   const [serviceChargeMockCbeBirrEnabled, setServiceChargeMockCbeBirrEnabled] = useState(false);
+  const [serviceChargeMockMobileBankingEnabled, setServiceChargeMockMobileBankingEnabled] = useState(false);
   const [serviceChargeMockPhone, setServiceChargeMockPhone] = useState('');
+  const [serviceChargeMobileBankingPhone, setServiceChargeMobileBankingPhone] = useState('');
   // LEG 1 (F3): the buyerID captured when edit mode opened, so an edit
   // never re-derives (and changes) the buyer identity from the company
   // name field.
@@ -2035,11 +2044,12 @@ const ExporterPortal: React.FC = () => {
             );
             const invoice = invoiceResponse.data.data as ServiceChargeInvoiceDetails;
             setServiceChargeInvoice(invoice);
-            setServiceChargePaymentMethod(invoice.paymentMethod || (invoice.mockPaymentInProgress ? 'CBE_BIRR_USSD' : 'BANK_TRANSFER'));
+            setServiceChargePaymentMethod(invoice.paymentMethod || (invoice.mockMobileBankingInProgress ? 'MOBILE_BANKING_MOCK' : invoice.mockPaymentInProgress ? 'CBE_BIRR_USSD' : 'BANK_TRANSFER'));
             if (!['PAID', 'PAYMENT_SUBMITTED'].includes(invoice.status)) return;
           } else {
             const catalogResponse = await api.get('/service-charges/catalog?portal=ECTA');
             setServiceChargeMockCbeBirrEnabled(catalogResponse.data?.mockCbeBirrEnabled === true);
+            setServiceChargeMockMobileBankingEnabled(catalogResponse.data?.mockMobileBankingEnabled === true);
             const registrationFee = (catalogResponse.data?.data || []).find(
               (item: any) => item.serviceCode === 'ECTA_SALES_CONTRACT_REGISTRATION'
             );
@@ -2051,7 +2061,7 @@ const ExporterPortal: React.FC = () => {
               const invoice = invoiceResponse.data.data as ServiceChargeInvoiceDetails;
               if (!['PAID', 'PAYMENT_SUBMITTED'].includes(invoice.status)) {
                 setServiceChargeInvoice(invoice);
-                setServiceChargePaymentMethod(invoice.paymentMethod || (invoice.mockPaymentInProgress ? 'CBE_BIRR_USSD' : 'BANK_TRANSFER'));
+                setServiceChargePaymentMethod(invoice.paymentMethod || (invoice.mockMobileBankingInProgress ? 'MOBILE_BANKING_MOCK' : invoice.mockPaymentInProgress ? 'CBE_BIRR_USSD' : 'BANK_TRANSFER'));
                 setServiceChargePaymentReference(invoice.paymentReference || '');
                 setServiceChargePaymentDate(invoice.paymentDate || '');
                 setServiceChargeReceipt(null);
@@ -2106,7 +2116,7 @@ const ExporterPortal: React.FC = () => {
       ) {
         const invoice = result.data.invoice as ServiceChargeInvoiceDetails;
         setServiceChargeInvoice(invoice);
-        setServiceChargePaymentMethod(invoice.paymentMethod || (invoice.mockPaymentInProgress ? 'CBE_BIRR_USSD' : 'BANK_TRANSFER'));
+        setServiceChargePaymentMethod(invoice.paymentMethod || (invoice.mockMobileBankingInProgress ? 'MOBILE_BANKING_MOCK' : invoice.mockPaymentInProgress ? 'CBE_BIRR_USSD' : 'BANK_TRANSFER'));
         setServiceChargePaymentReference(invoice.paymentReference || '');
         setServiceChargePaymentDate(invoice.paymentDate || '');
         setServiceChargeReceipt(null);
@@ -2275,6 +2285,53 @@ const ExporterPortal: React.FC = () => {
       }
     } catch (error: any) {
       setServiceChargePaymentError(error.response?.data?.error?.message || error.message || 'Could not complete the simulated CBE Birr prompt.');
+    } finally {
+      setIsSubmittingServiceChargePayment(false);
+    }
+  };
+
+  const startContractMockMobileBankingPrompt = async () => {
+    if (!serviceChargeInvoice) return;
+    if (!serviceChargeMobileBankingPhone.trim()) {
+      setServiceChargePaymentError('Enter an Ethiopian mobile number to simulate the mobile banking prompt.');
+      return;
+    }
+    setIsSubmittingServiceChargePayment(true);
+    setServiceChargePaymentError('');
+    setServiceChargePaymentMessage('');
+    try {
+      const response = await api.post(
+        `/service-charges/invoices/${encodeURIComponent(serviceChargeInvoice.invoiceId)}/mobile-banking/mock-push`,
+        { phoneNumber: serviceChargeMobileBankingPhone },
+      );
+      const refreshed = await api.get(`/service-charges/invoices/${encodeURIComponent(serviceChargeInvoice.invoiceId)}`);
+      setServiceChargeInvoice(refreshed.data.data);
+      setServiceChargePaymentMethod('MOBILE_BANKING_MOCK');
+      setServiceChargePaymentMessage(`Mock mobile banking prompt sent to ${response.data.data.phoneNumber}. Confirm or decline it below.`);
+    } catch (error: any) {
+      setServiceChargePaymentError(error.response?.data?.error?.message || error.message || 'Could not start the simulated mobile banking prompt.');
+    } finally {
+      setIsSubmittingServiceChargePayment(false);
+    }
+  };
+
+  const completeContractMockMobileBankingPrompt = async (outcome: 'ACCEPTED' | 'DECLINED') => {
+    if (!serviceChargeInvoice?.mockMobileBankingAttemptId) return;
+    setIsSubmittingServiceChargePayment(true);
+    setServiceChargePaymentError('');
+    setServiceChargePaymentMessage('');
+    try {
+      const response = await api.post(
+        `/service-charges/invoices/${encodeURIComponent(serviceChargeInvoice.invoiceId)}/mobile-banking/mock-confirm`,
+        { attemptId: serviceChargeInvoice.mockMobileBankingAttemptId, outcome },
+      );
+      const refreshed = await api.get(`/service-charges/invoices/${encodeURIComponent(serviceChargeInvoice.invoiceId)}`);
+      setServiceChargeInvoice(refreshed.data.data);
+      setServiceChargePaymentMessage(outcome === 'ACCEPTED'
+        ? `Mock mobile banking payment ${response.data.data.paymentReference} submitted for staff verification. It is not paid until ECTA approves it.`
+        : 'The simulated mobile banking request was declined; the invoice is still awaiting payment.');
+    } catch (error: any) {
+      setServiceChargePaymentError(error.response?.data?.error?.message || error.message || 'Could not complete the simulated mobile banking prompt.');
     } finally {
       setIsSubmittingServiceChargePayment(false);
     }
@@ -3984,7 +4041,7 @@ const ExporterPortal: React.FC = () => {
                   size="small"
                   color="warning"
                   disabled={loadingContractEditId === params.row.contractId}
-                  onClick={() => void openContractForEdit(params.row)}
+                  onClick={() => openContractForEdit(params.row)}
                 >
                   <Edit />
                 </IconButton>
@@ -4173,7 +4230,7 @@ const ExporterPortal: React.FC = () => {
                   size="small"
                   color="primary"
                   onClick={() => {
-                    openShippingBooking(shipment);
+                    return openShippingBooking(shipment);
                   }}
                 >
                   <LocalShipping />
@@ -4210,7 +4267,7 @@ const ExporterPortal: React.FC = () => {
                   size="small"
                   color="success"
                   onClick={() => {
-                    openPaymentSettlement(shipment);
+                    return openPaymentSettlement(shipment);
                   }}
                 >
                   <AttachMoney />
@@ -6771,13 +6828,21 @@ const ExporterPortal: React.FC = () => {
           {serviceChargePaymentMessage && <Alert severity="success">{serviceChargePaymentMessage}</Alert>}
           {serviceChargeInvoice.status === 'PAYMENT_SUBMITTED' && (
             <Alert severity="info">
-              {serviceChargeInvoice.paymentMethod === 'CBE_BIRR_USSD' ? 'Simulated CBE Birr payment' : 'Transfer reference'} {serviceChargeInvoice.paymentReference || 'submitted'} is awaiting ECTA verification. You can return to the contract form and click Register Contract now; ECTA will review the payment separately.
+              {serviceChargeInvoice.paymentMethod === 'CBE_BIRR_USSD' ? 'Simulated CBE Birr payment' : serviceChargeInvoice.paymentMethod === 'MOBILE_BANKING_MOCK' ? 'Mock mobile banking payment' : 'Transfer reference'} {serviceChargeInvoice.paymentReference || 'submitted'} is awaiting ECTA verification. You can return to the contract form and click Register Contract now; ECTA will review the payment separately.
             </Alert>
           )}
           <Box>
-            <Typography variant="subtitle1" fontWeight={700}>
-              {serviceChargeInvoice.title || serviceChargeInvoice.serviceCode}
-            </Typography>
+            <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} gap={1}>
+              <Typography variant="subtitle1" fontWeight={700}>
+                {serviceChargeInvoice.title || serviceChargeInvoice.serviceCode}
+              </Typography>
+              <Chip
+                size="small"
+                label={serviceChargeInvoice.status.replaceAll('_', ' ')}
+                color={serviceChargeInvoice.status === 'PAID' ? 'success' : serviceChargeInvoice.status === 'REJECTED' ? 'error' : 'warning'}
+                icon={getPaymentStatusIcon(serviceChargeInvoice.status)}
+              />
+            </Stack>
             <Typography variant="body2" color="text.secondary">
               Invoice {serviceChargeInvoice.invoiceId} · Contract {serviceChargeInvoice.referenceId}
             </Typography>
@@ -6791,13 +6856,12 @@ const ExporterPortal: React.FC = () => {
           {['PENDING_PAYMENT', 'REJECTED'].includes(serviceChargeInvoice.status) && (
             <Box>
               <Typography variant="subtitle2" fontWeight={700}>Choose a payment method</Typography>
-              <RadioGroup
+              <ServiceChargePaymentMethodSelector
                 value={serviceChargePaymentMethod}
-                onChange={(event) => setServiceChargePaymentMethod(event.target.value as 'BANK_TRANSFER' | 'CBE_BIRR_USSD')}
-              >
-                <FormControlLabel value="BANK_TRANSFER" control={<Radio />} label="Bank transfer" />
-                {serviceChargeMockCbeBirrEnabled && <FormControlLabel value="CBE_BIRR_USSD" control={<Radio />} label="CBE Birr USSD (simulation only)" />}
-              </RadioGroup>
+                onChange={setServiceChargePaymentMethod}
+                cbeBirrEnabled={serviceChargeMockCbeBirrEnabled}
+                mobileBankingEnabled={serviceChargeMockMobileBankingEnabled}
+              />
             </Box>
           )}
           {serviceChargePaymentMethod === 'BANK_TRANSFER' &&
@@ -6870,13 +6934,13 @@ const ExporterPortal: React.FC = () => {
                     </Alert>
                     {serviceChargeInvoice.mockPaymentStatus === 'PUSH_SENT' ? (
                       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                        <Button variant="contained" disabled={isSubmittingServiceChargePayment} onClick={() => void completeContractMockCbeBirrPush('ACCEPTED')}>Accept USSD request</Button>
-                        <Button variant="outlined" disabled={isSubmittingServiceChargePayment} onClick={() => void completeContractMockCbeBirrPush('DECLINED')}>Decline request</Button>
+                        <Button variant="contained" disabled={isSubmittingServiceChargePayment} onClick={() => completeContractMockCbeBirrPush('ACCEPTED')}>Accept USSD request</Button>
+                        <Button variant="outlined" disabled={isSubmittingServiceChargePayment} onClick={() => completeContractMockCbeBirrPush('DECLINED')}>Decline request</Button>
                       </Stack>
                     ) : (
                       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                        <Button variant="outlined" disabled={isSubmittingServiceChargePayment} onClick={() => void completeContractMockCbeBirrPush('PIN_FAILED')}>Simulate incorrect PIN</Button>
-                        <Button variant="contained" disabled={isSubmittingServiceChargePayment} onClick={() => void completeContractMockCbeBirrPush('PIN_SUCCESS')}>Simulate PIN verification</Button>
+                        <Button variant="outlined" disabled={isSubmittingServiceChargePayment} onClick={() => completeContractMockCbeBirrPush('PIN_FAILED')}>Simulate incorrect PIN</Button>
+                        <Button variant="contained" disabled={isSubmittingServiceChargePayment} onClick={() => completeContractMockCbeBirrPush('PIN_SUCCESS')}>Simulate PIN verification</Button>
                       </Stack>
                     )}
                   </Stack>
@@ -6889,13 +6953,73 @@ const ExporterPortal: React.FC = () => {
                       value={serviceChargeMockPhone}
                       onChange={(event) => setServiceChargeMockPhone(event.target.value)}
                     />
-                    <Button variant="outlined" disabled={isSubmittingServiceChargePayment} onClick={() => void startContractMockCbeBirrPush()}>
-                      {isSubmittingServiceChargePayment ? 'Sending mock prompt…' : 'Send mock USSD prompt'}
+                    <Button
+                      variant="outlined"
+                      disabled={isSubmittingServiceChargePayment}
+                      startIcon={isSubmittingServiceChargePayment ? <PendingClockIcon /> : undefined}
+                      onClick={() => startContractMockCbeBirrPush()}
+                    >
+                      Send mock USSD prompt
                     </Button>
                   </Stack>
                 )}
                 {serviceChargeInvoice.mockPaymentStatus === 'EXPIRED' && <Alert severity="warning" sx={{ mt: 1 }}>The previous simulated USSD prompt expired. You can request another one.</Alert>}
                 {serviceChargeInvoice.mockPaymentStatus === 'DECLINED' && <Alert severity="warning" sx={{ mt: 1 }}>The previous simulated USSD request was declined. You can request another one.</Alert>}
+              </Box>
+            )}
+          {serviceChargeMockMobileBankingEnabled &&
+            serviceChargePaymentMethod === 'MOBILE_BANKING_MOCK' &&
+            ['PENDING_PAYMENT', 'REJECTED'].includes(serviceChargeInvoice.status) && (
+              <Box sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.5 }}>
+                <Typography variant="subtitle2" fontWeight={700}>Mobile banking (mock)</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                  This simulation does not connect to a bank or move money. Confirmed mock payments still require ECTA staff verification.
+                </Typography>
+                {serviceChargeInvoice.mockMobileBankingAttemptId && serviceChargeInvoice.mockMobileBankingStatus === 'PUSH_SENT' ? (
+                  <Stack spacing={1}>
+                    <Alert severity="info">
+                      Mock prompt sent to {serviceChargeInvoice.mockMobileBankingPhone || 'your phone'}. Choose a simulated response below.
+                    </Alert>
+                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                      <Button
+                        variant="outlined"
+                        disabled={isSubmittingServiceChargePayment}
+                        onClick={() => completeContractMockMobileBankingPrompt('DECLINED')}
+                      >
+                        Decline request
+                      </Button>
+                      <Button
+                        variant="contained"
+                        disabled={isSubmittingServiceChargePayment}
+                        onClick={() => completeContractMockMobileBankingPrompt('ACCEPTED')}
+                      >
+                        Confirm mock payment
+                      </Button>
+                    </Stack>
+                  </Stack>
+                ) : (
+                  <Stack spacing={1}>
+                    {serviceChargeInvoice.mockMobileBankingStatus === 'EXPIRED' && <Alert severity="warning">The previous mobile banking prompt expired. You can request another one.</Alert>}
+                    {serviceChargeInvoice.mockMobileBankingStatus === 'DECLINED' && <Alert severity="warning">The previous mobile banking request was declined. You can request another one.</Alert>}
+                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                      <TextField
+                        size="small"
+                        label="Ethiopian mobile number"
+                        placeholder="09XXXXXXXX"
+                        value={serviceChargeMobileBankingPhone}
+                        onChange={(event) => setServiceChargeMobileBankingPhone(event.target.value)}
+                        disabled={isSubmittingServiceChargePayment}
+                      />
+                      <Button
+                        variant="outlined"
+                        disabled={isSubmittingServiceChargePayment}
+                        onClick={() => startContractMockMobileBankingPrompt()}
+                      >
+                        Send mock mobile banking prompt
+                      </Button>
+                    </Stack>
+                  </Stack>
+                )}
               </Box>
             )}
         </Stack>

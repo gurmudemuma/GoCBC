@@ -11,7 +11,6 @@ import {
   Card,
   CardContent,
   Typography,
-  Button,
   Dialog,
   DialogTitle,
   DialogContent,
@@ -29,8 +28,9 @@ import {
   Paper,
   CircularProgress,
   Tooltip,
-  IconButton,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import {
   CheckCircle,
   RadioButtonUnchecked,

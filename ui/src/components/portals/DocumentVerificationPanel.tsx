@@ -10,7 +10,6 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
-  Button,
   Box,
   Typography,
   Grid,
@@ -32,6 +31,7 @@ import {
   LinearProgress,
   CircularProgress,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import {
   CheckCircle,
   Cancel,

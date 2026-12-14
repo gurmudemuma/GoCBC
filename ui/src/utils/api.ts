@@ -78,6 +78,7 @@ class CECBSApi {
           notifyServiceChargeRequired({
             invoice: error.response.data.data.invoice,
             mockCbeBirrEnabled: error.response.data.data.mockCbeBirrEnabled === true,
+            mockMobileBankingEnabled: error.response.data.data.mockMobileBankingEnabled === true,
           });
         }
         

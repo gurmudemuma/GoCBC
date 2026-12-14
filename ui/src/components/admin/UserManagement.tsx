@@ -8,7 +8,6 @@ import {
   Card,
   CardContent,
   Typography,
-  Button,
   TextField,
   FormControl,
   InputLabel,
@@ -23,12 +22,14 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
-  IconButton,
   Tooltip,
   Divider,
   Tabs,
   Tab,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 import {
   Add,
   Search,
@@ -1349,7 +1350,7 @@ const UserManagement: React.FC = () => {
             <Button 
               type="submit" 
               variant="contained"
-              startIcon={<Save />}
+              startIcon={loading ? <PendingClockIcon /> : <Save />}
             >
               Create User
             </Button>
@@ -1479,7 +1480,7 @@ const UserManagement: React.FC = () => {
             <Button 
               type="submit" 
               variant="contained"
-              startIcon={<Save />}
+              startIcon={loading ? <PendingClockIcon /> : <Save />}
             >
               Save Changes
             </Button>
@@ -1780,10 +1781,10 @@ const UserManagement: React.FC = () => {
             onClick={handleResetPassword}
             variant="contained"
             color="secondary"
-            startIcon={<Lock />}
+            startIcon={resettingPassword ? <PendingClockIcon /> : <Lock />}
             disabled={resettingPassword}
           >
-            {resettingPassword ? <CircularProgress size={20} /> : 'Reset Password'}
+            Reset Password
           </Button>
         </DialogActions>
       </Dialog>

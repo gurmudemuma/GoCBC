@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { Button, IconButton, Tooltip, CircularProgress } from '@mui/material';
+import { Button, Tooltip } from '@mui/material';
 import { Download, FileDownload } from '@mui/icons-material';
 import { CertificateData, downloadCertificate, getCertificateFilename } from '@/utils/certificateGenerator';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 
 interface CertificateDownloadButtonProps {
   data: CertificateData;
@@ -44,11 +46,7 @@ const CertificateDownloadButton: React.FC<CertificateDownloadButtonProps> = ({
             disabled={disabled || downloading}
             color="primary"
           >
-            {downloading ? (
-              <CircularProgress size={20} />
-            ) : (
-              <FileDownload />
-            )}
+            {downloading ? <PendingClockIcon /> : <FileDownload />}
           </IconButton>
         </span>
       </Tooltip>
@@ -59,7 +57,7 @@ const CertificateDownloadButton: React.FC<CertificateDownloadButtonProps> = ({
     <Button
       variant="contained"
       size={size}
-      startIcon={downloading ? <CircularProgress size={16} color="inherit" /> : <Download />}
+      startIcon={downloading ? <PendingClockIcon /> : <Download />}
       onClick={handleDownload}
       disabled={disabled || downloading}
       fullWidth={fullWidth}

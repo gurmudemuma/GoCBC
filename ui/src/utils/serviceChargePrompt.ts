@@ -6,7 +6,7 @@ export interface ServiceChargePromptInvoice {
   currency: string;
   status: string;
   payerEmail?: string | null;
-  paymentMethod?: 'BANK_TRANSFER' | 'CBE_BIRR_USSD' | null;
+  paymentMethod?: 'BANK_TRANSFER' | 'CBE_BIRR_USSD' | 'MOBILE_BANKING_MOCK' | null;
   paymentReference?: string | null;
   paymentDate?: string | null;
   payeeName?: string | null;
@@ -18,11 +18,17 @@ export interface ServiceChargePromptInvoice {
   mockPaymentStatus?: string | null;
   mockPaymentPhone?: string | null;
   mockPaymentPinAttempts?: number;
+  mockMobileBankingAttemptId?: string | null;
+  mockMobileBankingStatus?: string | null;
+  mockMobileBankingPhone?: string | null;
+  mockMobileBankingExpiresAt?: string | null;
+  mockMobileBankingInProgress?: boolean;
 }
 
 export interface ServiceChargePromptDetails {
   invoice: ServiceChargePromptInvoice;
   mockCbeBirrEnabled: boolean;
+  mockMobileBankingEnabled: boolean;
 }
 
 export const SERVICE_CHARGE_REQUIRED_EVENT = 'cecbs:service-charge-required';

@@ -218,7 +218,7 @@ router.post('/resync',
  */
 router.post('/request',
   authMiddleware,
-  requireRole('EXPORTER', 'ECTA', 'ECTA_ADMIN'),
+  requireRole('EXPORTER', 'ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER'),
   [
     body('certificateID').notEmpty().withMessage('Certificate ID is required'),
     body('shipmentID').notEmpty().withMessage('Shipment ID is required'),
@@ -394,7 +394,7 @@ router.post('/:certificateID/inspect',
   // requireRole, no ECTA_ADMIN bypass — so the ECTA admin could request
   // and revoke but not inspect or issue, and the one-button flow failed
   // at step 2 for that user.
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER'),
   [
     param('certificateID').notEmpty(),
     body('inspectorName').notEmpty().withMessage('Inspector name is required'),
@@ -536,7 +536,7 @@ router.post('/:certificateID/inspect',
 router.post('/:certificateID/issue',
   authMiddleware,
   // Leg2 #11: was a manual `user?.role !== 'ECTA'` check — see inspect.
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER'),
   [
     param('certificateID').notEmpty(),
     body('certificateNumber').notEmpty().withMessage('Certificate number is required'),
@@ -964,7 +964,7 @@ router.post('/:certificateId/revoke',
   authMiddleware,
   // Previously auth-only: any authenticated user could revoke a
   // phytosanitary certificate. Only ECTA may do that.
-  requireRole('ECTA', 'ECTA_ADMIN'),
+  requireRole('ECTA', 'ECTA_ADMIN', 'ECTA_APPROVER'),
   [
     param('certificateId').notEmpty(),
     body('reason').notEmpty().withMessage('Revocation reason is required'),

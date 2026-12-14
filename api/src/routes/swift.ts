@@ -22,7 +22,7 @@ import {
     transmitMt103ToAllianceCloud,
 } from '../services/swiftAllianceCloudService';
 import { getBankBICByName, normalizeBankNameForComparison } from '../utils/bankDirectory';
-import { isStrictWorkflowMode } from '../utils/runtimeProfile';
+import { isLocalTestSimulationMode, isStrictWorkflowMode } from '../utils/runtimeProfile';
 
 const router = express.Router();
 const fabricService = FabricService.getInstance();
@@ -910,8 +910,9 @@ router.post('/messages/:messageID/send', authMiddleware, requireRole('BANKS', 'B
             if (transport.mode === 'mock' && process.env.SWIFT_MOCK_SEND_ENABLED !== 'true') {
                 return res.status(403).json({ success: false, error: { code: 'SWIFT_MOCK_SEND_DISABLED', message: 'Mock outbound transmission is disabled. Set SWIFT_MOCK_SEND_ENABLED=true to enable the explicitly simulated path.' } });
             }
-            if (transport.mode === 'mock' && isStrictWorkflowMode() && process.env.SWIFT_ALLOW_MOCK_IN_PRODUCTION !== 'true') {
-                return res.status(403).json({ success: false, error: { code: 'SWIFT_MOCK_SEND_DISABLED', message: 'Mock outbound transmission is disabled in strict workflow mode unless SWIFT_ALLOW_MOCK_IN_PRODUCTION=true is explicitly set.' } });
+            if (transport.mode === 'mock' && isStrictWorkflowMode() &&
+                !isLocalTestSimulationMode() && process.env.SWIFT_ALLOW_MOCK_IN_PRODUCTION !== 'true') {
+                return res.status(403).json({ success: false, error: { code: 'SWIFT_MOCK_SEND_DISABLED', message: 'Mock outbound transmission is disabled in strict workflow mode unless local test simulations are explicitly enabled.' } });
             }
             const ledgerResult = await fabricService.queryChaincode('ReadSWIFTMessage', [messageID]);
             if (!ledgerResult.success) {

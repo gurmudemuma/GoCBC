@@ -20,11 +20,11 @@ import {
   InputLabel,
   Select,
   Typography,
-  Button,
   Chip,
   Tooltip,
-  IconButton,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import { CheckCircle, Cancel, Assignment, Refresh } from '@mui/icons-material';
 import { AnimatedButton, StatusChip } from '@/components/modern';
 import { NotificationDialog } from '@/components/common/NotificationDialog';

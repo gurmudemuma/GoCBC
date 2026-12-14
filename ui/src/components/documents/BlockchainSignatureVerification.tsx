@@ -21,9 +21,9 @@ import {
   TableBody,
   TableRow,
   TableCell,
-  IconButton,
   Tooltip,
 } from '@mui/material';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import {
   ExpandMore as ExpandMoreIcon,
   VerifiedUser as VerifiedIcon,

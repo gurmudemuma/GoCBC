@@ -12,7 +12,8 @@ import { logAuditBestEffort } from '../utils/auditBestEffort';
 import { normalizeEthiopianMobile } from '../utils/ethiopianMobile';
 import { logger } from '../utils/logger';
 import { canVerifyServiceChargePayment, canViewServiceChargeReviewQueue } from '../utils/serviceChargePermissions';
-import { isStrictWorkflowMode } from '../utils/runtimeProfile';
+import { isCbeBirrMockEnabled, isMobileBankingMockEnabled } from '../utils/runtimeProfile';
+import { mockCbeBirrProvider } from '../services/paymentProviders/cbeBirrProvider';
 
 const router = express.Router();
 const db = DatabaseService.getInstance();
@@ -47,7 +48,11 @@ function userOf(req: Request) {
 }
 
 function cbeBirrMockEnabled(): boolean {
-  return !isStrictWorkflowMode() && process.env.CBE_BIRR_MOCK_ENABLED !== 'false';
+  return isCbeBirrMockEnabled();
+}
+
+function mobileBankingMockEnabled(): boolean {
+  return isMobileBankingMockEnabled();
 }
 
 function maskPhone(phone: string): string {
@@ -152,6 +157,7 @@ router.get('/catalog', optionalAuth, async (req: Request, res: Response) => {
       success: true,
       data: result,
       mockCbeBirrEnabled: cbeBirrMockEnabled(),
+      mockMobileBankingEnabled: mobileBankingMockEnabled(),
       timestamp: new Date().toISOString(),
     });
   } catch (error: any) {
@@ -253,7 +259,12 @@ router.get('/invoices', authMiddleware, async (req: Request, res: Response) => {
         `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions,
                 mock_attempt.mock_attempt_id, mock_attempt.mock_phone_number_masked,
                 mock_attempt.mock_attempt_status, mock_attempt.mock_attempt_expires_at,
-                mock_attempt.mock_attempt_pin_attempts
+                mock_attempt.mock_attempt_pin_attempts,
+                mobile_attempt.mock_mobile_banking_attempt_id,
+                mobile_attempt.mock_mobile_banking_attempt_status,
+                mobile_attempt.mock_mobile_banking_phone_number_masked,
+                mobile_attempt.mock_mobile_banking_attempt_expires_at,
+                mobile_attempt.mock_mobile_banking_in_progress
          FROM service_charge_invoices i JOIN service_charge_catalog c USING (service_code)
          LEFT JOIN LATERAL (
            SELECT attempt_id AS mock_attempt_id, phone_number_masked AS mock_phone_number_masked,
@@ -262,6 +273,17 @@ router.get('/invoices', authMiddleware, async (req: Request, res: Response) => {
            FROM service_charge_cbe_birr_attempts a WHERE a.invoice_id = i.invoice_id
            ORDER BY created_at DESC LIMIT 1
          ) mock_attempt ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT attempt_id AS mock_mobile_banking_attempt_id,
+                  CASE WHEN status = 'PUSH_SENT' AND expires_at <= CURRENT_TIMESTAMP THEN 'EXPIRED' ELSE status END
+                    AS mock_mobile_banking_attempt_status,
+                  phone_number_masked AS mock_mobile_banking_phone_number_masked,
+                  expires_at AS mock_mobile_banking_attempt_expires_at,
+                  (status = 'PUSH_SENT' AND expires_at > CURRENT_TIMESTAMP) AS mock_mobile_banking_in_progress
+           FROM service_charge_mobile_banking_attempts
+           WHERE invoice_id = i.invoice_id
+           ORDER BY created_at DESC LIMIT 1
+         ) mobile_attempt ON TRUE
          WHERE ($1::text IS NULL OR c.portal = $1) AND ($2::boolean = FALSE OR i.status = 'PAYMENT_SUBMITTED')
          ORDER BY i.created_at DESC LIMIT 500`,
         [role === 'ADMIN' || role.startsWith('BANK') ? null : portal, true]
@@ -271,7 +293,12 @@ router.get('/invoices', authMiddleware, async (req: Request, res: Response) => {
         `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions,
                 mock_attempt.mock_attempt_id, mock_attempt.mock_phone_number_masked,
                 mock_attempt.mock_attempt_status, mock_attempt.mock_attempt_expires_at,
-                mock_attempt.mock_attempt_pin_attempts
+                mock_attempt.mock_attempt_pin_attempts,
+                mobile_attempt.mock_mobile_banking_attempt_id,
+                mobile_attempt.mock_mobile_banking_attempt_status,
+                mobile_attempt.mock_mobile_banking_phone_number_masked,
+                mobile_attempt.mock_mobile_banking_attempt_expires_at,
+                mobile_attempt.mock_mobile_banking_in_progress
          FROM service_charge_invoices i JOIN service_charge_catalog c USING (service_code)
          LEFT JOIN LATERAL (
            SELECT attempt_id AS mock_attempt_id, phone_number_masked AS mock_phone_number_masked,
@@ -280,6 +307,17 @@ router.get('/invoices', authMiddleware, async (req: Request, res: Response) => {
            FROM service_charge_cbe_birr_attempts a WHERE a.invoice_id = i.invoice_id
            ORDER BY created_at DESC LIMIT 1
          ) mock_attempt ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT attempt_id AS mock_mobile_banking_attempt_id,
+                  CASE WHEN status = 'PUSH_SENT' AND expires_at <= CURRENT_TIMESTAMP THEN 'EXPIRED' ELSE status END
+                    AS mock_mobile_banking_attempt_status,
+                  phone_number_masked AS mock_mobile_banking_phone_number_masked,
+                  expires_at AS mock_mobile_banking_attempt_expires_at,
+                  (status = 'PUSH_SENT' AND expires_at > CURRENT_TIMESTAMP) AS mock_mobile_banking_in_progress
+           FROM service_charge_mobile_banking_attempts
+           WHERE invoice_id = i.invoice_id
+           ORDER BY created_at DESC LIMIT 1
+         ) mobile_attempt ON TRUE
          WHERE i.payer_id = $1 ORDER BY i.created_at DESC LIMIT 200`, [user.exporterId]
       );
     } else if (user.applicationId) {
@@ -288,7 +326,12 @@ router.get('/invoices', authMiddleware, async (req: Request, res: Response) => {
         `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions,
                 mock_attempt.mock_attempt_id, mock_attempt.mock_phone_number_masked,
                 mock_attempt.mock_attempt_status, mock_attempt.mock_attempt_expires_at,
-                mock_attempt.mock_attempt_pin_attempts
+                mock_attempt.mock_attempt_pin_attempts,
+                mobile_attempt.mock_mobile_banking_attempt_id,
+                mobile_attempt.mock_mobile_banking_attempt_status,
+                mobile_attempt.mock_mobile_banking_phone_number_masked,
+                mobile_attempt.mock_mobile_banking_attempt_expires_at,
+                mobile_attempt.mock_mobile_banking_in_progress
          FROM service_charge_invoices i JOIN service_charge_catalog c USING (service_code)
          LEFT JOIN LATERAL (
            SELECT attempt_id AS mock_attempt_id, phone_number_masked AS mock_phone_number_masked,
@@ -297,6 +340,17 @@ router.get('/invoices', authMiddleware, async (req: Request, res: Response) => {
            FROM service_charge_cbe_birr_attempts a WHERE a.invoice_id = i.invoice_id
            ORDER BY created_at DESC LIMIT 1
          ) mock_attempt ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT attempt_id AS mock_mobile_banking_attempt_id,
+                  CASE WHEN status = 'PUSH_SENT' AND expires_at <= CURRENT_TIMESTAMP THEN 'EXPIRED' ELSE status END
+                    AS mock_mobile_banking_attempt_status,
+                  phone_number_masked AS mock_mobile_banking_phone_number_masked,
+                  expires_at AS mock_mobile_banking_attempt_expires_at,
+                  (status = 'PUSH_SENT' AND expires_at > CURRENT_TIMESTAMP) AS mock_mobile_banking_in_progress
+           FROM service_charge_mobile_banking_attempts
+           WHERE invoice_id = i.invoice_id
+           ORDER BY created_at DESC LIMIT 1
+         ) mobile_attempt ON TRUE
          WHERE LOWER(i.payer_email) = LOWER($1) ORDER BY i.created_at DESC LIMIT 200`, [applicant.email]
       ) : [];
     } else {
@@ -357,6 +411,12 @@ router.post('/invoices/:invoiceId/payment-reference', optionalAuth, uploadReceip
        WHERE invoice_id = $1 AND status IN ('PUSH_SENT', 'PIN_REQUIRED')`,
       [invoiceId]
     );
+    await db.run(
+      `UPDATE service_charge_mobile_banking_attempts
+       SET status = 'EXPIRED', completed_at = CURRENT_TIMESTAMP
+       WHERE invoice_id = $1 AND status = 'PUSH_SENT'`,
+      [invoiceId]
+    );
     const updated = await db.get(
       `UPDATE service_charge_invoices SET status = 'PAYMENT_SUBMITTED', payment_method = 'BANK_TRANSFER',
          payment_reference = $2, payment_date = $3, payment_submitted_at = CURRENT_TIMESTAMP,
@@ -379,7 +439,12 @@ router.post('/invoices/:invoiceId/payment-reference', optionalAuth, uploadReceip
       `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions,
               mock_attempt.mock_attempt_id, mock_attempt.mock_phone_number_masked,
               mock_attempt.mock_attempt_status, mock_attempt.mock_attempt_expires_at,
-              mock_attempt.mock_attempt_pin_attempts
+              mock_attempt.mock_attempt_pin_attempts,
+              mobile_attempt.mock_mobile_banking_attempt_id,
+              mobile_attempt.mock_mobile_banking_attempt_status,
+              mobile_attempt.mock_mobile_banking_phone_number_masked,
+              mobile_attempt.mock_mobile_banking_attempt_expires_at,
+              mobile_attempt.mock_mobile_banking_in_progress
        FROM service_charge_invoices i
        JOIN service_charge_catalog c USING (service_code)
        LEFT JOIN LATERAL (
@@ -391,12 +456,122 @@ router.post('/invoices/:invoiceId/payment-reference', optionalAuth, uploadReceip
          ORDER BY created_at DESC
          LIMIT 1
        ) mock_attempt ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT attempt_id AS mock_mobile_banking_attempt_id,
+                CASE WHEN status = 'PUSH_SENT' AND expires_at <= CURRENT_TIMESTAMP THEN 'EXPIRED' ELSE status END
+                  AS mock_mobile_banking_attempt_status,
+                phone_number_masked AS mock_mobile_banking_phone_number_masked,
+                expires_at AS mock_mobile_banking_attempt_expires_at,
+                (status = 'PUSH_SENT' AND expires_at > CURRENT_TIMESTAMP) AS mock_mobile_banking_in_progress
+         FROM service_charge_mobile_banking_attempts
+         WHERE invoice_id = i.invoice_id
+         ORDER BY created_at DESC LIMIT 1
+       ) mobile_attempt ON TRUE
        WHERE i.invoice_id = $1`, [invoiceId]
     );
     return res.json({ success: true, data: safeInvoiceRow(joined || updated), timestamp: new Date().toISOString() });
   } catch (error: any) {
     if (error.code === '23505') return res.status(409).json({ success: false, error: { code: 'PAYMENT_REFERENCE_ALREADY_USED', message: 'That bank reference is already attached to another invoice' } });
     return res.status(500).json({ success: false, error: { code: 'PAYMENT_REFERENCE_FAILED', message: error.message }, timestamp: new Date().toISOString() });
+  }
+});
+
+router.post('/invoices/:invoiceId/mobile-banking/mock-push', optionalAuth, [
+  param('invoiceId').isLength({ min: 6, max: 80 }),
+  body('phoneNumber').isString().trim().isLength({ min: 9, max: 32 }),
+  body('payerEmail').optional().isEmail(),
+], validateRequest, async (req: Request, res: Response) => {
+  if (!mobileBankingMockEnabled()) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'MOBILE_BANKING_MOCK_DISABLED', message: 'The simulated mobile banking flow is disabled outside explicitly enabled development/test environments' },
+    });
+  }
+  const client = await db.getClient();
+  try {
+    const invoiceId = String(req.params.invoiceId);
+    const email = req.body.payerEmail ? String(req.body.payerEmail).trim().toLowerCase() : null;
+    const phoneNumber = normalizeEthiopianMobile(req.body.phoneNumber);
+    if (!phoneNumber) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'MOBILE_BANKING_PHONE_INVALID', message: 'Enter an Ethiopian mobile number as 9XXXXXXXX, 09XXXXXXXX, or +2519XXXXXXXX. Spaces, dashes, and parentheses are allowed.' },
+      });
+    }
+
+    await client.query('BEGIN');
+    const invoiceResult = await client.query(
+      'SELECT * FROM service_charge_invoices WHERE invoice_id = $1 FOR UPDATE',
+      [invoiceId]
+    );
+    const invoice = invoiceResult.rows[0];
+    if (!invoice) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: { code: 'INVOICE_NOT_FOUND', message: 'Service charge invoice was not found' } });
+    }
+    if (!invoiceCanBeAccessedByPayer(req, invoice, email)) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ success: false, error: { code: 'INVOICE_OWNER_MISMATCH', message: 'The invoice does not match the supplied payer identity' } });
+    }
+    if (!['PENDING_PAYMENT', 'REJECTED'].includes(invoice.status)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ success: false, error: { code: 'INVALID_INVOICE_STATUS', message: `Cannot start a mobile banking prompt while invoice is ${invoice.status}` } });
+    }
+
+    await client.query(
+      `UPDATE service_charge_cbe_birr_attempts
+       SET status = 'EXPIRED', completed_at = CURRENT_TIMESTAMP
+       WHERE invoice_id = $1 AND status IN ('PUSH_SENT', 'PIN_REQUIRED')`,
+      [invoiceId]
+    );
+    await client.query(
+      `UPDATE service_charge_mobile_banking_attempts
+       SET status = 'EXPIRED', completed_at = CURRENT_TIMESTAMP
+       WHERE invoice_id = $1 AND status = 'PUSH_SENT'`,
+      [invoiceId]
+    );
+
+    const attemptId = `MOBILE-MOCK-${randomUUID().replace(/-/g, '').toUpperCase()}`;
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+    const attemptResult = await client.query(
+      `INSERT INTO service_charge_mobile_banking_attempts
+         (attempt_id, invoice_id, phone_number_masked, expires_at)
+       VALUES ($1, $2, $3, $4)
+       RETURNING attempt_id, phone_number_masked, status, expires_at`,
+      [attemptId, invoiceId, maskPhone(phoneNumber), expiresAt]
+    );
+    await client.query('COMMIT');
+
+    const attempt = attemptResult.rows[0];
+    await logAuditBestEffort(req, {
+      entityType: 'SERVICE_CHARGE_INVOICE', entityId: invoiceId, action: 'MOBILE_BANKING_MOCK_PROMPT_SENT',
+      oldValue: invoice.status, newValue: 'PUSH_SENT',
+      metadata: { attemptId: attempt.attempt_id, phoneNumber: attempt.phone_number_masked, mock: true },
+    }, `simulated mobile banking prompt sent for service charge ${invoiceId}`);
+    return res.status(201).json({
+      success: true,
+      data: {
+        attemptId: attempt.attempt_id,
+        status: attempt.status,
+        phoneNumber: attempt.phone_number_masked,
+        expiresAt: attempt.expires_at,
+        mock: true,
+      },
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error: any) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError) {
+      logger.error(`[ServiceCharges] Failed to roll back mobile banking mock attempt ${req.params.invoiceId}:`, rollbackError);
+    }
+    if (error.code === '23505') {
+      return res.status(409).json({ success: false, error: { code: 'MOBILE_BANKING_PROMPT_PENDING', message: 'A simulated mobile banking prompt is already awaiting a response for this invoice' } });
+    }
+    logger.error(`[ServiceCharges] Mobile banking mock prompt failed for invoice ${req.params.invoiceId}:`, error);
+    return res.status(500).json({ success: false, error: { code: 'MOBILE_BANKING_MOCK_PUSH_FAILED', message: error.message }, timestamp: new Date().toISOString() });
+  } finally {
+    client.release();
   }
 });
 
@@ -434,13 +609,19 @@ router.post('/invoices/:invoiceId/cbe-birr/mock-push', optionalAuth, [
          AND expires_at <= CURRENT_TIMESTAMP`,
       [invoiceId]
     );
-    const attemptId = `CBE-MOCK-${randomUUID()}`;
-    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+    await db.run(
+      `UPDATE service_charge_mobile_banking_attempts
+       SET status = 'EXPIRED', completed_at = CURRENT_TIMESTAMP
+       WHERE invoice_id = $1 AND status = 'PUSH_SENT'`,
+      [invoiceId]
+    );
+    const push = await mockCbeBirrProvider.initiateUssdPush({ phoneNumber });
+    const attemptId = push.providerAttemptId;
     const attempt = await db.get(
       `INSERT INTO service_charge_cbe_birr_attempts (attempt_id, invoice_id, phone_number_masked, expires_at)
        VALUES ($1, $2, $3, $4)
        RETURNING attempt_id, phone_number_masked, status, expires_at`,
-      [attemptId, invoiceId, maskPhone(phoneNumber), expiresAt]
+      [push.providerAttemptId, invoiceId, maskPhone(phoneNumber), push.expiresAt]
     );
     await logAuditBestEffort(req, {
       entityType: 'SERVICE_CHARGE_INVOICE', entityId: invoiceId, action: 'CBE_BIRR_MOCK_PUSH_SENT',
@@ -645,6 +826,132 @@ router.post('/invoices/:invoiceId/cbe-birr/mock-confirm', optionalAuth, [
   }
 });
 
+router.post('/invoices/:invoiceId/mobile-banking/mock-confirm', optionalAuth, [
+  param('invoiceId').isLength({ min: 6, max: 80 }),
+  body('attemptId').isString().trim().isLength({ min: 10, max: 80 }),
+  body('outcome').isIn(['ACCEPTED', 'DECLINED']),
+  body('payerEmail').optional().isEmail(),
+], validateRequest, async (req: Request, res: Response) => {
+  if (!mobileBankingMockEnabled()) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'MOBILE_BANKING_MOCK_DISABLED', message: 'The simulated mobile banking flow is disabled outside explicitly enabled development/test environments' },
+    });
+  }
+  const client = await db.getClient();
+  try {
+    const invoiceId = String(req.params.invoiceId);
+    const attemptId = String(req.body.attemptId);
+    const email = req.body.payerEmail ? String(req.body.payerEmail).trim().toLowerCase() : null;
+    await client.query('BEGIN');
+    const invoiceResult = await client.query(
+      'SELECT * FROM service_charge_invoices WHERE invoice_id = $1 FOR UPDATE',
+      [invoiceId]
+    );
+    const invoice = invoiceResult.rows[0];
+    if (!invoice) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: { code: 'INVOICE_NOT_FOUND', message: 'Service charge invoice was not found' } });
+    }
+    if (!invoiceCanBeAccessedByPayer(req, invoice, email)) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ success: false, error: { code: 'INVOICE_OWNER_MISMATCH', message: 'The invoice does not match the supplied payer identity' } });
+    }
+    const attemptResult = await client.query(
+      'SELECT * FROM service_charge_mobile_banking_attempts WHERE attempt_id = $1 AND invoice_id = $2 FOR UPDATE',
+      [attemptId, invoiceId]
+    );
+    const attempt = attemptResult.rows[0];
+    if (!attempt) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: { code: 'MOBILE_BANKING_ATTEMPT_NOT_FOUND', message: 'The simulated mobile banking attempt was not found for this invoice' } });
+    }
+    if (attempt.status !== 'PUSH_SENT') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ success: false, error: { code: 'MOBILE_BANKING_ATTEMPT_COMPLETED', message: `The simulated mobile banking attempt is already ${attempt.status.toLowerCase()}` } });
+    }
+    if (new Date(attempt.expires_at).getTime() <= Date.now()) {
+      await client.query(
+        `UPDATE service_charge_mobile_banking_attempts
+         SET status = 'EXPIRED', completed_at = CURRENT_TIMESTAMP
+         WHERE attempt_id = $1`,
+        [attemptId]
+      );
+      await client.query('COMMIT');
+      return res.status(410).json({ success: false, error: { code: 'MOBILE_BANKING_ATTEMPT_EXPIRED', message: 'The simulated mobile banking prompt expired; request a new one' } });
+    }
+    if (req.body.outcome === 'DECLINED') {
+      await client.query(
+        `UPDATE service_charge_mobile_banking_attempts
+         SET status = 'DECLINED', completed_at = CURRENT_TIMESTAMP
+         WHERE attempt_id = $1`,
+        [attemptId]
+      );
+      await client.query('COMMIT');
+      await logAuditBestEffort(req, {
+        entityType: 'SERVICE_CHARGE_INVOICE', entityId: invoiceId, action: 'MOBILE_BANKING_MOCK_DECLINED',
+        oldValue: 'PUSH_SENT', newValue: 'DECLINED', metadata: { attemptId, mock: true },
+      }, `simulated mobile banking payment declined for service charge ${invoiceId}`);
+      return res.json({
+        success: true,
+        data: { invoiceId, attemptId, attemptStatus: 'DECLINED', invoiceStatus: invoice.status, mock: true },
+        timestamp: new Date().toISOString(),
+      });
+    }
+    if (!['PENDING_PAYMENT', 'REJECTED'].includes(invoice.status)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ success: false, error: { code: 'INVALID_INVOICE_STATUS', message: `Cannot submit a mock payment while invoice is ${invoice.status}` } });
+    }
+
+    const paymentReference = `MOCK-MOBILE-${randomUUID().replace(/-/g, '').slice(0, 20).toUpperCase()}`;
+    await client.query(
+      `UPDATE service_charge_mobile_banking_attempts
+       SET status = 'CONFIRMED', payment_reference = $2, completed_at = CURRENT_TIMESTAMP
+       WHERE attempt_id = $1 AND status = 'PUSH_SENT'`,
+      [attemptId, paymentReference]
+    );
+    const submittedInvoice = await client.query(
+      `UPDATE service_charge_invoices SET status = 'PAYMENT_SUBMITTED', payment_method = 'MOBILE_BANKING_MOCK',
+         payment_reference = $2, payment_date = CURRENT_DATE, payment_submitted_at = CURRENT_TIMESTAMP,
+         verification_notes = NULL, verified_by = NULL, verified_by_org = NULL, verified_at = NULL,
+         verification_reference_match = FALSE, verification_amount_match = FALSE, verification_date_match = FALSE,
+         updated_at = CURRENT_TIMESTAMP
+       WHERE invoice_id = $1 RETURNING payment_date`,
+      [invoiceId, paymentReference]
+    );
+    await client.query('COMMIT');
+    await logAuditBestEffort(req, {
+      entityType: 'SERVICE_CHARGE_INVOICE', entityId: invoiceId, action: 'MOBILE_BANKING_MOCK_PAYMENT_SUBMITTED',
+      oldValue: invoice.status, newValue: 'PAYMENT_SUBMITTED',
+      metadata: { attemptId, paymentReference, mock: true },
+    }, `simulated mobile banking payment submitted for staff verification for service charge ${invoiceId}`);
+    return res.json({
+      success: true,
+      data: {
+        invoiceId,
+        attemptId,
+        attemptStatus: 'CONFIRMED',
+        invoiceStatus: 'PAYMENT_SUBMITTED',
+        paymentMethod: 'MOBILE_BANKING_MOCK',
+        paymentReference,
+        paymentDate: String(submittedInvoice.rows[0].payment_date).slice(0, 10),
+        mock: true,
+      },
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error: any) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError) {
+      logger.error(`[ServiceCharges] Failed to roll back mobile banking mock confirmation ${req.params.invoiceId}:`, rollbackError);
+    }
+    logger.error(`[ServiceCharges] Mobile banking mock confirmation failed for invoice ${req.params.invoiceId}:`, error);
+    return res.status(500).json({ success: false, error: { code: 'MOBILE_BANKING_MOCK_CONFIRM_FAILED', message: error.message }, timestamp: new Date().toISOString() });
+  } finally {
+    client.release();
+  }
+});
+
 router.post('/invoices/:invoiceId/verify', authMiddleware, requireRole(...staffRoles), [
   param('invoiceId').isLength({ min: 6, max: 80 }),
   body('decision').isIn(['PAID', 'REJECTED']),
@@ -765,7 +1072,12 @@ router.get('/invoices/:invoiceId', optionalAuth, async (req: Request, res: Respo
       `SELECT i.*, c.title, c.portal, c.payee_name, c.bank_name, c.bank_account, c.bank_branch, c.payment_instructions,
               mock_attempt.mock_attempt_id, mock_attempt.mock_phone_number_masked,
               mock_attempt.mock_attempt_status, mock_attempt.mock_attempt_expires_at,
-              mock_attempt.mock_attempt_pin_attempts
+              mock_attempt.mock_attempt_pin_attempts,
+              mobile_attempt.mock_mobile_banking_attempt_id,
+              mobile_attempt.mock_mobile_banking_attempt_status,
+              mobile_attempt.mock_mobile_banking_phone_number_masked,
+              mobile_attempt.mock_mobile_banking_attempt_expires_at,
+              mobile_attempt.mock_mobile_banking_in_progress
        FROM service_charge_invoices i JOIN service_charge_catalog c USING (service_code)
        LEFT JOIN LATERAL (
          SELECT attempt_id AS mock_attempt_id, phone_number_masked AS mock_phone_number_masked,
@@ -774,6 +1086,17 @@ router.get('/invoices/:invoiceId', optionalAuth, async (req: Request, res: Respo
          FROM service_charge_cbe_birr_attempts a WHERE a.invoice_id = i.invoice_id
          ORDER BY created_at DESC LIMIT 1
        ) mock_attempt ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT attempt_id AS mock_mobile_banking_attempt_id,
+                CASE WHEN status = 'PUSH_SENT' AND expires_at <= CURRENT_TIMESTAMP THEN 'EXPIRED' ELSE status END
+                  AS mock_mobile_banking_attempt_status,
+                phone_number_masked AS mock_mobile_banking_phone_number_masked,
+                expires_at AS mock_mobile_banking_attempt_expires_at,
+                (status = 'PUSH_SENT' AND expires_at > CURRENT_TIMESTAMP) AS mock_mobile_banking_in_progress
+         FROM service_charge_mobile_banking_attempts
+         WHERE invoice_id = i.invoice_id
+         ORDER BY created_at DESC LIMIT 1
+       ) mobile_attempt ON TRUE
        WHERE i.invoice_id = $1`, [req.params.invoiceId]
     );
     if (!row) return res.status(404).json({ success: false, error: { code: 'INVOICE_NOT_FOUND', message: 'Service charge invoice was not found' } });

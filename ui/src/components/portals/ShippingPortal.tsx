@@ -10,9 +10,7 @@ import {
   Card,
   CardContent,
   Typography,
-  Button,
   Chip,
-  IconButton,
   Tooltip,
   Alert,
   Table,
@@ -33,6 +31,8 @@ import {
   Checkbox,
   FormControlLabel,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import {
   Add,
   CheckCircle,
@@ -3134,7 +3134,7 @@ const ShippingPortal: React.FC = () => {
                   color="success"
                   onClick={(e) => {
                     e.stopPropagation();
-                    openApprovalDialog('START_LAND_TRANSPORT', 'Start Land Transport', params.row.shipmentId);
+                    return openApprovalDialog('START_LAND_TRANSPORT', 'Start Land Transport', params.row.shipmentId);
                   }}
                 >
                   <LocalShipping />
@@ -3151,7 +3151,7 @@ const ShippingPortal: React.FC = () => {
                 color="info"
                 onClick={(e) => {
                   e.stopPropagation();
-                  handlePortArrival(params.row.shipmentId);
+                  return handlePortArrival(params.row.shipmentId);
                 }}
               >
                 <Anchor />
@@ -3169,7 +3169,7 @@ const ShippingPortal: React.FC = () => {
                 color="primary"
                 onClick={(e) => {
                   e.stopPropagation();
-                  openApprovalDialog('CONTAINER_STUFFING', 'Record Container Stuffing', params.row.shipmentId);
+                  return openApprovalDialog('CONTAINER_STUFFING', 'Record Container Stuffing', params.row.shipmentId);
                 }}
               >
                 <Inventory />
@@ -3185,7 +3185,7 @@ const ShippingPortal: React.FC = () => {
                 color="secondary"
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleVesselLoading(params.row.shipmentId);
+                  return handleVesselLoading(params.row.shipmentId);
                 }}
               >
                 <DirectionsBoat />
@@ -3201,7 +3201,7 @@ const ShippingPortal: React.FC = () => {
                 color="warning"
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleVesselDeparture(params.row.shipmentId);
+                  return handleVesselDeparture(params.row.shipmentId);
                 }}
               >
                 <DirectionsBoat />
@@ -3217,7 +3217,7 @@ const ShippingPortal: React.FC = () => {
                 color="info"
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleInTransitUpdate(params.row.shipmentId);
+                  return handleInTransitUpdate(params.row.shipmentId);
                 }}
               >
                 <DirectionsBoat />
@@ -3233,7 +3233,7 @@ const ShippingPortal: React.FC = () => {
                 color="primary"
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleDestinationArrival(params.row.shipmentId);
+                  return handleDestinationArrival(params.row.shipmentId);
                 }}
               >
                 <LocationOn />
@@ -3249,7 +3249,7 @@ const ShippingPortal: React.FC = () => {
                 color="success"
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleCompleteDelivery(params.row.shipmentId);
+                  return handleCompleteDelivery(params.row.shipmentId);
                 }}
               >
                 <CheckCircle />

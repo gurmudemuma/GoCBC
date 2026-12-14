@@ -7,7 +7,6 @@ import {
   Container,
   Paper,
   Typography,
-  Button,
   CircularProgress,
   Stepper,
   Step,
@@ -23,6 +22,7 @@ import {
   alpha,
   useTheme,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import {
   CheckCircle,
   HourglassEmpty,
@@ -389,7 +389,7 @@ const ApplicationStatusPage: React.FC = () => {
                         <Button
                           variant="contained"
                           color="error"
-                          onClick={() => router.push('/resubmit-application')}
+                          onClick={() => { void router.push('/resubmit-application'); }}
                           sx={{ mt: 2 }}
                         >
                           Resubmit Application
@@ -411,7 +411,7 @@ const ApplicationStatusPage: React.FC = () => {
                             <Button
                               variant="contained"
                               color="success"
-                              onClick={() => router.push('/portals/exporter')}
+                              onClick={() => { void router.push('/portals/exporter'); }}
                               sx={{ mt: 2 }}
                             >
                               Go to Exporter Portal

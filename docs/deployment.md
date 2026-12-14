@@ -5,12 +5,41 @@ The checked-in `docker-compose-fabric.yml` is a local development/demo stack, no
 ## Local and demo stack
 
 ```bash
-node scripts/run-script.js start-all.sh
+node scripts/run-script.js start-all.sh --mode dev
+node scripts/run-script.js start-all.sh --mode production  # strict local test only
 bash scripts/verify-cross-platform.sh
 ```
 
-`start-all.sh` brings up Fabric (when configured), database migrations, API, UI, and supporting services. Environment variables are documented in `api/.env.example` and `docs/development.md`.
+`start-all.sh` prepares the local Fabric/supporting services and prints the
+API/UI launch commands; it does not launch those host processes. Select
+`--mode dev` for local development or `--mode production` for strict
+production-like local workflow testing. The latter is not production: it
+retains `NODE_ENV=development` and the local one-orderer Fabric stack so the
+API does not mistake the test environment for an actual deployment. CBE Birr
+and SWIFT are simulated locally under an explicit test-only opt-in; these
+flows do not connect to either provider. Real production still requires the
+consortium-controlled topology and managed identities/secrets described below.
+Environment variables are documented in `api/.env.example` and
+`docs/development.md`.
 The dispatcher supports Linux/macOS Bash and Windows Git Bash/WSL2; native PowerShell can invoke it with `.\scripts\run-script.ps1 start-all.sh`.
+
+## Production payment integration status
+
+- Bank transfer can be used as the initial real payment method; the system
+  records submitted references and receipts for staff verification.
+- The SWIFT Alliance Cloud adapter supports MT103 transmission. Live use still
+  requires the bank's approved subscription, credentials, certificates, BIC
+  mappings, and explicit live configuration; it does not itself confirm buyer
+  bank settlement.
+- CBE Birr has no real provider adapter yet. Its available USSD push flow is a
+  local simulation only, now behind a provider-adapter interface. Keep the
+  simulation disabled in actual production; implementing a live adapter
+  requires CBE's official merchant API contract, including authentication,
+  push, callback/status, and signature requirements. The interface itself
+  does not send real payments or make CBE a configuration-only integration.
+- Mobile banking is also simulation-only and is disabled in strict production
+  mode. Its confirmed prompts remain pending staff verification and must not
+  be treated as evidence of a real bank transfer.
 
 ## Docker / Fabric
 

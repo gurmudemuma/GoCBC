@@ -43,6 +43,14 @@ SHIPMENT_ID_PARTIAL=""
 CUSTOMS_REJECT_ID="CUSTOMS-E2E-REJECT-${TIMESTAMP}"
 INSPECTION_ID="INSP-E2E-${TIMESTAMP}"
 CUSTOMS_ID="CUSTOMS-E2E-${TIMESTAMP}"
+ECX_LOT_NUMBER="ECX-E2E-${TIMESTAMP}"
+ECX_LOT_ID=""
+EUDR_ID="EUDR-E2E-${TIMESTAMP}"
+EUDR_REJECT_ID="EUDR-E2E-REJECT-${TIMESTAMP}"
+PHYTO_CERT_ID="PHYTO-E2E-${TIMESTAMP}"
+PHYTO_CERT_NUMBER="PHYTO-CERT-E2E-${TIMESTAMP}"
+BORDER_CROSSING_ID="BC-E2E-${TIMESTAMP}"
+INSURANCE_POLICY_NUMBER="INS-E2E-${TIMESTAMP}"
 # Canonical LC id: created on-ledger when ECTA approves the contract (LC handoff).
 LC_NUMBER="LC-${CONTRACT_ID}"
 LC_NUMBER_2="LC-${CONTRACT_ID_2}"
@@ -75,11 +83,13 @@ NBE_TOKEN=""
 ADMIN_TOKEN=""
 CUSTOMS_TOKEN=""
 SHIPPING_TOKEN=""
+ECX_TOKEN=""
 EXPORTER_TOKEN=""
 CUSTOMS_INSPECTOR_TOKEN=""
 CUSTOMS_INSPECTOR_USERNAME="customs_e2e_inspector"
 
 AUTH_COOKIE_DIR=$(mktemp -d)
+SETTLE_PAYMENT_FILE="$AUTH_COOKIE_DIR/settle_payment.json"
 trap 'rm -rf "$AUTH_COOKIE_DIR"' EXIT
 
 # Utility functions
@@ -347,6 +357,19 @@ else
     exit 1
 fi
 
+# ECX Admin
+ECX_RESPONSE=$(curl -s -X POST "$API_BASE/auth/login" \
+  -c "$AUTH_COOKIE_DIR/ecx.cookies" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"ecx_admin","password":"password123"}')
+ECX_TOKEN=$(access_token_from_login "$ECX_RESPONSE" "$AUTH_COOKIE_DIR/ecx.cookies")
+if [ -n "$ECX_TOKEN" ]; then
+    print_success "ECX Admin"
+else
+    print_error "ECX Admin login failed"
+    exit 1
+fi
+
 # ============================================================================
 # STAGE 1: INDIVIDUAL EXPORTER — PUBLIC APPLY, APPLICANT DOCS, ECTA APPROVE
 # ============================================================================
@@ -354,34 +377,6 @@ print_header "STAGE 1: INDIVIDUAL EXPORTER (PUBLIC SELF-SERVICE)"
 
 APPLICANT_EMAIL="info@yirgacheffe-${TIMESTAMP}.com"
 REG_FEE_INVOICE_ID=""
-
-print_step "0. Individual apply rejects capital below 10M ETB (server rule)..."
-CAPITAL_REJECT=$(curl -s -w "\n%{http_code}" -X POST "$API_BASE/exporters/exporter-applications" \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"companyName\": \"Low Capital Individual Test\",
-    \"businessLicenseNumber\": \"BL-LOW-${TIMESTAMP}\",
-    \"tinNumber\": \"$(printf '%010d' $(((TIMESTAMP + 99) % 10000000000)))\",
-    \"email\": \"lowcap-${TIMESTAMP}@test.local\",
-    \"phone\": \"+251911234568\",
-    \"contactPerson\": \"Test Applicant\",
-    \"address\": \"Addis Ababa\",
-    \"city\": \"Addis Ababa\",
-    \"exporterType\": \"individual\",
-    \"capitalRequirement\": 5000000,
-    \"professionalTaster\": \"N/A\",
-    \"bankName\": \"Commercial Bank of Ethiopia\",
-    \"bankAccountNumber\": \"$BANK_ACCOUNT_NUMBER\",
-    \"bankBranchName\": \"Bole Branch\"
-  }")
-CAPITAL_HTTP=$(echo "$CAPITAL_REJECT" | tail -n1)
-CAPITAL_BODY=$(echo "$CAPITAL_REJECT" | sed '$d')
-if [ "$CAPITAL_HTTP" = "400" ] && echo "$CAPITAL_BODY" | jq -e '.error.code == "CAPITAL_BELOW_MINIMUM"' > /dev/null 2>&1; then
-    print_success "Individual minimum capital enforced (10M ETB)"
-else
-    echo -e "${YELLOW}⚠ Capital gate pre-check did not return CAPITAL_BELOW_MINIMUM (continuing canonical onboarding)${NC}"
-    echo "$CAPITAL_BODY" | jq '.' 2>/dev/null || echo "$CAPITAL_BODY"
-fi
 
 print_step "0b. Creating exporter registration service-charge invoice..."
 REG_FEE_INVOICE=$(curl -s -X POST "$API_BASE/service-charges/invoices" \
@@ -429,6 +424,39 @@ if ! echo "$REG_FEE_VERIFY" | jq -e '.success == true' > /dev/null 2>&1; then
 fi
 print_success "Registration fee verified"
 
+print_step "0e. Individual apply rejects capital below 10M ETB (server rule)..."
+CAPITAL_REJECT=$(curl -s -w "\n%{http_code}" -X POST "$API_BASE/exporters/exporter-applications" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"companyName\": \"Low Capital Individual Test\",
+    \"businessLicenseNumber\": \"BL-LOW-${TIMESTAMP}\",
+    \"tinNumber\": \"$(printf '%010d' $(((TIMESTAMP + 99) % 10000000000)))\",
+    \"email\": \"$APPLICANT_EMAIL\",
+    \"phone\": \"+251911234568\",
+    \"contactPerson\": \"Test Applicant\",
+    \"address\": \"Addis Ababa\",
+    \"city\": \"Addis Ababa\",
+    \"region\": \"Oromia\",
+    \"exporterType\": \"individual\",
+    \"capitalRequirement\": 5000000,
+    \"professionalTaster\": \"N/A\",
+    \"tasterCertificate\": \"TEST-TASTER-${TIMESTAMP}\",
+    \"laboratoryFacility\": \"contracted\",
+    \"bankName\": \"Commercial Bank of Ethiopia\",
+    \"bankAccountNumber\": \"$BANK_ACCOUNT_NUMBER\",
+    \"bankBranchName\": \"Bole Branch\",
+    \"serviceChargeInvoiceId\": \"$REG_FEE_INVOICE_ID\"
+  }")
+CAPITAL_HTTP=$(echo "$CAPITAL_REJECT" | tail -n1)
+CAPITAL_BODY=$(echo "$CAPITAL_REJECT" | sed '$d')
+if [ "$CAPITAL_HTTP" = "400" ] && echo "$CAPITAL_BODY" | jq -e '.error.code == "CAPITAL_BELOW_MINIMUM"' > /dev/null 2>&1; then
+    print_success "Individual minimum capital enforced (10M ETB)"
+else
+    print_error "Individual minimum-capital check failed"
+    echo "$CAPITAL_BODY" | jq '.' 2>/dev/null || echo "$CAPITAL_BODY"
+    exit 1
+fi
+
 print_step "1. Public POST exporter application (individual, no auth)..."
 APP_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications" \
   -H "Content-Type: application/json" \
@@ -441,9 +469,12 @@ APP_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications" \
     \"contactPerson\": \"Abebe Kebede\",
     \"address\": \"Addis Ababa, Bole\",
     \"city\": \"Addis Ababa\",
+    \"region\": \"Oromia\",
     \"exporterType\": \"individual\",
     \"capitalRequirement\": 15000000,
     \"professionalTaster\": \"Abebe Kebede\",
+    \"tasterCertificate\": \"TEST-TASTER-${TIMESTAMP}\",
+    \"laboratoryFacility\": \"contracted\",
     \"bankName\": \"Commercial Bank of Ethiopia\",
     \"bankAccountNumber\": \"$BANK_ACCOUNT_NUMBER\",
     \"bankBranch\": \"Bole Branch\",
@@ -669,9 +700,12 @@ APP2_RESPONSE=$(curl -s -X POST "$API_BASE/exporters/exporter-applications" \
     \"contactPerson\": \"Test Reject Manager\",
     \"address\": \"Addis Ababa\",
     \"city\": \"Addis Ababa\",
+    \"region\": \"Oromia\",
     \"exporterType\": \"individual\",
     \"capitalRequirement\": 12000000,
     \"professionalTaster\": \"Test Reject Manager\",
+    \"tasterCertificate\": \"TEST-TASTER-REJECT-${TIMESTAMP}\",
+    \"laboratoryFacility\": \"contracted\",
     \"bankName\": \"Commercial Bank of Ethiopia\",
     \"bankAccountNumber\": \"$(printf '1000%09d' $(((TIMESTAMP + 7) % 1000000000)))\",
     \"bankBranch\": \"Megenagna Branch\",
@@ -824,7 +858,7 @@ CONTRACT_RESPONSE=$(curl -s -X POST "$API_BASE/contracts" \
     \"currency\": \"USD\",
     \"deliveryDate\": \"2027-01-15\",
     \"icoNumber\": \"$ICO_NUMBER\",
-    \"eudrRequired\": false,
+    \"eudrRequired\": true,
     \"paymentMethod\": \"LC\"
   }")
 # Contract ID is already set, just verify success
@@ -1182,6 +1216,55 @@ MSG_COUNT=$(echo "$SWIFT_LIST" | jq '.data | length')
 print_success "SWIFT messages for $LC_NUMBER: $MSG_COUNT"
 
 # ============================================================================
+# SUPPLEMENTARY WORKFLOW: ECX LOT INTAKE, GRADING, ASSIGNMENT, AND RELEASE
+# ============================================================================
+print_header "SUPPLEMENTARY WORKFLOW: ECX LOT LIFECYCLE"
+
+ensure_exporter_fee_paid "ECX_LOT_INTAKE" "$ECX_LOT_NUMBER"
+ECX_INTAKE=$(curl -s -X POST "$API_BASE/ecx/lots" \
+  -H "Authorization: Bearer $ECX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"ecxLotNumber\": \"$ECX_LOT_NUMBER\",
+    \"exporterId\": \"$EXPORTER_ID\",
+    \"exporterName\": \"$COMPANY_NAME\",
+    \"warehouseId\": \"WH-ADDIS-01\",
+    \"origin\": \"Yirgacheffe\",
+    \"subRegion\": \"Gedeb\",
+    \"quantity\": 50000,
+    \"bags\": 833,
+    \"processingMethod\": \"Washed\",
+    \"harvestSeason\": \"2026/2027\"
+  }")
+ECX_LOT_ID=$(echo "$ECX_INTAKE" | jq -r '.data.lotId // empty')
+if [ -z "$ECX_LOT_ID" ] || ! json_api_ok "$ECX_INTAKE"; then
+    echo "$ECX_INTAKE" | jq '.' 2>/dev/null || echo "$ECX_INTAKE"
+    print_error "ECX lot intake failed"
+fi
+print_success "ECX lot received: $ECX_LOT_NUMBER"
+
+ensure_exporter_fee_paid "ECX_GRADING" "$ECX_LOT_ID"
+ECX_GRADE=$(curl -s -X POST "$API_BASE/ecx/lots/$ECX_LOT_ID/grade" \
+  -H "Authorization: Bearer $ECX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"grade":"Grade 1","qualityScore":88,"moistureContent":11,"defectCount":2,"gradingOfficer":"E2E ECX Grader"}')
+require_api_success "ECX lot graded Grade 1" "$ECX_GRADE"
+
+ensure_exporter_fee_paid "ECX_CONTRACT_ASSIGNMENT" "$ECX_LOT_ID"
+ECX_ASSIGN=$(curl -s -X POST "$API_BASE/ecx/lots/$ECX_LOT_ID/assign" \
+  -H "Authorization: Bearer $ECX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"contractId\":\"$CONTRACT_ID\",\"pricePerKg\":8.5}")
+require_api_success "ECX lot assigned to approved contract" "$ECX_ASSIGN"
+
+ensure_exporter_fee_paid "ECX_LOT_RELEASE" "$ECX_LOT_ID"
+ECX_RELEASE=$(curl -s -X POST "$API_BASE/ecx/lots/$ECX_LOT_ID/release" \
+  -H "Authorization: Bearer $ECX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"note":"Released for canonical E2E shipment"}')
+require_api_success "ECX lot released for export" "$ECX_RELEASE"
+
+# ============================================================================
 # STAGE 7: SHIPMENT WITH DOCUMENT MANAGEMENT
 # ============================================================================
 print_header "STAGE 7: SHIPMENT WITH DOCUMENT MANAGEMENT"
@@ -1201,6 +1284,7 @@ SHIPMENT_RESPONSE=$(curl -s -X POST "$API_BASE/shipments" \
     \"coffeeType\": \"Arabica\",
     \"grade\": \"Grade 1\",
     \"channel\": \"coffeechannel\",
+    \"ecxLotNumber\": \"$ECX_LOT_NUMBER\",
     \"forexRate\": ${NBE_EXCHANGE_RATE},
     \"valueUSD\": 425000,
     \"eudrCompliant\": false,
@@ -1213,6 +1297,83 @@ else
     echo "$SHIPMENT_RESPONSE" | jq '.'
     exit 1
 fi
+
+print_step "1a. Submit EUDR plot and due-diligence evidence..."
+EUDR_SUBMIT=$(curl -s -X POST "$API_BASE/eudr/due-diligence" \
+  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"dueDiligenceID\": \"$EUDR_ID\",
+    \"shipmentID\": \"$SHIPMENT_ID\",
+    \"exporterID\": \"$EXPORTER_ID\",
+    \"geoCoordinates\": [[6.1622, 38.204], [6.1631, 38.2048]],
+    \"plotSize\": 2.4,
+    \"farmName\": \"E2E Yirgacheffe Cooperative\",
+    \"farmLocation\": \"Gedeb, Gedeo Zone, Ethiopia\",
+    \"deforestationFree\": true,
+    \"legalHarvest\": true,
+    \"harvestDate\": \"$(date -u +'%Y-%m-%d')\",
+    \"landRights\": \"DOCUMENTED\",
+    \"documents\": [\"LAND_RIGHTS:E2E-$TIMESTAMP\", \"FARM_POLYGON:E2E-$TIMESTAMP\"]
+  }")
+require_api_success "EUDR due diligence submitted on ledger" "$EUDR_SUBMIT"
+
+EUDR_VERIFY=$(curl -s -X POST "$API_BASE/eudr/$EUDR_ID/verify" \
+  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"verified":true,"verificationNotes":"E2E plot coordinates and harvest evidence verified"}')
+require_api_success "ECTA verified EUDR due diligence" "$EUDR_VERIFY"
+
+EUDR_READ=$(curl -s "$API_BASE/eudr/$EUDR_ID" \
+  -H "Authorization: Bearer $ECTA_TOKEN")
+if ! echo "$EUDR_READ" | jq -e '.success == true and .data.verified == true' > /dev/null 2>&1; then
+    echo "$EUDR_READ" | jq '.' 2>/dev/null || echo "$EUDR_READ"
+    print_error "EUDR verification did not persist on ledger"
+fi
+print_success "EUDR record read back as verified"
+
+EUDR_SHIPMENT_READ=$(curl -s "$API_BASE/shipments/$SHIPMENT_ID?fresh=true" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN")
+if ! echo "$EUDR_SHIPMENT_READ" | jq -e '.success == true and .data.eudrCompliant == true' > /dev/null 2>&1; then
+    echo "$EUDR_SHIPMENT_READ" | jq '.' 2>/dev/null || echo "$EUDR_SHIPMENT_READ"
+    print_error "Verified EUDR status did not propagate to the shipment"
+fi
+print_success "Verified EUDR status synchronized to the canonical shipment"
+
+print_step "1b. Registering insurance policy for the canonical shipment..."
+INSURANCE_REGISTER=$(curl -s -X POST "$API_BASE/insurance/register" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"policyNumber\":\"$INSURANCE_POLICY_NUMBER\",
+    \"shipmentID\":\"$SHIPMENT_ID\",
+    \"contractId\":\"$CONTRACT_ID\",
+    \"insuranceCompany\":\"E2E Ethiopian Insurance Corporation\",
+    \"coverageAmount\":467500,
+    \"currency\":\"USD\",
+    \"policyType\":\"MARINE_CARGO\",
+    \"effectiveDate\":\"$(date -u +'%Y-%m-%d')\",
+    \"expiryDate\":\"2029-12-31\",
+    \"beneficiary\":\"$BUYER_ID\",
+    \"coverageDetails\":\"Isolated E2E marine cargo policy for workflow verification\",
+    \"goodsDescription\":\"Yirgacheffe Arabica Grade 1 coffee\",
+    \"incoterm\":\"CIF\",
+    \"quantity\":50000,
+    \"vesselName\":\"E2E Coffee Vessel\",
+    \"voyageNumber\":\"VOY-E2E-$TIMESTAMP\",
+    \"containerNumber\":\"CONT-E2E-$TIMESTAMP\",
+    \"portOfLoading\":\"Djibouti\",
+    \"portOfDischarge\":\"Hamburg\"
+  }")
+require_api_success "E2E marine cargo policy registered for canonical shipment" "$INSURANCE_REGISTER"
+
+INSURANCE_READ=$(curl -s "$API_BASE/insurance/$INSURANCE_POLICY_NUMBER" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN")
+if ! echo "$INSURANCE_READ" | jq -e --arg policy "$INSURANCE_POLICY_NUMBER" '.success == true and ((.data.policyNumber // .data.insuranceID) == $policy)' > /dev/null 2>&1; then
+    echo "$INSURANCE_READ" | jq '.' 2>/dev/null || echo "$INSURANCE_READ"
+    print_error "Registered insurance policy could not be read back"
+fi
+print_success "Insurance policy read back for canonical shipment"
 
 print_step "1b. Auxiliary shipment for customs rejection test..."
 SHIP_REJECT_RESP=$(curl -s -X POST "$API_BASE/shipments" \
@@ -1235,6 +1396,31 @@ SHIP_REJECT_RESP=$(curl -s -X POST "$API_BASE/shipments" \
     \"icoNumber\": \"ICO-REJ-${TIMESTAMP}\"
   }")
 require_api_success "Auxiliary shipment created ($SHIPMENT_REJECT_ID)" "$SHIP_REJECT_RESP"
+
+EUDR_REJECT_SUBMIT=$(curl -s -X POST "$API_BASE/eudr/due-diligence" \
+  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"dueDiligenceID\":\"$EUDR_REJECT_ID\",
+    \"shipmentID\":\"$SHIPMENT_REJECT_ID\",
+    \"exporterID\":\"$EXPORTER_ID\",
+    \"geoCoordinates\":[[6.1622,38.204],[6.1631,38.2048]],
+    \"plotSize\":1.2,
+    \"farmName\":\"E2E Sidama Cooperative\",
+    \"farmLocation\":\"Sidama, Ethiopia\",
+    \"deforestationFree\":true,
+    \"legalHarvest\":true,
+    \"harvestDate\":\"$(date -u +'%Y-%m-%d')\",
+    \"landRights\":\"DOCUMENTED\",
+    \"documents\":[\"LAND_RIGHTS:REJECT-$TIMESTAMP\"]
+  }")
+require_api_success "Auxiliary shipment EUDR evidence submitted" "$EUDR_REJECT_SUBMIT"
+
+EUDR_REJECT_VERIFY=$(curl -s -X POST "$API_BASE/eudr/$EUDR_REJECT_ID/verify" \
+  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"verified":true,"verificationNotes":"E2E auxiliary shipment traceability verified"}')
+require_api_success "Auxiliary shipment EUDR evidence verified" "$EUDR_REJECT_VERIFY"
 
 print_step "2. Uploading Bill of Lading..."
 # Create PNG file for Bill of Lading
@@ -1453,6 +1639,60 @@ else
     print_error "Export permit issuance failed"
 fi
 
+print_step "4. Requesting, inspecting, and issuing phytosanitary certificate..."
+ensure_exporter_fee_paid "ECTA_PHYTO_CERTIFICATE" "$PHYTO_CERT_ID"
+PHYTO_REQUEST=$(curl -s -X POST "$API_BASE/phytosanitary/request" \
+  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"certificateID\":\"$PHYTO_CERT_ID\",
+    \"shipmentID\":\"$SHIPMENT_ID\",
+    \"exporterID\":\"$EXPORTER_ID\",
+    \"plantDescription\":\"Green coffee beans (Coffea arabica)\",
+    \"quantity\":50000,
+    \"treatmentApplied\":\"Fumigation\",
+    \"placeOfOrigin\":\"Yirgacheffe, Ethiopia\",
+    \"pointOfEntry\":\"Hamburg, Germany\",
+    \"packagingType\":\"GrainPro lined jute bags\",
+    \"numberOfPackages\":833,
+    \"distinguishingMarks\":\"GC-E2E-$TIMESTAMP\",
+    \"meansOfConveyance\":\"Container vessel\",
+    \"validityPeriod\":\"60 days\"
+  }")
+require_api_success "Phytosanitary certificate requested" "$PHYTO_REQUEST"
+
+PHYTO_INSPECT=$(curl -s -X POST "$API_BASE/phytosanitary/$PHYTO_CERT_ID/inspect" \
+  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"inspectorName\":\"E2E Plant Health Inspector\",\"inspectionDate\":\"$(date -u +'%Y-%m-%dT%H:%M:%SZ')\",\"pestsDetected\":false,\"diseaseDetected\":false,\"inspectionNotes\":\"No pests or diseases detected\"}")
+require_api_success "Phytosanitary inspection passed" "$PHYTO_INSPECT"
+
+PHYTO_ISSUE=$(curl -s -X POST "$API_BASE/phytosanitary/$PHYTO_CERT_ID/issue" \
+  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"certificateNumber\":\"$PHYTO_CERT_NUMBER\",
+    \"issuingAuthority\":\"Ethiopian Coffee and Tea Authority\",
+    \"validUntil\":\"2029-12-31\",
+    \"placeOfOrigin\":\"Yirgacheffe, Ethiopia\",
+    \"pointOfEntry\":\"Hamburg, Germany\",
+    \"packagingType\":\"GrainPro lined jute bags\",
+    \"numberOfPackages\":833,
+    \"distinguishingMarks\":\"GC-E2E-$TIMESTAMP\",
+    \"meansOfConveyance\":\"Container vessel\",
+    \"validityPeriod\":\"60 days\",
+    \"additionalDeclarations\":\"Coffee inspected and found free of regulated pests and diseases.\"
+  }")
+require_api_success "Phytosanitary certificate issued" "$PHYTO_ISSUE"
+
+PHYTO_READ=$(curl -s "$API_BASE/phytosanitary/$PHYTO_CERT_ID" \
+  -H "Authorization: Bearer $ECTA_TOKEN")
+if ! echo "$PHYTO_READ" | jq -e --arg cert "$PHYTO_CERT_NUMBER" '.success == true and (.data.status | ascii_upcase) == "ISSUED" and .data.certificateNumber == $cert' > /dev/null 2>&1; then
+    echo "$PHYTO_READ" | jq '.' 2>/dev/null || echo "$PHYTO_READ"
+    print_error "Phytosanitary certificate read-back did not match issued state"
+fi
+print_success "Phytosanitary certificate verified on ledger"
+
 # ============================================================================
 # STAGE 10: CUSTOMS CLEARANCE AND REJECTION TEST
 # ============================================================================
@@ -1473,6 +1713,7 @@ CUSTOMS_RESPONSE=$(curl -s -X POST "$API_BASE/customs" \
     \"quantity\": 50000,
     \"value\": 425000,
     \"currency\": \"USD\",
+    \"eudrCompliant\": true,
     \"destinationCountry\": \"Germany\",
     \"declarant\": \"Customs Agent\"
   }")
@@ -1568,6 +1809,7 @@ CUSTOMS2_RESPONSE=$(curl -s -X POST "$API_BASE/customs" \
     \"quantity\": 1000,
     \"value\": 10000,
     \"currency\": \"USD\",
+    \"eudrCompliant\": true,
     \"destinationCountry\": \"Ethiopia\",
     \"declarant\": \"Test Agent\"
   }")
@@ -1584,6 +1826,83 @@ CUSTOMS_REJECT=$(curl -s -X POST "$API_BASE/customs/declaration/$CUSTOMS2_ID/rej
     "rejectedBy": "customs_admin"
   }')
 require_api_success "Auxiliary customs declaration rejected" "$CUSTOMS_REJECT"
+
+# Border crossing follows the main shipment's cleared customs declaration
+# and must reference that same shipment and declaration on the ledger.
+print_step "6. Completing border crossing for the customs-cleared shipment..."
+BORDER_INITIATE=$(curl -s -X POST "$API_BASE/bordercrossing/initiate" \
+  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"crossingId\":\"$BORDER_CROSSING_ID\",
+    \"shipmentId\":\"$SHIPMENT_ID\",
+    \"contractId\":\"$CONTRACT_ID\",
+    \"exporterId\":\"$EXPORTER_ID\",
+    \"borderPost\":\"Galafi Border Post\",
+    \"borderCountry\":\"Djibouti\",
+    \"crossingType\":\"EXPORT\",
+    \"transitCountry\":\"Djibouti\",
+    \"finalDestination\":\"Hamburg, Germany\",
+    \"exitPermitNumber\":\"EXIT-E2E-$TIMESTAMP\",
+    \"customsDeclaration\":\"$CUSTOMS_ID\",
+    \"transportMode\":\"TRUCK\",
+    \"vehicleNumber\":\"ET-E2E-$TIMESTAMP\",
+    \"driverName\":\"E2E Border Driver\",
+    \"sealNumber\":\"SEAL-E2E-$TIMESTAMP\",
+    \"cargoWeight\":50000,
+    \"numberOfBags\":833
+  }")
+require_api_success "Border crossing initiated for cleared shipment" "$BORDER_INITIATE"
+
+BORDER_INSPECT=$(curl -s -X POST "$API_BASE/bordercrossing/$BORDER_CROSSING_ID/inspect" \
+  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"inspectorName\":\"E2E Border Inspector\",\"inspectionDate\":\"$(date -u +'%Y-%m-%dT%H:%M:%SZ')\",\"sealIntact\":true,\"physicalCondition\":\"GOOD\",\"documentationComplete\":true,\"findings\":\"Shipment seal and export documents match\",\"passed\":true}")
+require_api_success "Border crossing physical inspection passed" "$BORDER_INSPECT"
+
+BORDER_CLEAR_EXIT=$(curl -s -X POST "$API_BASE/bordercrossing/$BORDER_CROSSING_ID/clear" \
+  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"clearanceOfficer\":\"customs_admin\",\"certificateNumber\":\"EXIT-CERT-E2E-$TIMESTAMP\"}")
+require_api_success "Border crossing cleared for exit" "$BORDER_CLEAR_EXIT"
+
+BORDER_DEPARTURE=$(curl -s -X POST "$API_BASE/bordercrossing/$BORDER_CROSSING_ID/departure" \
+  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"departureDate\":\"$(date -u +'%Y-%m-%d')\"}")
+require_api_success "Shipment departure recorded at border" "$BORDER_DEPARTURE"
+
+BORDER_CROSS=$(curl -s -X POST "$API_BASE/bordercrossing/$BORDER_CROSSING_ID/crossing" \
+  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"crossingDate\":\"$(date -u +'%Y-%m-%d')\",\"borderCustomsOfficer\":\"E2E Djibouti Border Officer\",\"borderClearanceRef\":\"DJI-E2E-$TIMESTAMP\",\"borderStampURL\":\"https://local.invalid/stamps/E2E-$TIMESTAMP\"}")
+require_api_success "Foreign border crossing recorded" "$BORDER_CROSS"
+
+BORDER_LOCATION=$(curl -s -X POST "$API_BASE/bordercrossing/$BORDER_CROSSING_ID/location" \
+  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"location":"Djibouti Port","checkpoint":"E2E Port Gate"}')
+require_api_success "Border transit checkpoint recorded" "$BORDER_LOCATION"
+
+BORDER_ARRIVAL=$(curl -s -X POST "$API_BASE/bordercrossing/$BORDER_CROSSING_ID/arrival" \
+  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"arrivalDate\":\"$(date -u +'%Y-%m-%d')\",\"arrivalLocation\":\"Hamburg, Germany\"}")
+require_api_success "Shipment arrival recorded at destination" "$BORDER_ARRIVAL"
+
+BORDER_FINAL_CLEAR=$(curl -s -X POST "$API_BASE/bordercrossing/$BORDER_CROSSING_ID/clear" \
+  -H "Authorization: Bearer $CUSTOMS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"clearanceOfficer\":\"customs_admin\",\"certificateNumber\":\"FINAL-CROSS-E2E-$TIMESTAMP\"}")
+require_api_success "Border crossing closed after arrival" "$BORDER_FINAL_CLEAR"
+
+BORDER_READ=$(curl -s "$API_BASE/bordercrossing/$BORDER_CROSSING_ID" \
+  -H "Authorization: Bearer $CUSTOMS_TOKEN")
+if ! echo "$BORDER_READ" | jq -e '(.data.status // .status | ascii_upcase) == "CLEARED"' > /dev/null 2>&1; then
+    echo "$BORDER_READ" | jq '.' 2>/dev/null || echo "$BORDER_READ"
+    print_error "Border crossing did not reach final CLEARED state"
+fi
+print_success "Border crossing read back in final CLEARED state"
 
 # ============================================================================
 # STAGE 11: SHIPPING LIFECYCLE
@@ -1647,6 +1966,54 @@ shipping_chain_step "6. Vessel departure" POST "/shipments/$SHIPMENT_ID/vessel/d
 shipping_chain_step "7. In transit" POST "/shipments/$SHIPMENT_ID/in-transit/update" "{\"trackingNumber\":\"TRACK-${TIMESTAMP}\"}"
 shipping_chain_step "8. Arrive at destination" POST "/shipments/$SHIPMENT_ID/destination/arrive" "{\"notes\":\"Arrived Hamburg\"}"
 shipping_chain_step "9. Complete delivery" POST "/shipments/$SHIPMENT_ID/delivery/complete" "{\"deliveryNotes\":\"E2E delivery complete at Hamburg Coffee Terminal\"}"
+
+print_step "10. Courier dispatch, tracking update, and document receipt..."
+COURIER_SEND=$(curl -s -X POST "$API_BASE/courier/$SHIPMENT_ID/send" \
+  -H "Authorization: Bearer $SHIPPING_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"courierCompany\":\"E2E Document Courier\",
+    \"trackingNumber\":\"COURIER-E2E-$TIMESTAMP\",
+    \"documents\":[\"$BL_DOC_ID\",\"$INV_DOC_ID\",\"$COO_DOC_ID\"],
+    \"recipient\":\"Global Coffee Importers LLC\",
+    \"recipientAddress\":\"Hamburg, Germany\"
+  }")
+require_api_success "Export documents dispatched by courier" "$COURIER_SEND"
+
+COURIER_UPDATE=$(curl -s -X PUT "$API_BASE/courier/$SHIPMENT_ID/update-status" \
+  -H "Authorization: Bearer $SHIPPING_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"status\":\"IN_TRANSIT\",\"location\":\"E2E Addis Ababa dispatch center\",\"notes\":\"Courier tracking smoke test\"}")
+require_api_success "Courier tracking update recorded" "$COURIER_UPDATE"
+
+COURIER_RECEIVE=$(curl -s -X POST "$API_BASE/courier/$SHIPMENT_ID/receive" \
+  -H "Authorization: Bearer $SHIPPING_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"receivedDate\":\"$(date -u +'%Y-%m-%d')\",\"receivedBy\":\"E2E Buyer Representative\",\"condition\":\"GOOD\",\"notes\":\"Original export documents received\"}")
+require_api_success "Buyer receipt of courier documents confirmed" "$COURIER_RECEIVE"
+
+COURIER_STATUS=$(curl -s "$API_BASE/courier/$SHIPMENT_ID/status" \
+  -H "Authorization: Bearer $SHIPPING_TOKEN")
+if ! echo "$COURIER_STATUS" | jq -e --arg tracking "COURIER-E2E-$TIMESTAMP" '.success == true and .data.status == "DELIVERED" and .data.trackingNumber == $tracking' > /dev/null 2>&1; then
+    echo "$COURIER_STATUS" | jq '.' 2>/dev/null || echo "$COURIER_STATUS"
+    print_error "Courier status did not reconcile to delivered"
+fi
+print_success "Courier record reconciled to delivered"
+
+print_step "11. Filing an insurance claim against the canonical shipment after delivery..."
+INSURANCE_CLAIM=$(curl -s -X POST "$API_BASE/insurance/$INSURANCE_POLICY_NUMBER/claim" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"claimAmount\":1000,\"claimReason\":\"E2E delivered-shipment claim verification\",\"incidentDate\":\"$(date -u +'%Y-%m-%d')\",\"supportingDocuments\":[]}")
+require_api_success "E2E insurance claim recorded before contract closure" "$INSURANCE_CLAIM"
+
+INSURANCE_CLAIM_READ=$(curl -s "$API_BASE/insurance/$INSURANCE_POLICY_NUMBER" \
+  -H "Authorization: Bearer $EXPORTER_TOKEN")
+if ! echo "$INSURANCE_CLAIM_READ" | jq -e '.success == true and (.data.status | ascii_upcase) == "CLAIMED"' > /dev/null 2>&1; then
+    echo "$INSURANCE_CLAIM_READ" | jq '.' 2>/dev/null || echo "$INSURANCE_CLAIM_READ"
+    print_error "Insurance claim status did not persist before contract closure"
+fi
+print_success "Insurance claim recorded against the delivered canonical shipment"
 
 # ============================================================================
 # STAGE 12: PAYMENT LIFECYCLE WITH DOCUMENT WORKFLOW
@@ -1798,7 +2165,7 @@ else
 fi
 
 print_step "7. Settling canonical payment on ledger (with SWIFT + NBE retention)..."
-cat > /tmp/settle_payment.json <<EOF
+cat > "$SETTLE_PAYMENT_FILE" <<EOF
 {
   "exchangeRate": ${NBE_EXCHANGE_RATE},
   "retentionRate": 40,
@@ -1812,7 +2179,7 @@ EOF
 PAYMENT_SETTLE=$(curl -s -X POST "$API_BASE/payments/$PAYMENT_ID/settle" \
   -H "Authorization: Bearer $BANK_TOKEN" \
   -H "Content-Type: application/json" \
-  -d @/tmp/settle_payment.json)
+  -d @"$SETTLE_PAYMENT_FILE")
 
 if echo "$PAYMENT_SETTLE" | jq -e '.success // .data.success' > /dev/null 2>&1; then
     print_success "Payment settled"
@@ -1821,6 +2188,166 @@ else
     echo "$PAYMENT_SETTLE" | jq '.'
     exit 1
 fi
+
+# ============================================================================
+# STAGE 13: NBE PROCEEDS, FOREX REPATRIATION, AND ECTA CONTRACT CLOSURE
+# ============================================================================
+print_header "STAGE 13: POST-SETTLEMENT AND POST-DELIVERY CLOSURE"
+
+RETENTION_AMOUNT=$(awk -v amount="$PAYMENT_AMOUNT" 'BEGIN { printf "%.2f", amount * 0.40 }')
+RELEASE_AMOUNT=$(awk -v amount="$PAYMENT_AMOUNT" 'BEGIN { printf "%.2f", amount * 0.60 }')
+RETENTION_AMOUNT_BIRR=$(awk -v amount="$RETENTION_AMOUNT" -v rate="$NBE_EXCHANGE_RATE" 'BEGIN { printf "%.2f", amount * rate }')
+
+print_step "1. NBE confirms the bank-settled payment..."
+NBE_CONFIRM=$(curl -s -X PUT "$API_BASE/payments/$PAYMENT_ID/confirm" \
+  -H "Authorization: Bearer $NBE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"confirmedBy":"nbe_admin","confirmationType":"NBE_APPROVAL","remarks":"E2E settlement confirmation"}')
+if echo "$NBE_CONFIRM" | jq -e '.success == true' > /dev/null 2>&1; then
+    print_success "NBE confirmed payment settlement"
+else
+    print_error "NBE payment confirmation failed"
+    echo "$NBE_CONFIRM" | jq '.'
+    exit 1
+fi
+
+print_step "2. NBE releases the non-retained exporter proceeds..."
+NBE_RELEASE=$(curl -s -X POST "$API_BASE/payments/$PAYMENT_ID/release" \
+  -H "Authorization: Bearer $NBE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"exporterID\": \"$EXPORTER_ID\",
+    \"amount\": $PAYMENT_AMOUNT,
+    \"releaseDate\": \"$(date -u +'%Y-%m-%dT%H:%M:%SZ')\"
+  }")
+if echo "$NBE_RELEASE" | jq -e '.success == true' > /dev/null 2>&1; then
+    print_success "NBE released $RELEASE_AMOUNT USD (60%) to the exporter"
+else
+    print_error "NBE proceeds release failed"
+    echo "$NBE_RELEASE" | jq '.'
+    exit 1
+fi
+
+print_step "3. NBE converts the retained policy share to ETB..."
+RETENTION_CONVERT=$(curl -s -X POST "$API_BASE/payments/$PAYMENT_ID/convert-retention" \
+  -H "Authorization: Bearer $NBE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"exchangeRate\": $NBE_EXCHANGE_RATE,
+    \"amountBirr\": $RETENTION_AMOUNT_BIRR,
+    \"convertedBy\": \"nbe_admin\",
+    \"conversionRef\": \"E2E-CONVERT-$PAYMENT_ID\",
+    \"conversionDate\": \"$(date -u +'%Y-%m-%d')\"
+  }")
+if echo "$RETENTION_CONVERT" | jq -e '.success == true' > /dev/null 2>&1; then
+    print_success "NBE converted $RETENTION_AMOUNT USD (40%) to $RETENTION_AMOUNT_BIRR ETB"
+else
+    print_error "NBE retention conversion failed"
+    echo "$RETENTION_CONVERT" | jq '.'
+    exit 1
+fi
+
+print_step "4. NBE records export-proceeds repatriation..."
+NBE_REPATRIATION=$(curl -s -X POST "$API_BASE/payments/$PAYMENT_ID/forex-repatriation" \
+  -H "Authorization: Bearer $NBE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"repatriationAmount\": $RELEASE_AMOUNT,
+    \"repatriationCurrency\": \"USD\",
+    \"exchangeRate\": $NBE_EXCHANGE_RATE,
+    \"swiftReference\": \"E2E-REMIT-$PAYMENT_ID\",
+    \"nbeApprovalRef\": \"E2E-NBE-REMIT-$PAYMENT_ID\"
+  }")
+if echo "$NBE_REPATRIATION" | jq -e '.success == true' > /dev/null 2>&1; then
+    print_success "NBE recorded repatriation of $RELEASE_AMOUNT USD"
+else
+    print_error "NBE forex repatriation failed"
+    echo "$NBE_REPATRIATION" | jq '.'
+    exit 1
+fi
+
+print_step "5. Verifying post-delivery payment, LC, and repatriation milestones..."
+POST_DELIVERY_STATUS=$(curl -s "$API_BASE/post-delivery/$SHIPMENT_ID/status" \
+  -H "Authorization: Bearer $ECTA_TOKEN")
+if echo "$POST_DELIVERY_STATUS" | jq -e '.success == true and .data.paymentReceived == true and .data.lcSettled == true and .data.forexRepatriated == true' > /dev/null 2>&1; then
+    print_success "Payment, LC settlement, and forex repatriation milestones reconciled"
+else
+    print_error "Post-delivery milestones are incomplete"
+    echo "$POST_DELIVERY_STATUS" | jq '.'
+    exit 1
+fi
+
+print_step "6. ECTA records a passing final audit..."
+ECTA_AUDIT=$(curl -s -X POST "$API_BASE/post-delivery/$SHIPMENT_ID/ecta-audit" \
+  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"auditResult":"PASSED","auditNotes":"E2E final audit after delivery, insurance claim, settlement and repatriation"}')
+if echo "$ECTA_AUDIT" | jq -e '.success == true' > /dev/null 2>&1; then
+    print_success "ECTA final audit passed"
+else
+    print_error "ECTA final audit failed"
+    echo "$ECTA_AUDIT" | jq '.'
+    exit 1
+fi
+
+print_step "7. ECTA closes the completed export contract..."
+CONTRACT_CLOSE=$(curl -s -X POST "$API_BASE/post-delivery/$SHIPMENT_ID/close-contract" \
+  -H "Authorization: Bearer $ECTA_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{}')
+if echo "$CONTRACT_CLOSE" | jq -e '.success == true and .data.blockchainSynced == true' > /dev/null 2>&1; then
+    print_success "Export contract closed on the ledger"
+else
+    print_error "Post-delivery contract closure failed"
+    echo "$CONTRACT_CLOSE" | jq '.'
+    exit 1
+fi
+
+FINAL_POST_DELIVERY_STATUS=$(curl -s "$API_BASE/post-delivery/$SHIPMENT_ID/status" \
+  -H "Authorization: Bearer $ECTA_TOKEN")
+if echo "$FINAL_POST_DELIVERY_STATUS" | jq -e '.success == true and .data.overallStatus == "COMPLETED" and .data.contractClosed == true and .data.ectaAuditResult == "PASSED"' > /dev/null 2>&1; then
+    print_success "Post-delivery workflow completed"
+else
+    print_error "Final post-delivery status is incomplete"
+    echo "$FINAL_POST_DELIVERY_STATUS" | jq '.'
+    exit 1
+fi
+
+# ============================================================================
+# SUPPLEMENTARY WORKFLOW: EXTENDED MODULE READS
+# ============================================================================
+print_header "SUPPLEMENTARY WORKFLOW: EXTENDED MODULE SMOKE TESTS"
+
+read_smoke() {
+    local path="$1"
+    local token="$2"
+    local label="$3"
+    local response
+    response=$(curl -s "$API_BASE$path" -H "Authorization: Bearer $token")
+    require_api_success "$label" "$response"
+}
+
+read_smoke "/market" "$ECX_TOKEN" "Market overview read"
+read_smoke "/market/prices" "$ECX_TOKEN" "Market prices read"
+read_smoke "/market/trends" "$ECX_TOKEN" "Market trends read"
+read_smoke "/ecx/market" "$ECX_TOKEN" "ECX market read"
+read_smoke "/ecx/grading-standards" "$ECX_TOKEN" "ECX grading standards read"
+read_smoke "/ecx/lots" "$ECX_TOKEN" "ECX lot inventory read"
+read_smoke "/warehouse/inventory" "$ECX_TOKEN" "Warehouse inventory read"
+read_smoke "/warehouse/receipts" "$ECX_TOKEN" "Warehouse receipts read"
+read_smoke "/land-transport" "$SHIPPING_TOKEN" "Land transport list read"
+read_smoke "/land-transport/$SHIPMENT_ID/status" "$SHIPPING_TOKEN" "Shipment land transport status read"
+read_smoke "/bordercrossing" "$CUSTOMS_TOKEN" "Border crossing list read"
+read_smoke "/certificates/phyto" "$ECTA_TOKEN" "Phytosanitary certificate list read"
+read_smoke "/eudr/statements" "$ECTA_TOKEN" "EUDR statements read"
+
+PERMITS_READ=$(curl -s "$API_BASE/permits/outstanding/all" \
+  -H "Authorization: Bearer $BANK_TOKEN")
+if ! echo "$PERMITS_READ" | jq -e 'type == "array"' > /dev/null 2>&1; then
+    echo "$PERMITS_READ" | jq '.' 2>/dev/null || echo "$PERMITS_READ"
+    print_error "Outstanding permits read did not return the documented array response"
+fi
+print_success "Outstanding export permits read ($(echo "$PERMITS_READ" | jq 'length') records)"
 
 # ============================================================================
 # FINAL SUMMARY
@@ -1842,7 +2369,15 @@ echo -e "${GREEN}✓${NC} Stage 8:  Document Signing Workflow"
 echo -e "${GREEN}✓${NC} Stage 9:  Quality inspection and export permit"
 echo -e "${GREEN}✓${NC} Stage 10: Customs clearance and auxiliary rejection"
 echo -e "${GREEN}✓${NC} Stage 11: Shipping lifecycle (9 chain steps)"
-echo -e "${GREEN}✓${NC} Stage 12: Payment with Document Workflow"
+echo -e "${GREEN}✓${NC} Stage 12: Payment with Document Workflow and bank settlement"
+echo -e "${GREEN}✓${NC} Stage 13: NBE confirmation, proceeds release, retention conversion, repatriation, ECTA audit and contract closure"
+echo -e "${GREEN}✓${NC} Extended: ECX lot intake, grading, contract assignment, release"
+echo -e "${GREEN}✓${NC} Extended: EUDR submission and ECTA verification"
+echo -e "${GREEN}✓${NC} Extended: Phytosanitary request, inspection, issuance and ledger read-back"
+echo -e "${GREEN}✓${NC} Extended: Border inspection, exit, transit, arrival and final clearance"
+echo -e "${GREEN}✓${NC} Extended: Courier dispatch, tracking, document receipt and status reconciliation"
+echo -e "${GREEN}✓${NC} Extended: Isolated insurance policy registration, read-back and claim"
+echo -e "${GREEN}✓${NC} Extended: Market, warehouse, logistics, permits and compliance read-only endpoints"
 echo ""
 echo -e "${BOLD}${CYAN}Workflows Tested:${NC}"
 echo -e "${MAGENTA}═══════════════════════════════════════════════════════════${NC}"
@@ -1855,7 +2390,9 @@ echo -e "  → LC amendment; bank payment document review in Stage 12"
 echo -e "  → Rejection workflows (application, contract, document, customs, SWIFT)"
 echo -e "  → Multiple buyers/contracts per exporter"
 echo -e "  → Complete shipping lifecycle"
-echo -e "  → Payment settlement with SWIFT"
+echo -e "  → Payment settlement with SWIFT, NBE proceeds/repatriation, and post-delivery contract closure"
+echo -e "  → ECX lot, EUDR, phytosanitary, border crossing, courier and insurance workflows"
+echo -e "  → Read-only market, warehouse, land-transport, permits and compliance endpoint checks"
 echo ""
 echo -e "${BOLD}${CYAN}Test Result:${NC}"
 echo -e "${MAGENTA}═══════════════════════════════════════════════════════════${NC}"

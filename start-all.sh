@@ -19,8 +19,8 @@
 # 6. Verifies the database is reachable (the API runs the tracked
 #    migrations itself on startup — this script does not re-apply them,
 #    and the final banner says SKIPPED when no migrations ran here)
-# 7. Starts IPFS and the API/UI services, then asks for current approved
-#    USD buy/sell rates and applies the NBE exchange rate and retention policy.
+# 7. Starts IPFS and prepares the API/UI services, then asks for current
+#    approved USD buy/sell rates and applies the NBE exchange rate and policy.
 # 8. Uses an existing Let's Encrypt certificate to configure/start nginx;
 #    it never requests or renews certificates.
 #
@@ -117,6 +117,7 @@ SKIP_BLOCKCHAIN=false
 SKIP_TESTS=false
 CLEAN=false
 VERBOSE=false
+START_MODE="dev"
 
 # Compose command (v2 plugin preferred, v1 binary as fallback). Detected once
 # in main(); every compose call in this script uses $COMPOSE.
@@ -138,6 +139,27 @@ detect_compose() {
 parse_arguments() {
     while [[ $# -gt 0 ]]; do
         case $1 in
+            --mode)
+                if [[ $# -lt 2 || "$2" == --* ]]; then
+                    echo "Option --mode requires dev or production"
+                    show_usage
+                    exit 1
+                fi
+                case "$2" in
+                    dev|development)
+                        START_MODE="dev"
+                        ;;
+                    production|prod)
+                        START_MODE="production"
+                        ;;
+                    *)
+                        echo "Invalid startup mode: $2 (choose dev or production)"
+                        show_usage
+                        exit 1
+                        ;;
+                esac
+                shift 2
+                ;;
             --skip-prerequisites)
                 SKIP_PREREQUISITES=true
                 shift
@@ -179,6 +201,8 @@ show_usage() {
     echo "Usage: $0 [OPTIONS]"
     echo ""
     echo "Options:"
+    echo "  --mode MODE           Startup mode: dev (default) or production"
+    echo "                        production is a strict local test profile, not a deployment"
     echo "  --skip-prerequisites   Skip prerequisite checks (not recommended)"
     echo "  --skip-build          Skip npm install steps"
     echo "  --skip-blockchain     Skip blockchain network startup"
@@ -189,9 +213,35 @@ show_usage() {
     echo "  --help, -h            Show this help message"
     echo ""
     echo "Examples:"
-    echo "  ./start-all.sh                    # Full startup with all checks"
+    echo "  ./start-all.sh --mode dev         # Development profile (local payment mock enabled)"
+    echo "  ./start-all.sh --mode production  # Local dev-mirror profile (simulations enabled)"
+    echo "  ./start-all.sh                    # Defaults to development mode"
     echo "  ./start-all.sh --skip-build       # Skip npm install"
-    echo "  ./start-all.sh --skip-blockchain  # Start only API and UI"
+    echo "  ./start-all.sh --skip-blockchain  # Skip local Fabric setup"
+}
+
+configure_startup_mode() {
+    export NODE_ENV="development"
+
+    if [ "$START_MODE" = "production" ]; then
+        export CECBS_DEPLOYMENT_PROFILE="dev-mirror"
+        export CECBS_LOCAL_TEST_SIMULATIONS_ENABLED="true"
+        export FABRIC_REQUIRED="true"
+        export SKIP_SERVICE_CHARGES="false"
+        export CBE_BIRR_MOCK_ENABLED="true"
+        export SWIFT_TRANSPORT_MODE="mock"
+        export SWIFT_MOCK_SEND_ENABLED="true"
+        export SWIFT_SIMULATION_ENABLED="true"
+        write_warning "Production mode here is a local test profile with simulated payment flows; it is not production deployment."
+    else
+        export CECBS_DEPLOYMENT_PROFILE="development"
+        export CECBS_LOCAL_TEST_SIMULATIONS_ENABLED="false"
+        export CBE_BIRR_MOCK_ENABLED="true"
+        export SWIFT_TRANSPORT_MODE="mock"
+        export SWIFT_MOCK_SEND_ENABLED="true"
+        export SWIFT_SIMULATION_ENABLED="true"
+        write_info "Development mode selected; CBE Birr and SWIFT simulations are enabled."
+    fi
 }
 
 # Helper functions for pretty output
@@ -2536,6 +2586,7 @@ main() {
     
     # Parse arguments
     parse_arguments "$@"
+    configure_startup_mode
 
     # Which compose binary to use (v2 plugin preferred, v1 fallback)
     detect_compose
@@ -2713,6 +2764,21 @@ show_manual_startup_instructions() {
     echo -e "  ${COLOR_CYAN}${COLOR_BOLD}UI:${COLOR_RESET}  http://localhost:${UI_PORT}"
     echo -e "  ${COLOR_CYAN}${COLOR_BOLD}Health:${COLOR_RESET} http://localhost:${API_PORT}/health"
     echo -e "  ${COLOR_CYAN}${COLOR_BOLD}API Docs:${COLOR_RESET} http://localhost:${API_PORT}/api-docs"
+    echo ""
+    write_step "Selected application startup mode: $START_MODE"
+    write_info "API/UI are not launched by this preparation script; run the commands below in separate terminals."
+    write_info "A healthy API/UI already running is preserved and must be restarted manually to apply this mode."
+    if [ "$START_MODE" = "production" ]; then
+        write_info "Strict local profile with simulated CBE Birr and SWIFT flows; simulated payments are not real provider transactions."
+        write_info "API (build, then run with explicit local simulation opt-in):"
+        echo "  cd \"$API_DIR\" && npm run build && NODE_ENV=development CECBS_DEPLOYMENT_PROFILE=dev-mirror CECBS_LOCAL_TEST_SIMULATIONS_ENABLED=true FABRIC_REQUIRED=true SKIP_SERVICE_CHARGES=false CBE_BIRR_MOCK_ENABLED=true SWIFT_TRANSPORT_MODE=mock SWIFT_MOCK_SEND_ENABLED=true SWIFT_SIMULATION_ENABLED=true npm start"
+        write_info "UI (production build and server):"
+        echo "  cd \"$UI_DIR\" && npm run build && npm start"
+    else
+        write_info "Development profile: CBE Birr and SWIFT simulations are enabled."
+        write_info "API: cd \"$API_DIR\" && NODE_ENV=development CECBS_DEPLOYMENT_PROFILE=development CBE_BIRR_MOCK_ENABLED=true SWIFT_TRANSPORT_MODE=mock SWIFT_MOCK_SEND_ENABLED=true SWIFT_SIMULATION_ENABLED=true npm run dev"
+        write_info "UI:  cd \"$UI_DIR\" && npm run dev"
+    fi
     if [ "$NGINX_CERT_STATUS" = "running" ]; then
         echo -e "  ${COLOR_CYAN}${COLOR_BOLD}HTTPS:${COLOR_RESET} https://${NGINX_DOMAIN:-coffeex.cbe.com.et}"
     fi

@@ -15,6 +15,7 @@ async function openPaymentPrompt(overrides: Record<string, unknown> = {}) {
     window.dispatchEvent(new CustomEvent(SERVICE_CHARGE_REQUIRED_EVENT, {
       detail: {
         mockCbeBirrEnabled: true,
+        mockMobileBankingEnabled: true,
         invoice: {
           invoiceId: 'SC-TEST-SELECTOR',
           serviceCode: 'TEST_SERVICE',
@@ -64,6 +65,15 @@ describe('ServiceChargePaymentPrompt payment method selection', () => {
     expect((screen.getByRole('button', { name: 'Submit transfer details' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('shows the CBE Birr logo for USSD and the CBE logo for mobile banking', async () => {
+    await openPaymentPrompt();
+
+    const cbeBirrOption = screen.getByRole('radio', { name: 'CBE Birr USSD (simulation only)' });
+    const mobileBankingOption = screen.getByRole('radio', { name: 'Mobile banking (mock)' });
+    expect(cbeBirrOption.closest('label')?.querySelector('img')?.getAttribute('src')).toBe('/logo/cbe-birr.svg');
+    expect(mobileBankingOption.closest('label')?.querySelector('img')?.getAttribute('src')).toBe('/logo/cbe.png');
+  });
+
   it('submits bank details without depending on an active USSD attempt', async () => {
     mockPost.mockResolvedValue({
       status: 200,
@@ -94,5 +104,82 @@ describe('ServiceChargePaymentPrompt payment method selection', () => {
       expect.objectContaining({ headers: { 'Content-Type': 'multipart/form-data' } }),
     );
     expect(await screen.findByText(/Transfer details submitted for staff verification/)).not.toBeNull();
+  });
+
+  it('shows and clears the pending clock around an unsuccessful USSD request', async () => {
+    let rejectRequest!: (error: Error) => void;
+    mockPost.mockReturnValue(new Promise((_, reject) => {
+      rejectRequest = reject;
+    }) as never);
+    await openPaymentPrompt();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'CBE Birr USSD (simulation only)' }));
+    fireEvent.change(screen.getByLabelText('Ethiopian mobile number'), { target: { value: '0912345678' } });
+    const sendButton = screen.getByRole('button', { name: 'Send mock USSD push' });
+    fireEvent.click(sendButton);
+
+    await waitFor(() => expect(sendButton.getAttribute('aria-busy')).toBe('true'));
+    expect(sendButton.querySelector('svg')).not.toBeNull();
+
+    await act(async () => rejectRequest(new Error('connection failed')));
+    expect(await screen.findByText('connection failed')).not.toBeNull();
+    await waitFor(() => expect(sendButton.getAttribute('aria-busy')).toBeNull());
+  });
+
+  it('submits a confirmed mock mobile banking prompt for staff verification', async () => {
+    mockPost
+      .mockResolvedValueOnce({
+        status: 201,
+        statusText: 'Created',
+        headers: {},
+        config: { headers: {} },
+        data: { data: { attemptId: 'MOBILE-MOCK-TEST', phoneNumber: '+25191****78' } },
+      } as never)
+      .mockResolvedValueOnce({
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config: { headers: {} },
+        data: { data: { paymentReference: 'MOCK-MOBILE-123', paymentDate: '2026-12-11' } },
+      } as never);
+    await openPaymentPrompt();
+
+    fireEvent.click(screen.getByText('Mobile banking (mock)'));
+    fireEvent.change(screen.getByLabelText('Ethiopian mobile number'), { target: { value: '0912345678' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send mock mobile banking prompt' }));
+
+    expect(await screen.findByText(/Mock payment prompt sent to \+25191\*\*\*\*78/)).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm mock payment' }));
+
+    expect(await screen.findByText(/Mock mobile banking payment MOCK-MOBILE-123 submitted for staff verification/)).not.toBeNull();
+    expect(mockPost).toHaveBeenNthCalledWith(
+      1,
+      '/service-charges/invoices/SC-TEST-SELECTOR/mobile-banking/mock-push',
+      { phoneNumber: '0912345678', payerEmail: 'test@example.invalid' },
+    );
+    expect(mockPost).toHaveBeenNthCalledWith(
+      2,
+      '/service-charges/invoices/SC-TEST-SELECTOR/mobile-banking/mock-confirm',
+      {
+        attemptId: 'MOBILE-MOCK-TEST',
+        outcome: 'ACCEPTED',
+        payerEmail: 'test@example.invalid',
+      },
+    );
+  });
+
+  it('restores an active mobile banking prompt when the payment dialog is reopened', async () => {
+    await openPaymentPrompt({
+      mockMobileBankingAttemptId: 'MOBILE-MOCK-ACTIVE',
+      mockMobileBankingStatus: 'PUSH_SENT',
+      mockMobileBankingPhone: '+25191****78',
+      mockMobileBankingInProgress: true,
+    });
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Mobile banking (mock)' }));
+
+    expect(screen.getByText(/Mock payment prompt sent to \+25191\*\*\*\*78/)).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Confirm mock payment' })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send mock mobile banking prompt' })).toBeNull();
   });
 });

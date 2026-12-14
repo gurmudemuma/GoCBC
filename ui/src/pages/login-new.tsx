@@ -4,7 +4,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Box, Container, TextField, Button, Typography, Alert,
-  InputAdornment, IconButton, CircularProgress, Divider,
+  InputAdornment, IconButton, Divider,
   Grid, Stack, alpha, Checkbox, FormControlLabel,
   Chip, Fade, Zoom, Paper,
 } from '@mui/material';
@@ -14,6 +14,7 @@ import {
 } from '@mui/icons-material';
 import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/router';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 
 const LoginPage: React.FC = () => {
   const [username, setUsername] = useState('');
@@ -147,8 +148,8 @@ const LoginPage: React.FC = () => {
                       <TextField fullWidth type={showPassword ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} required placeholder="Enter your password" InputProps={{ startAdornment: (<InputAdornment position="start"><Lock sx={{ color: '#9e9e9e' }} /></InputAdornment>), endAdornment: (<InputAdornment position="end"><IconButton onClick={() => setShowPassword(!showPassword)} edge="end" size="small" sx={{ color: '#9e9e9e' }}>{showPassword ? <VisibilityOff /> : <Visibility />}</IconButton></InputAdornment>) }} sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2, backgroundColor: '#f5f5f5', transition: 'all 0.2s ease', '& fieldset': { borderColor: 'transparent' }, '&:hover': { backgroundColor: '#eeeeee', '& fieldset': { borderColor: 'transparent' } }, '&.Mui-focused': { backgroundColor: 'white', boxShadow: `0 0 0 3px ${alpha('#1976d2', 0.1)}`, '& fieldset': { borderColor: '#1976d2', borderWidth: '2px' } } } }} />
                     </Box>
                     <FormControlLabel control={<Checkbox checked={rememberMe} onChange={(e) => setRememberMe(e.target.checked)} sx={{ color: '#bdbdbd', '&.Mui-checked': { color: '#1976d2' } }} />} label={<Typography variant="body2" sx={{ color: '#616161' }}>Remember me on this device</Typography>} />
-                    <Button fullWidth type="submit" variant="contained" size="large" disabled={loading} sx={{ py: 1.75, borderRadius: 2, textTransform: 'none', fontSize: '1rem', fontWeight: 600, background: 'linear-gradient(135deg, #1976d2 0%, #1565c0 100%)', boxShadow: '0 4px 12px rgba(25, 118, 210, 0.3)', transition: 'all 0.2s ease', '&:hover': { background: 'linear-gradient(135deg, #1565c0 0%, #0d47a1 100%)', boxShadow: '0 6px 16px rgba(25, 118, 210, 0.4)', transform: 'translateY(-1px)' }, '&:active': { transform: 'translateY(0px)' }, '&:disabled': { background: 'linear-gradient(135deg, #1976d2 0%, #1565c0 100%)', opacity: 0.6 } }}>
-                      {loading ? <CircularProgress size={24} sx={{ color: 'white' }} /> : 'Sign In'}
+                    <Button fullWidth type="submit" variant="contained" size="large" disabled={loading} startIcon={loading ? <PendingClockIcon /> : undefined} sx={{ py: 1.75, borderRadius: 2, textTransform: 'none', fontSize: '1rem', fontWeight: 600, background: 'linear-gradient(135deg, #1976d2 0%, #1565c0 100%)', boxShadow: '0 4px 12px rgba(25, 118, 210, 0.3)', transition: 'all 0.2s ease', '&:hover': { background: 'linear-gradient(135deg, #1565c0 0%, #0d47a1 100%)', boxShadow: '0 6px 16px rgba(25, 118, 210, 0.4)', transform: 'translateY(-1px)' }, '&:active': { transform: 'translateY(0px)' }, '&:disabled': { background: 'linear-gradient(135deg, #1976d2 0%, #1565c0 100%)', opacity: 0.6 } }}>
+                      Sign In
                     </Button>
                   </Stack>
                 </form>

@@ -9,7 +9,6 @@ import {
   Select,
   InputNumber,
   DatePicker,
-  Button,
   Space,
   Divider,
   Alert,
@@ -17,6 +16,7 @@ import {
   notification,
   Tag,
 } from 'antd';
+import { PendingClockAntButton as Button } from '@/components/common/PendingClockAntButton';
 import {
   SendOutlined,
   CheckCircleOutlined,

@@ -5,6 +5,7 @@ import { Close, LocalShipping, Send } from '@mui/icons-material';
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
 import { useNotification } from '@/hooks/useNotification';
 import { getPortalBrand } from '@/components/shared/portal';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 
 const CUSTOMS_COLORS = { navy: getPortalBrand('CUSTOMS').primary };
 
@@ -221,7 +222,7 @@ const BorderCrossingInitiationDialog: React.FC<BorderCrossingInitiationDialogPro
       <Divider />
       <DialogActions sx={{ px: 2, py: 1.25, bgcolor: '#f5f5f5', borderTop: '1px solid #e0e0e0', gap: 0.75, '& .MuiButton-root': { minHeight: 32, textTransform: 'none' } }}>
         <Button onClick={onClose} disabled={submitting}>Cancel</Button>
-        <Button variant="contained" onClick={handleSubmit} disabled={submitting} startIcon={submitting ? <CircularProgress size={16} /> : <Send />} sx={{ bgcolor: CUSTOMS_COLORS.navy }}>
+        <Button variant="contained" onClick={handleSubmit} disabled={submitting} startIcon={submitting ? <PendingClockIcon /> : <Send />} sx={{ bgcolor: CUSTOMS_COLORS.navy }}>
           {submitting ? 'Submitting...' : 'Initiate Crossing'}
         </Button>
       </DialogActions>

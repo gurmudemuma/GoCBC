@@ -3,12 +3,14 @@
 
 import React, { useState, useEffect } from 'react';
 import {
-  Box, Card, CardContent, Typography, Button, Dialog, DialogTitle,
+  Box, Card, CardContent, Typography, Dialog, DialogTitle,
   DialogContent, DialogActions, TextField, Grid, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, Paper, Chip,
-  Alert, IconButton, Tooltip, Select, MenuItem, FormControl,
+  Alert, Tooltip, Select, MenuItem, FormControl,
   InputLabel
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import {
   Add as AddIcon,
   Visibility as ViewIcon,

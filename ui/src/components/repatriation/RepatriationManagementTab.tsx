@@ -13,7 +13,6 @@ import {
   TextField,
   MenuItem,
   Chip,
-  IconButton,
   Tooltip,
   Alert,
   CircularProgress,
@@ -24,6 +23,7 @@ import {
   DialogActions,
   Menu,
 } from '@mui/material';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import { GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
 import {
   Visibility,
@@ -43,6 +43,7 @@ import { DashboardKPI } from '@/components/modern';
 import { PortalDataGrid } from '@/components/shared/portal';
 import { BlockchainStatusIcon, BlockchainTxChip } from '@/components/blockchain';
 import { useNotification } from '@/hooks/useNotification';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 import RepatriationDetailsDialog from './RepatriationDetailsDialog';
 import RepatriationCompliancePanel from './RepatriationCompliancePanel';
 
@@ -760,6 +761,7 @@ const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ r
           <Button
             variant="contained"
             disabled={actionBusy || !penaltyForm.penaltyAmount || !penaltyForm.penaltyCurrency.trim() || !penaltyForm.reason.trim()}
+            startIcon={actionBusy ? <PendingClockIcon /> : undefined}
             sx={{ backgroundColor: NBE_COLORS.error, '&:hover': { backgroundColor: '#b71c1c' } }}
             onClick={handleApplyPenalty}
           >
@@ -810,6 +812,7 @@ const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ r
           <Button
             variant="contained"
             disabled={actionBusy || !waiverForm.reason.trim()}
+            startIcon={actionBusy ? <PendingClockIcon /> : undefined}
             sx={{ backgroundColor: NBE_COLORS.bronze, '&:hover': { backgroundColor: NBE_COLORS.lightBronze } }}
             onClick={handleApproveWaiver}
           >

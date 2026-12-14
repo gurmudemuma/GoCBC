@@ -4,13 +4,13 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
-  Button,
   TextField,
   MenuItem,
   Grid,
   Typography,
   Alert,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import { bankAccountHelperText, validateBankAccount, validateBIC } from '@/utils/fieldValidation';
 
 interface PaymentMethodFormsProps {

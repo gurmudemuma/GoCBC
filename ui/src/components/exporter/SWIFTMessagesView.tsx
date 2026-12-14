@@ -10,7 +10,6 @@ import {
   Descriptions,
   Alert,
   Space,
-  Button,
   Input,
   Select,
   Modal,
@@ -19,6 +18,7 @@ import {
   Tooltip,
   Progress,
 } from 'antd';
+import { PendingClockAntButton as Button } from '@/components/common/PendingClockAntButton';
 import {
   EyeOutlined,
   SearchOutlined,

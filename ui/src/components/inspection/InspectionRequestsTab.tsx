@@ -9,7 +9,6 @@ import {
   Card,
   CardContent,
   Typography,
-  Button,
   TextField,
   Dialog,
   DialogTitle,
@@ -17,12 +16,14 @@ import {
   DialogActions,
   MenuItem,
   Chip,
-  IconButton,
   Tooltip,
   Alert,
   CircularProgress,
   InputAdornment,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 import { GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
 import {
   Visibility,
@@ -893,6 +894,7 @@ const InspectionRequestsTab: React.FC = () => {
           <DialogActions>
             <Button onClick={() => { setConductDialogOpen(false); setSelectedInspection(null); }} disabled={conductSubmitting}>Cancel</Button>
             <Button variant="contained" onClick={handleConductSubmit} disabled={conductSubmitting}
+              startIcon={conductSubmitting ? <PendingClockIcon /> : undefined}
               sx={{ bgcolor: ECTA_COLORS.green }}>
               {conductSubmitting ? 'Saving…' : 'Complete Inspection'}
             </Button>

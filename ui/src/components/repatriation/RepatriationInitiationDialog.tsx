@@ -17,7 +17,6 @@ import {
   Divider,
   Alert,
   IconButton,
-  CircularProgress,
   InputAdornment,
   Autocomplete,
   Chip,
@@ -34,6 +33,7 @@ import {
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
 import { useNotification } from '@/hooks/useNotification';
 import { bankAccountHelperText, validateBankAccount, validateBIC } from '@/utils/fieldValidation';
+import PendingClockIcon from '@/components/common/PendingClockIcon';
 
 const CBE_COLORS = {
   purple: '#9b30b7',
@@ -645,7 +645,7 @@ const RepatriationInitiationDialog: React.FC<RepatriationInitiationDialogProps> 
           variant="contained"
           onClick={handleSubmit}
           disabled={submitting || !formData.paymentId || !policy || exchangeRate === null}
-          startIcon={submitting ? <CircularProgress size={16} /> : <Send />}
+          startIcon={submitting ? <PendingClockIcon /> : <Send />}
           sx={{ bgcolor: CBE_COLORS.purple }}
         >
           {submitting ? 'Submitting...' : 'Initiate Repatriation'}

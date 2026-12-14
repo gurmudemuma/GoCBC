@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Radio, RadioGroup, Stack, TextField, Typography,
+  Alert, Box, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography,
 } from '@mui/material';
 import api from '@/utils/api';
+import { getPaymentStatusIcon } from '@/utils/paymentStatusIcon';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
+import ServiceChargePaymentMethodSelector from '@/components/common/ServiceChargePaymentMethodSelector';
 import {
   SERVICE_CHARGE_REQUIRED_EVENT,
   ServiceChargePromptDetails,
@@ -15,7 +18,8 @@ type MockAttempt = {
   status: 'PUSH_SENT' | 'PIN_REQUIRED';
   pinAttempts: number;
 };
-type PaymentMethod = 'BANK_TRANSFER' | 'CBE_BIRR_USSD';
+type PaymentMethod = 'BANK_TRANSFER' | 'CBE_BIRR_USSD' | 'MOBILE_BANKING_MOCK';
+type MobileBankingAttempt = { attemptId: string; phoneNumber: string };
 
 export default function ServiceChargePaymentPrompt() {
   const [details, setDetails] = useState<ServiceChargePromptDetails | null>(null);
@@ -24,6 +28,8 @@ export default function ServiceChargePaymentPrompt() {
   const [paymentDate, setPaymentDate] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [attempt, setAttempt] = useState<MockAttempt | null>(null);
+  const [mobileBankingPhone, setMobileBankingPhone] = useState('');
+  const [mobileBankingAttempt, setMobileBankingAttempt] = useState<MobileBankingAttempt | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -33,10 +39,15 @@ export default function ServiceChargePaymentPrompt() {
       const customEvent = event as CustomEvent<ServiceChargePromptDetails>;
       setDetails(customEvent.detail);
       setPhoneNumber('');
+      setMobileBankingPhone('');
       setPaymentReference(customEvent.detail.invoice.paymentReference || '');
       setPaymentDate(customEvent.detail.invoice.paymentDate || '');
       const { invoice } = customEvent.detail;
-      setPaymentMethod(invoice.paymentMethod || (invoice.mockPaymentAttemptId ? 'CBE_BIRR_USSD' : 'BANK_TRANSFER'));
+      setPaymentMethod(
+        invoice.paymentMethod ||
+        (invoice.mockMobileBankingStatus ? 'MOBILE_BANKING_MOCK' :
+          invoice.mockPaymentAttemptId ? 'CBE_BIRR_USSD' : 'BANK_TRANSFER')
+      );
       setAttempt(
         invoice.mockPaymentAttemptId &&
         ['PUSH_SENT', 'PIN_REQUIRED'].includes(invoice.mockPaymentStatus || '')
@@ -45,6 +56,24 @@ export default function ServiceChargePaymentPrompt() {
               phoneNumber: invoice.mockPaymentPhone || '',
               status: invoice.mockPaymentStatus as 'PUSH_SENT' | 'PIN_REQUIRED',
               pinAttempts: invoice.mockPaymentPinAttempts || 0,
+            }
+          : null
+      );
+      setMobileBankingAttempt(
+        invoice.mockMobileBankingAttemptId &&
+        invoice.mockMobileBankingStatus === 'PUSH_SENT' &&
+        invoice.mockMobileBankingInProgress
+          ? {
+              attemptId: invoice.mockMobileBankingAttemptId,
+              phoneNumber: invoice.mockMobileBankingPhone || '',
+            }
+          : null
+      );
+      setMobileBankingAttempt(
+        invoice.mockMobileBankingAttemptId && invoice.mockMobileBankingStatus === 'PUSH_SENT'
+          ? {
+              attemptId: invoice.mockMobileBankingAttemptId,
+              phoneNumber: invoice.mockMobileBankingPhone || '',
             }
           : null
       );
@@ -61,6 +90,7 @@ export default function ServiceChargePaymentPrompt() {
     setError('');
     setMessage('');
     setAttempt(null);
+    setMobileBankingAttempt(null);
     setPaymentReference('');
     setPaymentDate('');
   };
@@ -167,8 +197,65 @@ export default function ServiceChargePaymentPrompt() {
     }
   };
 
+  const startMobileBankingPrompt = async () => {
+    if (!details) return;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await api.post(
+        `/service-charges/invoices/${encodeURIComponent(details.invoice.invoiceId)}/mobile-banking/mock-push`,
+        { phoneNumber: mobileBankingPhone, payerEmail: details.invoice.payerEmail || undefined },
+      );
+      setMobileBankingAttempt({
+        attemptId: response.data.data.attemptId,
+        phoneNumber: response.data.data.phoneNumber,
+      });
+      setMessage(`Mock mobile banking prompt sent to ${response.data.data.phoneNumber}. Confirm or decline it below.`);
+    } catch (requestError: any) {
+      setError(requestError.response?.data?.error?.message || requestError.message || 'Could not start the simulated mobile banking prompt.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const completeMobileBankingPrompt = async (outcome: 'ACCEPTED' | 'DECLINED') => {
+    if (!details || !mobileBankingAttempt) return;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await api.post(
+        `/service-charges/invoices/${encodeURIComponent(details.invoice.invoiceId)}/mobile-banking/mock-confirm`,
+        {
+          attemptId: mobileBankingAttempt.attemptId,
+          outcome,
+          payerEmail: details.invoice.payerEmail || undefined,
+        },
+      );
+      setMobileBankingAttempt(null);
+      if (outcome === 'ACCEPTED') {
+        setDetails({
+          ...details,
+          invoice: {
+            ...details.invoice,
+            status: 'PAYMENT_SUBMITTED',
+            paymentMethod: 'MOBILE_BANKING_MOCK',
+            paymentReference: response.data.data.paymentReference,
+            paymentDate: response.data.data.paymentDate,
+          },
+        });
+        setMessage(`Mock mobile banking payment ${response.data.data.paymentReference} submitted for staff verification. The fee is not paid until staff approves it.`);
+      } else {
+        setMessage('The simulated mobile banking request was declined. The fee is still unpaid.');
+      }
+    } catch (requestError: any) {
+      setError(requestError.response?.data?.error?.message || requestError.message || 'Could not complete the simulated mobile banking prompt.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!details) return null;
-  const { invoice, mockCbeBirrEnabled } = details;
+  const { invoice, mockCbeBirrEnabled, mockMobileBankingEnabled } = details;
   const canPay = ['PENDING_PAYMENT', 'REJECTED'].includes(invoice.status);
   const canStart = canPay && paymentMethod === 'CBE_BIRR_USSD' && mockCbeBirrEnabled;
 
@@ -177,9 +264,17 @@ export default function ServiceChargePaymentPrompt() {
       <DialogTitle>Service charge required</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
-          <Typography>
-            {invoice.title || invoice.serviceCode} · Invoice {invoice.invoiceId}
-          </Typography>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
+            <Typography>
+              {invoice.title || invoice.serviceCode} · Invoice {invoice.invoiceId}
+            </Typography>
+            <Chip
+              size="small"
+              label={invoice.status.replaceAll('_', ' ')}
+              color={invoice.status === 'PAID' ? 'success' : invoice.status === 'REJECTED' ? 'error' : 'warning'}
+              icon={getPaymentStatusIcon(invoice.status)}
+            />
+          </Stack>
           <Typography variant="h6">
             {new Intl.NumberFormat('en-ET', { style: 'currency', currency: invoice.currency }).format(invoice.amount)}
           </Typography>
@@ -193,13 +288,12 @@ export default function ServiceChargePaymentPrompt() {
           {canPay && (
             <Box>
               <Typography variant="subtitle2">Choose a payment method</Typography>
-              <RadioGroup
+              <ServiceChargePaymentMethodSelector
                 value={paymentMethod}
-                onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)}
-              >
-                <FormControlLabel value="BANK_TRANSFER" control={<Radio />} label="Bank transfer" />
-                {mockCbeBirrEnabled && <FormControlLabel value="CBE_BIRR_USSD" control={<Radio />} label="CBE Birr USSD (simulation only)" />}
-              </RadioGroup>
+                onChange={setPaymentMethod}
+                cbeBirrEnabled={mockCbeBirrEnabled}
+                mobileBankingEnabled={mockMobileBankingEnabled}
+              />
             </Box>
           )}
           {canPay && paymentMethod === 'BANK_TRANSFER' && (
@@ -260,33 +354,82 @@ export default function ServiceChargePaymentPrompt() {
               Simulated USSD menu: confirm the invoice amount, then enter your PIN on your phone. For safety, this mock does not ask you to enter your real PIN here.
             </Alert>
           )}
+          {canPay && paymentMethod === 'MOBILE_BANKING_MOCK' && mockMobileBankingEnabled && (
+            <Stack spacing={1}>
+              <Typography variant="subtitle2">Mobile banking · simulation only</Typography>
+              <Typography variant="body2" color="text.secondary">
+                This mock does not connect to a bank or move money. Confirming the simulated prompt submits the invoice for staff verification; it does not mark the fee paid.
+              </Typography>
+              {mobileBankingAttempt ? (
+                <>
+                  <Alert severity="info">
+                    Mock payment prompt sent to {mobileBankingAttempt.phoneNumber}. Choose a simulated response below.
+                  </Alert>
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                    <Button onClick={() => completeMobileBankingPrompt('DECLINED')} disabled={busy}>Decline request</Button>
+                    <Button variant="contained" onClick={() => completeMobileBankingPrompt('ACCEPTED')} disabled={busy}>Confirm mock payment</Button>
+                  </Stack>
+                </>
+              ) : (
+                <>
+                  {invoice.mockMobileBankingStatus === 'EXPIRED' && <Alert severity="warning">The previous mobile banking prompt expired. You can request another one.</Alert>}
+                  {invoice.mockMobileBankingStatus === 'DECLINED' && <Alert severity="warning">The previous mobile banking request was declined. You can request another one.</Alert>}
+                  <TextField
+                    label="Ethiopian mobile number"
+                    placeholder="09XXXXXXXX"
+                    value={mobileBankingPhone}
+                    onChange={(event) => setMobileBankingPhone(event.target.value)}
+                    disabled={busy}
+                    fullWidth
+                  />
+                </>
+              )}
+            </Stack>
+          )}
         </Stack>
       </DialogContent>
       <DialogActions>
         <Button onClick={close} disabled={busy}>Close</Button>
         {canPay && paymentMethod === 'BANK_TRANSFER' && (
-          <Button variant="contained" onClick={() => void submitBankTransfer()} disabled={busy || paymentReference.trim().length < 4 || !paymentDate}>
+          <Button
+            variant="contained"
+            onClick={() => submitBankTransfer()}
+            disabled={busy || paymentReference.trim().length < 4 || !paymentDate}
+          >
             {busy ? 'Submitting…' : 'Submit transfer details'}
           </Button>
         )}
         {canStart && !attempt && (
-          <Button variant="contained" onClick={() => void startPush()} disabled={busy || !phoneNumber.trim()}>
-            {busy ? 'Sending…' : 'Send mock USSD push'}
+          <Button
+            variant="contained"
+            onClick={() => startPush()}
+            disabled={busy || !phoneNumber.trim()}
+          >
+            Send mock USSD push
+          </Button>
+        )}
+        {canPay && paymentMethod === 'MOBILE_BANKING_MOCK' && mockMobileBankingEnabled && !mobileBankingAttempt && (
+          <Button
+            variant="contained"
+            onClick={() => startMobileBankingPrompt()}
+            disabled={busy || !mobileBankingPhone.trim()}
+          >
+            Send mock mobile banking prompt
           </Button>
         )}
         {paymentMethod === 'CBE_BIRR_USSD' && attempt?.status === 'PUSH_SENT' && (
           <>
-            <Button onClick={() => void completePush('DECLINED')} disabled={busy}>Decline request</Button>
-            <Button variant="contained" onClick={() => void completePush('ACCEPTED')} disabled={busy}>
+            <Button onClick={() => completePush('DECLINED')} disabled={busy}>Decline request</Button>
+            <Button variant="contained" onClick={() => completePush('ACCEPTED')} disabled={busy}>
               {busy ? 'Processing…' : 'Accept request'}
             </Button>
           </>
         )}
         {paymentMethod === 'CBE_BIRR_USSD' && attempt?.status === 'PIN_REQUIRED' && (
           <>
-            <Button onClick={() => void completePush('DECLINED')} disabled={busy}>Cancel payment</Button>
-            <Button onClick={() => void completePush('PIN_FAILED')} disabled={busy}>Simulate incorrect PIN</Button>
-            <Button variant="contained" onClick={() => void completePush('PIN_SUCCESS')} disabled={busy}>
+            <Button onClick={() => completePush('DECLINED')} disabled={busy}>Cancel payment</Button>
+            <Button onClick={() => completePush('PIN_FAILED')} disabled={busy}>Simulate incorrect PIN</Button>
+            <Button variant="contained" onClick={() => completePush('PIN_SUCCESS')} disabled={busy}>
               {busy ? 'Verifying…' : 'Simulate PIN verification'}
             </Button>
           </>

@@ -61,13 +61,13 @@ func (c *CoffeeContract) IssueInsuranceCertificate(ctx contractapi.TransactionCo
 		return fmt.Errorf("invalid quantity: %v", err)
 	}
 
-	// Verify shipment exists
-	shipmentExists, err := c.ShipmentExists(ctx, shipmentID)
+	// Verify the policy is attached to an existing shipment and its contract.
+	shipment, err := c.ReadShipment(ctx, shipmentID)
 	if err != nil {
-		return fmt.Errorf("failed to check shipment: %v", err)
+		return fmt.Errorf("IssueInsuranceCertificate: %w", err)
 	}
-	if !shipmentExists {
-		return fmt.Errorf("shipment %s does not exist", shipmentID)
+	if shipment.ContractID != "" && contractID != shipment.ContractID {
+		return fmt.Errorf("IssueInsuranceCertificate: contract %s does not match shipment contract %s", contractID, shipment.ContractID)
 	}
 
 	// Verify incoterm requires insurance (CIF)

@@ -8,7 +8,6 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
-  Button,
   Box,
   Grid,
   Typography,
@@ -28,6 +27,7 @@ import {
   Checkbox,
   Tooltip,
 } from '@mui/material';
+import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import {
   Close,
   Warning,

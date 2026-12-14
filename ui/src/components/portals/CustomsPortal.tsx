@@ -9,7 +9,6 @@ import {
   Typography,
   Button,
   Chip,
-  IconButton,
   Tooltip,
   Alert,
   Table,
@@ -31,6 +30,7 @@ import {
   ListItemText,
   Snackbar,
 } from '@mui/material';
+import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
 import {
   Add,
   CheckCircle,
@@ -2496,8 +2496,9 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
                   onClick={(e) => {
                     e.stopPropagation();
                     setSelectedDeclaration(params.row);
-                    autoMapInspectionData(params.row);
+                    const pending = autoMapInspectionData(params.row);
                     setInspectionDialogOpen(true);
+                    return pending;
                   }}
                 >
                   <Security />
@@ -2537,8 +2538,9 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
                       setDutyCalc(null);
                       setValuationResult(null);
                       setValuationForm({ method: 'TRANSACTION', adjustedValue: '', reason: '' });
-                      autoMapClearanceData(params.row);
+                      const pending = autoMapClearanceData(params.row);
                       setClearanceDialogOpen(true);
+                      return pending;
                     }}
                   >
                     <CheckCircle />
@@ -2665,8 +2667,9 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
                 onClick={(e) => {
                   e.stopPropagation();
                   setSelectedDeclaration(params.row);
-                  autoMapInspectionData(params.row);
+                  const pending = autoMapInspectionData(params.row);
                   setInspectionDialogOpen(true);
+                  return pending;
                 }}
               >
                 <Security />
@@ -2682,7 +2685,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
                 color="success"
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleCompleteInspection(params.row.declarationId);
+                  return handleCompleteInspection(params.row.declarationId);
                 }}
               >
                 <CheckCircle />
@@ -2700,8 +2703,9 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
                   onClick={(e) => {
                     e.stopPropagation();
                     setSelectedDeclaration(params.row);
-                    autoMapClearanceData(params.row);
+                    const pending = autoMapClearanceData(params.row);
                     setClearanceDialogOpen(true);
+                    return pending;
                   }}
                 >
                   <CheckCircle />
