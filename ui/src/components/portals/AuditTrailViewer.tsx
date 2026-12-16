@@ -850,8 +850,8 @@ Ethiopian Customs Commission (ECC)
           >
             <Typography variant="subtitle2">
               {verificationStatus.verified
-                ? '✅ Audit Trail Verified - Hash chain integrity confirmed'
-                : '❌ Audit Trail Verification Failed - Possible tampering detected'}
+                ? 'Audit trail verified - hash chain integrity confirmed'
+                : 'Audit trail verification failed - possible tampering detected'}
             </Typography>
             <Typography variant="caption">{verificationStatus.message}</Typography>
           </Alert>

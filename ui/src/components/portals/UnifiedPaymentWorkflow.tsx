@@ -142,8 +142,8 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
   onPageChange,
   onRowsPerPageChange,
 }) => {
-  // 🔇 Logging Control - Set to true to enable verbose logs
-  const DEV_LOGGING = true; // ✅ ENABLED FOR DEBUGGING LC VISIBILITY ISSUE
+  // Logging control - set to true to enable verbose logs
+  const DEV_LOGGING = true; // Enabled for debugging LC visibility
   const devLog = (...args: any[]) => {
     if (DEV_LOGGING) logger.debug(...args);
   };
@@ -240,7 +240,7 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
             amount: contract.totalValue,
             currency: contract.currency,
             exporter: contract.exporterId,
-            buyerName: contract.buyerName || contract.BuyerName || '', // ✅ ADD BUYER NAME FROM CONTRACT
+            buyerName: contract.buyerName || contract.BuyerName || '', // Add buyer name from contract
             // Keep the contract's real status (APPROVED): the old synthetic
             // 'AWAITING_LC' status is gone — these rows are identified by
             // isContract, not by a made-up status (TEST-STATUS-MATRIX §17 #15).
@@ -298,7 +298,7 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
             amount: lc.amount,
             currency: lc.currency,
             exporter: lc.exporterId,
-            buyerName: lc.buyerName || linkedContract?.buyerName || '', // ✅ ADD BUYER NAME
+            buyerName: lc.buyerName || linkedContract?.buyerName || '', // Add buyer name
             status: lc.status,
             forexStatusCounts: effectiveForexStatusCounts,
             currentStep: getCurrentStep(lc.status, 'LC'),
@@ -761,7 +761,7 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
                            payment.status !== 'SETTLED' &&
                            !selectedMethodConfig?.bankActions?.includes(payment.currentStep + 1) && (
                             <Chip 
-                              label={`⏳ Awaiting: ${selectedMethodConfig?.steps[payment.currentStep + 1]}`}
+                              label={`Awaiting: ${selectedMethodConfig?.steps[payment.currentStep + 1]}`}
                               size="small" 
                               sx={{ 
                                 bgcolor: '#f5f5f5',

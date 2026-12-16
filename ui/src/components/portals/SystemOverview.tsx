@@ -421,7 +421,7 @@ const SystemOverview: React.FC = () => {
 
               <Alert severity="success" sx={{ bgcolor: 'rgba(255,255,255,0.95)' }}>
                 <Typography variant="caption">
-                  ✅ All critical operations are blockchain-verified with complete audit trail
+                  All critical operations are blockchain-verified with complete audit trail
                 </Typography>
               </Alert>
             </CardContent>
@@ -432,7 +432,7 @@ const SystemOverview: React.FC = () => {
       {/* Bottom Info Banner */}
       <Paper sx={{ p: 2, bgcolor: 'info.light' }}>
         <Typography variant="body2" color="info.contrastText">
-          <strong>🔐 Fabric audit verification:</strong> The verified count includes only entries with a valid block validation code, valid transaction signatures, and configured MSP certificate trust. Application records and ledger references without complete proof remain separate.
+          <strong>Fabric audit verification:</strong> The verified count includes only entries with a valid block validation code, valid transaction signatures, and configured MSP certificate trust. Application records and ledger references without complete proof remain separate.
         </Typography>
       </Paper>
     </Box>

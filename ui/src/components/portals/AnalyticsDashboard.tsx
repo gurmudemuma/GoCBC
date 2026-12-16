@@ -168,7 +168,7 @@ const AnalyticsDashboard: React.FC = () => {
       if (result.success && result.data) {
         setDashboardStats(result.data);
         setLastUpdated(new Date());
-        logger.debug('[ANALYTICS] ✅ Dashboard data loaded');
+        logger.debug('[ANALYTICS] Dashboard data loaded');
       } else {
         logger.error('[ANALYTICS] Failed to load dashboard data:', result);
       }

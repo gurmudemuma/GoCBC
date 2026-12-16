@@ -1,12 +1,8 @@
 /**
- * Test Blockchain Data Button
- * 
- * Add this to any portal to test direct blockchain access
- * 
- * Usage in NBEPortal.tsx or BanksPortal.tsx:
- * import { TestBlockchainButton } from '@/components/TestBlockchainButton';
- * 
- * Then add: <TestBlockchainButton />
+ * Blockchain diagnostics button.
+ *
+ * Optional utility component for validating authenticated API connectivity
+ * to blockchain-backed data.
  */
 
 import React, { useState } from 'react';
@@ -36,7 +32,7 @@ export const TestBlockchainButton: React.FC = () => {
     setResult(null);
 
     try {
-      logger.debug('🧪 Testing authenticated blockchain API access...');
+      logger.debug('Testing authenticated blockchain API access...');
       const response = await apiFetch('/banking/forex');
 
       if (!response.ok) {
@@ -55,7 +51,7 @@ export const TestBlockchainButton: React.FC = () => {
 
       const forexData = payload.data;
 
-      logger.debug(`✅ Found ${forexData.length} forex records from blockchain:`, forexData);
+      logger.debug(`Found ${forexData.length} forex records from blockchain:`, forexData);
       
       setResult({
         success: true,
@@ -63,7 +59,7 @@ export const TestBlockchainButton: React.FC = () => {
       });
       
     } catch (error: any) {
-      logger.error('❌ Blockchain test failed:', error);
+      logger.error('Blockchain diagnostics request failed:', error);
       setResult({
         success: false,
         error: error.message
@@ -85,12 +81,12 @@ export const TestBlockchainButton: React.FC = () => {
         }}
         sx={{ ml: 2 }}
       >
-        Test Blockchain
+        Blockchain Diagnostics
       </Button>
 
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="md" fullWidth>
         <DialogTitle>
-          🔗 Authenticated Blockchain API Test
+          Blockchain API Diagnostics
         </DialogTitle>
         <DialogContent>
           {testing && (
@@ -102,7 +98,7 @@ export const TestBlockchainButton: React.FC = () => {
           {result && result.success && (
             <Box>
               <Alert severity="success" sx={{ mb: 2 }}>
-                ✅ Successfully queried blockchain data through the API!
+                Successfully queried blockchain data through the API.
                 <br />
                 Found {result.data?.length || 0} forex records
               </Alert>
@@ -150,7 +146,7 @@ export const TestBlockchainButton: React.FC = () => {
 
           {result && !result.success && (
             <Alert severity="error">
-              ❌ Request failed: {result.error}
+              Request failed: {result.error}
               <br /><br />
               Check that you are signed in and the API is available.
             </Alert>
@@ -159,7 +155,7 @@ export const TestBlockchainButton: React.FC = () => {
         <DialogActions>
           <Button onClick={() => setOpen(false)}>Close</Button>
           <Button onClick={testBlockchainAccess} disabled={testing} variant="contained">
-            Test Again
+            Run Again
           </Button>
         </DialogActions>
       </Dialog>

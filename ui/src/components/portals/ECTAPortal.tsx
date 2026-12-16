@@ -579,15 +579,15 @@ const ECTAPortal: React.FC = () => {
                 doc.document_type === 'CERTIFICATE_OF_ORIGIN' ||
                 doc.document_type === 'EXPORT_PERMIT'
               );
-              console.log(`[ECTA] 👔 Supervisor filtered to ${docs.length} ECTA quality documents (removed CONTRACT_SIGNED)`);
+              console.log(`[ECTA] Supervisor filtered to ${docs.length} ECTA quality documents (removed CONTRACT_SIGNED)`);
             }
             // ECTA_INSPECTOR: Show all documents for initial inspection/signature
             else if (username === 'ecta_inspector') {
-              console.log(`[ECTA] 🔍 Inspector sees all ${docs.length} documents for initial inspection`);
+              console.log(`[ECTA] Inspector sees all ${docs.length} documents for initial inspection`);
             }
             // ADMIN or other ECTA users: Show all documents
             else {
-              console.log(`[ECTA] 👤 ${username} (${userRole}) sees all ${docs.length} documents`);
+              console.log(`[ECTA] ${username} (${userRole}) sees all ${docs.length} documents`);
             }
             
             setContractDocs(docs);
@@ -714,7 +714,7 @@ const ECTAPortal: React.FC = () => {
       const supervisorContracts = contracts.filter(c => 
         c.contractStatus === 'REGISTERED' || c.status === 'REGISTERED'
       );
-      console.log(`[ECTA] 👔 Supervisor sees ${supervisorContracts.length} contracts needing signature`);
+      console.log(`[ECTA] Supervisor sees ${supervisorContracts.length} contracts needing signature`);
       return supervisorContracts;
     }
     
@@ -723,12 +723,12 @@ const ECTAPortal: React.FC = () => {
       const inspectorContracts = contracts.filter(c => 
         c.contractStatus === 'REGISTERED' || c.status === 'REGISTERED'
       );
-      console.log(`[ECTA] 🔍 Inspector sees ${inspectorContracts.length} contracts needing inspection`);
+      console.log(`[ECTA] Inspector sees ${inspectorContracts.length} contracts needing inspection`);
       return inspectorContracts;
     }
     
     // ADMIN/ECTA: See all contracts
-    console.log(`[ECTA] 👤 ${userRole} sees all ${contracts.length} contracts`);
+    console.log(`[ECTA] ${userRole} sees all ${contracts.length} contracts`);
     return contracts;
   };
 
@@ -812,7 +812,7 @@ const ECTAPortal: React.FC = () => {
       .then(applicationsRes => {
         const appsData = applicationsRes.data?.data?.applications || applicationsRes.data?.data;
         if (appsData && Array.isArray(appsData)) {
-          console.log(`[ECTA] ✅ Pending applications loaded: ${appsData.length} items (${performance.now().toFixed(0)}ms)`);
+          console.log(`[ECTA] Pending applications loaded: ${appsData.length} items (${performance.now().toFixed(0)}ms)`);
           setApplications(appsData);
           setSelectedApplication((current) => {
             if (!current) return current;
@@ -820,12 +820,12 @@ const ECTAPortal: React.FC = () => {
           });
           mergeApplications(appsData);
         } else {
-          console.warn('[ECTA] ⚠️ Pending applications response has no valid data');
+          console.warn('[ECTA] Pending applications response has no valid data');
           setApplications([]);
         }
       })
       .catch(err => {
-        console.error('[ECTA] ❌ Failed to load pending applications:', err.message);
+        console.error('[ECTA] Failed to load pending applications:', err.message);
         setApplications([]);
       });
 
@@ -839,7 +839,7 @@ const ECTAPortal: React.FC = () => {
         }
       })
       .catch(err => {
-        console.error('[ECTA] ❌ Failed to load rejected applications:', err.message);
+        console.error('[ECTA] Failed to load rejected applications:', err.message);
       });
     
     // 2️⃣ Approved Applications - Load independently
@@ -847,7 +847,7 @@ const ECTAPortal: React.FC = () => {
       .then(approvedApplicationsRes => {
         const approvedAppsData = approvedApplicationsRes.data?.data?.applications || approvedApplicationsRes.data?.data;
         if (approvedAppsData && Array.isArray(approvedAppsData)) {
-          console.log(`[ECTA] ✅ Approved applications loaded: ${approvedAppsData.length} items (${performance.now().toFixed(0)}ms)`);
+          console.log(`[ECTA] Approved applications loaded: ${approvedAppsData.length} items (${performance.now().toFixed(0)}ms)`);
           setApprovedApplications(approvedAppsData);
           mergeApplications(approvedAppsData);
         } else {
@@ -855,7 +855,7 @@ const ECTAPortal: React.FC = () => {
         }
       })
       .catch(err => {
-        console.error('[ECTA] ❌ Failed to load approved applications:', err.message);
+        console.error('[ECTA] Failed to load approved applications:', err.message);
         setApprovedApplications([]);
       });
     
@@ -863,7 +863,7 @@ const ECTAPortal: React.FC = () => {
     api.getContracts()
       .then(contractsRes => {
         if (contractsRes.success && contractsRes.data) {
-          console.log(`[ECTA] ✅ Contracts loaded: ${contractsRes.data.length} items (${performance.now().toFixed(0)}ms)`);
+          console.log(`[ECTA] Contracts loaded: ${contractsRes.data.length} items (${performance.now().toFixed(0)}ms)`);
           
           // 🎯 Filter contracts based on user role
           const filteredContracts = filterContractsForRole(contractsRes.data);
@@ -881,13 +881,13 @@ const ECTAPortal: React.FC = () => {
             registered: contractsRes.data.filter((c: any) => c.contractStatus === 'REGISTERED' || c.status === 'REGISTERED').length
           });
         } else {
-          console.warn('[ECTA] ⚠️ Contracts response has no data');
+          console.warn('[ECTA] Contracts response has no data');
           setContracts([]);
           setAllContracts([]);
         }
       })
       .catch(err => {
-        console.warn('[ECTA] ⚠️ Failed to load contracts:', err.message);
+        console.warn('[ECTA] Failed to load contracts:', err.message);
         setContracts([]);
         setAllContracts([]);
       });
@@ -896,13 +896,13 @@ const ECTAPortal: React.FC = () => {
     api.getExporters()
       .then(exportersRes => {
         if (exportersRes.success) {
-          console.log(`[ECTA] ✅ Blockchain exporters loaded: ${exportersRes.data?.length || 0} items (${performance.now().toFixed(0)}ms)`);
+          console.log(`[ECTA] Blockchain exporters loaded: ${exportersRes.data?.length || 0} items (${performance.now().toFixed(0)}ms)`);
           setExporters(exportersRes.data || []);
           setAllExporters(exportersRes.data || []);
         }
       })
       .catch(err => {
-        console.warn('[ECTA] ⚠️ Failed to load blockchain exporters:', err.message);
+        console.warn('[ECTA] Failed to load blockchain exporters:', err.message);
       });
     
     // 5️⃣ Shipments - Load independently
@@ -922,7 +922,7 @@ const ECTAPortal: React.FC = () => {
             return status === 'DELIVERED';
           });
           
-          console.log(`[ECTA] ✅ Shipments loaded: ${ectaRelevantShipments.length} ECTA-relevant, ${delivered.length} delivered (${performance.now().toFixed(0)}ms)`);
+          console.log(`[ECTA] Shipments loaded: ${ectaRelevantShipments.length} ECTA-relevant, ${delivered.length} delivered (${performance.now().toFixed(0)}ms)`);
           setShipments(ectaRelevantShipments);
           setAllShipments(ectaRelevantShipments);
           setDeliveredShipments(delivered);
@@ -950,7 +950,7 @@ const ECTAPortal: React.FC = () => {
         }
       })
       .catch(err => {
-        console.warn('[ECTA] ⚠️ Failed to load shipments:', err.message);
+        console.warn('[ECTA] Failed to load shipments:', err.message);
       });
     
     // 6️⃣ Quality Inspections - Load independently
@@ -959,7 +959,7 @@ const ECTAPortal: React.FC = () => {
         // API returns { success: true, data: inspections[], count: number }
         const inspectionData = inspectionsRes.data?.data;
         if (inspectionData && Array.isArray(inspectionData)) {
-          console.log(`[ECTA] ✅ Inspections loaded: ${inspectionData.length} items (${performance.now().toFixed(0)}ms)`);
+          console.log(`[ECTA] Inspections loaded: ${inspectionData.length} items (${performance.now().toFixed(0)}ms)`);
           setInspectionRecords(inspectionData);
           setAllInspectionRecords(inspectionData);
         } else {
@@ -968,7 +968,7 @@ const ECTAPortal: React.FC = () => {
         }
       })
       .catch(err => {
-        console.warn('[ECTA] ⚠️ Failed to load inspections:', err.message);
+        console.warn('[ECTA] Failed to load inspections:', err.message);
         setInspectionRecords([]);
         setAllInspectionRecords([]);
       });
@@ -1060,7 +1060,7 @@ const ECTAPortal: React.FC = () => {
       
       if (response.data?.success) {
         setNotificationContent({
-          title: action === 'suspend' ? '⚠️ License Suspended' : '✅ License Activated',
+          title: action === 'suspend' ? 'License Suspended' : 'License Activated',
           message: `Exporter ${exporterId} license has been ${action === 'suspend' ? 'suspended' : 'activated'}.
           
 ${action === 'suspend' ? 
@@ -1110,7 +1110,7 @@ ${action === 'suspend' ?
     }
     
     try {
-      // ✅ Blockchain operations need more time - increase timeout to 120 seconds
+      // Blockchain operations need more time - increase timeout to 120 seconds
       const response = await api.post(
         `/exporters/exporter-applications/${selectedApplication.application_id}/approve`,
         {
@@ -1130,7 +1130,7 @@ ${action === 'suspend' ?
         
         // Show detailed notification
         setNotificationContent({
-          title: '✅ Application Approved Successfully!',
+          title: 'Application approved successfully',
           message: `Exporter: ${selectedApplication.company_name}
 Exporter ID: ${approvalData.exporterId}
 License Number: ${approvalData.ectaLicenseNumber}
@@ -1142,7 +1142,7 @@ Email: ${selectedApplication.email}
 • Branch Code: ${approvalData.bankBranchCode}
 • LC Processing: This branch will approve Letters of Credit
 
-📧 Email Notification Sent
+Email Notification Sent
 
 Next Steps for Exporter:
 1. Check email for approval notification with login credentials
@@ -1190,7 +1190,7 @@ The exporter account is now active and can start using the system.`,
 Error: ${errorMessage}`;
 
       setNotificationContent({
-        title: '❌ Approval Failed',
+        title: 'Approval failed',
         message,
         type: 'error'
       });
@@ -1511,11 +1511,11 @@ Error: ${errorMessage}`;
         
         // Show detailed notification
         setNotificationContent({
-          title: '❌ Application Rejected',
+          title: 'Application rejected',
           message: `Exporter: ${selectedApplication.company_name}
 Email: ${selectedApplication.email}
 
-📧 Rejection Notification Sent
+Rejection Notification Sent
 
 Rejection Reason:
 "${rejectionReason}"
@@ -1547,7 +1547,7 @@ The exporter can reapply once all requirements are met.`,
     } catch (error) {
       console.error('Failed to reject application:', error);
       setNotificationContent({
-        title: '❌ Rejection Failed',
+        title: 'Rejection failed',
         message: 'Failed to reject the application. Please try again or contact system administrator.',
         type: 'error'
       });
@@ -2216,13 +2216,13 @@ The exporter can reapply once all requirements are met.`,
           {/* 🎯 ROLE-BASED DASHBOARD ALERT */}
           {(normalizeRole(user?.role) === 'ECTA_SUPERVISOR' || user?.username?.includes('supervisor')) && (
             <Alert severity="info" icon={<Assignment />} sx={{ mb: 3 }}>
-              <strong>👔 Supervisor Dashboard:</strong> You see only items that need YOUR action. Contracts and documents already signed by inspectors will appear here for your approval.
+              <strong>Supervisor Dashboard:</strong> You see only items that need YOUR action. Contracts and documents already signed by inspectors will appear here for your approval.
             </Alert>
           )}
           
           {(normalizeRole(user?.role) === 'ECTA_INSPECTOR' || user?.username?.includes('inspector')) && (
             <Alert severity="info" icon={<Science />} sx={{ mb: 3 }}>
-              <strong>🔍 Inspector Dashboard:</strong> You see only items that need YOUR initial inspection and signature. Sign documents first, then they go to supervisor.
+              <strong>Inspector Dashboard:</strong> You see only items that need YOUR initial inspection and signature. Sign documents first, then they go to supervisor.
             </Alert>
           )}
           
@@ -2575,13 +2575,13 @@ The exporter can reapply once all requirements are met.`,
                               color="secondary"
                               onClick={async () => {
                                 const confirmed = confirm(
-                                  `🔐 RESET PASSWORD\n\n` +
+                                  `RESET PASSWORD\n\n` +
                                   `Company: ${application.company_name}\n` +
                                   `Email: ${application.email}\n` +
                                   `Exporter ID: ${application.exporter_id || 'Not Set'}\n\n` +
                                   `────────────────────────────\n\n` +
                                   `A unique temporary password will be generated and shown once after the reset.\n\n` +
-                                  `⚠️ IMPORTANT:\n` +
+                                  `IMPORTANT:\n` +
                                   `Ask the user to change the temporary password after signing in.\n\n` +
                                   `Continue with password reset?`
                                 );
@@ -2606,15 +2606,15 @@ The exporter can reapply once all requirements are met.`,
                                         'Password Reset Successful', 
                                         `Password has been reset for ${application.company_name}.\n\n` +
                                         `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-                                        `📧 Email: ${userData.email}\n` +
-                                        `👤 Username: ${userData.username}\n` +
-                                        `🔑 Temporary Password: ${userData.temporaryPassword}\n` +
+                                        `Email: ${userData.email}\n` +
+                                        `Username: ${userData.username}\n` +
+                                        `Temporary Password: ${userData.temporaryPassword}\n` +
                                         `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-                                        `⚠️ NEXT STEPS:\n` +
+                                        `NEXT STEPS:\n` +
                                         `1. Inform the user about the password reset\n` +
                                         `2. User logs in with username "${userData.username}"\n` +
                                         `3. Ask the user to change the temporary password after signing in\n\n` +
-                                        `✅ Password reset completed successfully.`
+                                        `Password reset completed successfully.`
                                       );
                                     }
                                   } catch (error: any) {
@@ -2659,7 +2659,7 @@ The exporter can reapply once all requirements are met.`,
                               size="small"
                               color="error"
                               onClick={async () => {
-                                const confirmed = confirm(`⚠️ PERMANENT ACTION\n\nRevoke license for ${application.company_name}?\n\nThis will:\n- Permanently disable their account\n- Prevent all system access\n- Cannot be undone\n\nAre you absolutely sure?`);
+                                const confirmed = confirm(`PERMANENT ACTION\n\nRevoke license for ${application.company_name}?\n\nThis will:\n- Permanently disable their account\n- Prevent all system access\n- Cannot be undone\n\nAre you absolutely sure?`);
                                 if (confirmed) {
                                   const reason = prompt(`Enter reason for revoking ${application.company_name} license:`);
                                   // Validation fix (2026-11-13): the API
@@ -3422,7 +3422,7 @@ The exporter can reapply once all requirements are met.`,
                                 // requires a 3–1000 character reason after
                                 // trimming — a shorter one 400d.
                                 if (reason.trim().length < 3) {
-                                  alert('❌ Renewal reason must be at least 3 characters.');
+                                  alert('Renewal reason must be at least 3 characters.');
                                   return;
                                 }
                                 return apiFetch(`/exporters/${exporter.exporterId}/renew-license`, {
@@ -3440,14 +3440,14 @@ The exporter can reapply once all requirements are met.`,
                                 .then(result => {
                                   if (result.success) {
                                     const mirrorNotice = result.warning ? `\n\nWarning: ${result.warning}` : '';
-                                    alert(`✅ License Renewed Successfully\n\nExporter: ${exporter.companyName}\nNew Expiry: ${formatDate(newExpiryDate.toISOString())}\n\nLicense extended for 1 year${mirrorNotice}`);
+                                    alert(`License renewed successfully\n\nExporter: ${exporter.companyName}\nNew Expiry: ${formatDate(newExpiryDate.toISOString())}\n\nLicense extended for 1 year${mirrorNotice}`);
                                     loadData();
                                   } else {
-                                    alert(`❌ Renewal Failed\n\n${result.error?.message || result.error || 'Unknown error'}`);
+                                    alert(`Renewal failed\n\n${result.error?.message || result.error || 'Unknown error'}`);
                                   }
                                 })
                                 .catch(error => {
-                                  alert(`❌ Network Error\n\n${error}`);
+                                  alert(`Network error\n\n${error}`);
                                 });
                               }
                             }}
@@ -3977,7 +3977,7 @@ The exporter can reapply once all requirements are met.`,
       </PortalDialog>
 
       {/* Reject Confirmation Dialog */}
-      <PortalDialog brand="ECTA" title="⚠️ This Cannot Be Undone" open={rejectConfirmOpen} onClose={() => setRejectConfirmOpen(false)} maxWidth="sm" actions={<>
+      <PortalDialog brand="ECTA" title="This action cannot be undone" open={rejectConfirmOpen} onClose={() => setRejectConfirmOpen(false)} maxWidth="sm" actions={<>
 
           <GhostButton brand="ECTA" onClick={() => setRejectConfirmOpen(false)}>
             Go Back
@@ -4274,15 +4274,15 @@ The exporter can reapply once all requirements are met.`,
                   
                   const result = await response.json();
                   if (result.success) {
-                    alert(`✅ License Suspended\n\nExporter: ${selectedExporter.exporterId}\nReason: ${reason}\n\nThe exporter's license has been suspended and they cannot conduct export activities until reinstated.`);
+                    alert(`License suspended\n\nExporter: ${selectedExporter.exporterId}\nReason: ${reason}\n\nThe exporter's license has been suspended and they cannot conduct export activities until reinstated.`);
                     setSelectedExporter(null);
                     loadData();
                   } else {
-                    alert(`❌ Failed to suspend license\n\n${result.error || 'Unknown error'}`);
+                    alert(`Failed to suspend license\n\n${result.error || 'Unknown error'}`);
                   }
                 } catch (error) {
                   console.error('[ECTA] Error suspending license:', error);
-                  alert(`❌ Network Error\n\nFailed to suspend license: ${error}`);
+                  alert(`Network error\n\nFailed to suspend license: ${error}`);
                 }
               }}
             >
@@ -4851,7 +4851,7 @@ The exporter can reapply once all requirements are met.`,
               {/* Blockchain Verification Section */}
               <Paper variant="outlined" sx={{ p: 2, mt: 2 }}>
                 <Typography variant="subtitle1" gutterBottom sx={{ fontWeight: 600, mb: 2, display: 'flex', alignItems: 'center', gap: 1 }}>
-                  🔐 Blockchain Verification
+                  Blockchain Verification
                 </Typography>
                 <Alert severity="info" sx={{ mb: 2 }}>
                   <Typography variant="body2">

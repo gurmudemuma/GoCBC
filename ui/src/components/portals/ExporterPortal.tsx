@@ -1063,17 +1063,17 @@ const ExporterPortal: React.FC = () => {
       });
     }
     
-    console.log('[EXPORTER] ⚡ Profile section complete, starting blockchain data load...');
+    console.log('[EXPORTER] Profile section complete, starting blockchain data load...');
     
     // EXPERT FIX: Load contracts from API (which fetches from blockchain)
     try {
-      console.log('[EXPORTER] 🔗 Loading all contract pages from API...');
+      console.log('[EXPORTER] Loading all contract pages from API...');
       const result = await api.getContracts();
       if (!result.success) {
         throw new Error(result.error?.message || 'Failed to fetch contracts');
       }
       const allDocs = result.data || [];
-      console.log(`[EXPORTER] ✅ Found ${allDocs.length} total contracts from API`);
+      console.log(`[EXPORTER] Found ${allDocs.length} total contracts from API`);
       
       // Filter contracts for current exporter only  
       const myContracts = allDocs.filter((c: any) => {
@@ -1081,7 +1081,7 @@ const ExporterPortal: React.FC = () => {
         return String(contractExporterId || '').trim().toLowerCase() === String(currentExporterId || '').trim().toLowerCase();
       });
       
-      console.log(`[EXPORTER] ✅ Found ${myContracts.length} contracts for exporter ${currentExporterId}`);
+      console.log(`[EXPORTER] Found ${myContracts.length} contracts for exporter ${currentExporterId}`);
       console.log(`[EXPORTER] Contract statuses:`, myContracts.map((c: any) => ({ 
         id: c.contractID || c.contractId, 
         status: c.contractStatus 
@@ -1134,9 +1134,9 @@ const ExporterPortal: React.FC = () => {
       });
       setContracts(mappedContracts);
       setAllContracts(mappedContracts);
-      console.log(`✅ Loaded ${mappedContracts.length} contracts for exporter ${currentExporterId}`);
+      console.log(`Loaded ${mappedContracts.length} contracts for exporter ${currentExporterId}`);
     } catch (error) {
-      console.error('[EXPORTER] ❌ Failed to load contracts from API:', error);
+      console.error('[EXPORTER] Failed to load contracts from API:', error);
       console.error('[EXPORTER] Error details:', {
         message: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack : undefined,
@@ -1146,7 +1146,7 @@ const ExporterPortal: React.FC = () => {
 
     // EXPERT FIX: Load LCs from API (which fetches from blockchain)
     try {
-      console.log('[EXPORTER] 🔗 Loading LCs from API...');
+      console.log('[EXPORTER] Loading LCs from API...');
       const response = await apiFetch('/banking/lc', { method: 'GET' });
       
       if (!response.ok) {
@@ -1159,7 +1159,7 @@ const ExporterPortal: React.FC = () => {
       const myLCs = allLCs.filter((lc: any) => 
         (lc.exporterId || lc.ExporterID) === currentExporterId
       );
-      console.log(`[EXPORTER] ✅ Found ${myLCs.length} LCs for exporter ${currentExporterId}`);
+      console.log(`[EXPORTER] Found ${myLCs.length} LCs for exporter ${currentExporterId}`);
           
           // Filter out incomplete LCs - only show LCs with complete data
           const validLCs = myLCs.filter((lc: any) => {
@@ -1215,7 +1215,7 @@ const ExporterPortal: React.FC = () => {
 
     // EXPERT FIX: Load Forex allocations from API (which fetches from blockchain)
     try {
-      console.log('[EXPORTER] 🔗 Loading Forex from API...');
+      console.log('[EXPORTER] Loading forex from API...');
       const response = await apiFetch('/forex', { method: 'GET' });
       
       if (!response.ok) {
@@ -1229,7 +1229,7 @@ const ExporterPortal: React.FC = () => {
         (f.exporterId || f.ExporterID) === currentExporterId
       );
       
-      console.log(`[EXPORTER] ✅ Found ${myForex.length} forex allocations for exporter ${currentExporterId}`);
+      console.log(`[EXPORTER] Found ${myForex.length} forex allocations for exporter ${currentExporterId}`);
       
       
       const mappedForex = myForex.map((f: any) => ({
@@ -1257,13 +1257,13 @@ const ExporterPortal: React.FC = () => {
 
     // EXPERT FIX: Load Shipments from API (which fetches from blockchain)
     try {
-      console.log('[EXPORTER] 🔗 Loading all shipment pages from API...');
+      console.log('[EXPORTER] Loading all shipment pages from API...');
       const shipmentsResult = await api.getShipments();
       if (!shipmentsResult.success) {
         throw new Error(shipmentsResult.error?.message || 'Failed to fetch shipments');
       }
       const allShipmentDocs = shipmentsResult.data || [];
-      console.log(`[EXPORTER] ✅ Found ${allShipmentDocs.length} total shipments from API`);
+      console.log(`[EXPORTER] Found ${allShipmentDocs.length} total shipments from API`);
       
       const currentExporterIdNorm = String(currentExporterId || '').trim().toLowerCase();
       const myContractIds = new Set(
@@ -1278,7 +1278,7 @@ const ExporterPortal: React.FC = () => {
         // contract ownership as a fallback.
         return byExporter || byContract;
       });
-      console.log(`[EXPORTER] ✅ Found ${myShipments.length} shipments for exporter ${currentExporterId}`);
+      console.log(`[EXPORTER] Found ${myShipments.length} shipments for exporter ${currentExporterId}`);
         
         // Filter out shipments with empty/invalid data - show ALL shipments with shipmentId
         const validShipments = myShipments.filter((s: any) => {
@@ -1491,7 +1491,7 @@ const ExporterPortal: React.FC = () => {
       console.warn('Could not load payments:', error);
     }
     
-    console.log('[EXPORTER] ✅ ========== ALL DATA LOADED FROM BLOCKCHAIN ==========');
+    console.log('[EXPORTER] All data loaded from blockchain');
     console.log(`[EXPORTER] 📊 Summary:`);
     console.log(`  - Contracts: ${contracts.length} (blockchain verified)`);
     console.log(`  - LCs: ${lcStatuses.length} (blockchain verified)`);
@@ -2091,7 +2091,7 @@ const ExporterPortal: React.FC = () => {
         }
       }
 
-      console.log('🔍 DEBUG INFO:');
+      console.log('[EXPORTER] Contract submission context:');
       console.log('  - Is Update Mode?', isUpdate);
       console.log('  - Draft Contract ID:', draftContractId);
       console.log('  - Contract ID:', contractId);
@@ -2102,7 +2102,7 @@ const ExporterPortal: React.FC = () => {
       const url = isUpdate ? `/contracts/${contractId}` : '/contracts';
       const method = isUpdate ? 'PATCH' : 'POST';
       
-      console.log(`📡 API Call: ${method} ${url}`);
+      console.log(`[EXPORTER] API call: ${method} ${url}`);
       
       const response = await apiFetch(url, {
         method: method,
@@ -2113,9 +2113,9 @@ const ExporterPortal: React.FC = () => {
         body: JSON.stringify(contractData)
       });
 
-      console.log('📥 Response status:', response.status);
+      console.log('[EXPORTER] Response status:', response.status);
       const result = await response.json();
-      console.log('📥 Response data:', result);
+      console.log('[EXPORTER] Response payload:', result);
       
       if (
         (!response.ok || !result.success) &&
@@ -2488,7 +2488,7 @@ const ExporterPortal: React.FC = () => {
           setTabValue(2); // Tab 2 is Shipments tab
         }, 3000); // 3 second delay for blockchain sync
       } else {
-        console.error('[SHIPMENT] ❌ Shipment creation FAILED');
+        console.error('[SHIPMENT] Shipment creation failed');
         console.error('[SHIPMENT] Error details:', result.error);
         
         // Check if it's a duplicate shipment error
@@ -2513,7 +2513,7 @@ const ExporterPortal: React.FC = () => {
         }
       }
     } catch (error: any) {
-      console.error('[SHIPMENT] ❌ NETWORK ERROR:', error);
+      console.error('[SHIPMENT] Network error:', error);
       console.error('[SHIPMENT] Error stack:', error.stack);
       showError(
         'Network Error',
@@ -2755,7 +2755,7 @@ const ExporterPortal: React.FC = () => {
         // line, so they must not be invented client-side here.
         const bookingId = result.data?.bookingID || result.data?.bookingId || '';
         showSuccess(
-          '🚢 Shipping Booked Successfully',
+          'Shipping booked successfully',
           `Container booking confirmed for ${selectedShipmentForShipping.shipmentId}`,
           (bookingId ? `Booking: ${bookingId}\n` : '') +
           `Shipping Line: ${shippingForm.shippingLine}\n` +
@@ -3320,7 +3320,7 @@ const ExporterPortal: React.FC = () => {
         );
       }
     } catch (error: any) {
-      console.error('[EXPORTER] ❌ LC request error:', error);
+      console.error('[EXPORTER] LC request error:', error);
       showError(
         'Network Error',
         'Failed to submit LC request',
@@ -4890,7 +4890,7 @@ const ExporterPortal: React.FC = () => {
                   label="Exporter's Bank (Advising Bank)"
                   helperText={
                     profile?.bankName && newContract.exporterBank === profile.bankName
-                      ? `✅ Pre-filled from your registered bank`
+                      ? `Pre-filled from your registered bank`
                       : "Your Ethiopian bank that will receive the LC"
                   }
                   type="ethiopian"
@@ -5077,9 +5077,9 @@ const ExporterPortal: React.FC = () => {
                   <FormHelperText>
                     {!newContract.paymentMethod && 'Payment method is required — choose how the buyer will pay'}
                     {newContract.paymentMethod === 'LC' && '✓ Recommended: Bank guarantee ensures payment security'}
-                    {newContract.paymentMethod === 'CAD' && '⚠️ Medium risk: Documents released only after payment'}
+                    {newContract.paymentMethod === 'CAD' && 'Medium risk: Documents released only after payment'}
                     {newContract.paymentMethod === 'TT_ADVANCE' && '✓ Low risk: Advance payment reduces exporter risk'}
-                    {newContract.paymentMethod === 'TT_POST' && '⚠️ High risk: Payment depends on buyer trust'}
+                    {newContract.paymentMethod === 'TT_POST' && 'High risk: Payment depends on buyer trust'}
                     {newContract.paymentMethod === 'ADVANCE' && '✓ Lowest risk: Payment received before work begins'}
                   </FormHelperText>
                 </FormControl>
@@ -5239,7 +5239,7 @@ const ExporterPortal: React.FC = () => {
                     organic/fair trade certificates (if applicable), EUDR due diligence statement (for EU buyers)
                   </Typography>
                   <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
-                    📋 Required Documents for Export Approval
+                    Required documents for export approval
                   </Typography>
                   <Typography variant="caption" component="div">
                     Upload these documents before submitting your contract:
@@ -5251,7 +5251,7 @@ const ExporterPortal: React.FC = () => {
                   </Typography>
                   <Box sx={{ mt: 1.5, pt: 1, borderTop: '1px dashed rgba(0,0,0,0.12)' }}>
                     <Typography variant="caption" sx={{ fontWeight: 600, display: 'block', mb: 0.5 }}>
-                      📥 Download Sample Templates:
+                      Download sample templates:
                     </Typography>
                     <Stack direction="row" spacing={1} flexWrap="wrap">
                       <SecondaryButton brand="EXPORTER"
@@ -5383,7 +5383,7 @@ const ExporterPortal: React.FC = () => {
                 <Grid item xs={12}>
                   <Alert severity="warning" sx={{ mb: 2 }}>
                     <Typography variant="body2" fontWeight={600} gutterBottom>
-                      ⏳ {approvedContractsWithoutLC.length} Approved Contract(s) Pending LC Request
+                      {approvedContractsWithoutLC.length} approved contract(s) pending LC request
                     </Typography>
                     <Typography variant="body2">
                       Your approved contracts appear below as <strong>PENDING</strong> status. Click the <strong>"Request LC"</strong> button for each contract to submit your Letter of Credit request to the bank.
@@ -5408,7 +5408,7 @@ const ExporterPortal: React.FC = () => {
             if (approvedContractsWithoutLC.length > 0) {
               return (
                 <Grid item xs={12}>
-                  <PortalCard brand='EXPORTER' title="📋 Approved Contracts (Pending LC Request)">
+                  <PortalCard brand='EXPORTER' title="Approved Contracts (Pending LC Request)">
                       <PortalDataGrid brand='EXPORTER'
                         rows={approvedContractsWithoutLC.map(contract => ({
                           id: contract.contractId,
@@ -5586,7 +5586,7 @@ const ExporterPortal: React.FC = () => {
             if (contractsWithRequestedLC.length > 0) {
               return (
                 <Grid item xs={12}>
-                  <PortalCard brand='EXPORTER' title="📋 LC Requested (Awaiting Bank Approval)">
+                  <PortalCard brand='EXPORTER' title="LC Requested (Awaiting Bank Approval)">
                       <PortalDataGrid brand='EXPORTER'
                         rows={contractsWithRequestedLC.map(contract => {
                           const lc = lcStatuses.find(lc => lc.contractId === contract.contractId);
@@ -5876,7 +5876,7 @@ const ExporterPortal: React.FC = () => {
               return (
                 <Alert severity="success" sx={{ mb: 3 }}>
                   <Typography variant="body2">
-                    <strong>✅ {readyForexContracts.length} Contract(s) Ready for Shipment</strong>
+                    <strong>{readyForexContracts.length} contract(s) ready for shipment</strong>
                     <br />
                     You have contracts with allocated forex. Click "Register New Shipment" above to proceed.
                   </Typography>
@@ -7093,7 +7093,7 @@ This contract is registered with ECTA and approved by NBE.
               a.click();
               window.URL.revokeObjectURL(url);
               
-              alert(`📄 Contract Documents Downloaded\n\nContract ID: ${selectedContract.contractId}\n\nIn production, this package would include:\n• Signed sales contract PDF\n• ECTA registration certificate\n• NBE approval letter\n• Quality inspection reports\n• Export permit documents\n• Insurance certificates`);
+              alert(`Contract documents downloaded\n\nContract ID: ${selectedContract.contractId}\n\nIn production, this package would include:\n• Signed sales contract PDF\n• ECTA registration certificate\n• NBE approval letter\n• Quality inspection reports\n• Export permit documents\n• Insurance certificates`);
             }}
           >
             Download Documents
@@ -7629,19 +7629,19 @@ This contract is registered with ECTA and approved by NBE.
                     if (hasForex) {
                       return (
                         <>
-                          ✅ <strong>Ready to proceed!</strong> Click the <strong>"Create Shipment"</strong> button below to register shipment details and initiate the export workflow (quality inspection → export permit → customs clearance).
+                          <strong>Ready to proceed.</strong> Click the <strong>"Create Shipment"</strong> button below to register shipment details and initiate the export workflow (quality inspection → export permit → customs clearance).
                         </>
                       );
                     } else if (!isContractApproved(selectedContractForDetail)) {
                       return (
                         <>
-                          ⏳ <strong>Awaiting ECTA Approval:</strong> This contract must be approved by ECTA before a Letter of Credit can be created. The LC is created automatically when the contract is approved.
+                          <strong>Awaiting ECTA approval:</strong> This contract must be approved by ECTA before a Letter of Credit can be created. The LC is created automatically when the contract is approved.
                         </>
                       );
                     } else {
                       return (
                         <>
-                          ⏳ <strong>LC Required First:</strong> Go to <strong>"My Contracts"</strong> tab and click <strong>"Request LC"</strong> button. After the bank issues the LC and allocates forex, you can return to create a shipment.
+                          <strong>LC required first:</strong> Go to <strong>"My Contracts"</strong> tab and click <strong>"Request LC"</strong> button. After the bank issues the LC and allocates forex, you can return to create a shipment.
                         </>
                       );
                     }
@@ -7991,7 +7991,7 @@ This contract is registered with ECTA and approved by NBE.
       maxWidth="md"
     
   icon={<LocalShipping />}
-  title="🚢 Book Shipping & Container"
+  title="Book Shipping & Container"
   actions={<>
         <GhostButton brand='EXPORTER' onClick={() => {
           closeDialogSafely(() => {
@@ -8489,11 +8489,11 @@ This contract is registered with ECTA and approved by NBE.
             You are at <strong>Step 6 of 10</strong> in the export process. Before registering this shipment you must have:
           </Typography>
           <Box component="ol" sx={{ m: 0, pl: 2, mt: 0.5 }}>
-            <Typography component="li" variant="body2">✅ ECTA export license (active)</Typography>
-            <Typography component="li" variant="body2">✅ Sales contract registered and NBE-approved</Typography>
-            <Typography component="li" variant="body2">✅ Letter of Credit issued by buyer&apos;s bank</Typography>
-            <Typography component="li" variant="body2">✅ Forex allocation approved by NBE</Typography>
-            <Typography component="li" variant="body2">✅ Coffee procured from ECX/origin warehouse (ECX Lot Number in hand)</Typography>
+            <Typography component="li" variant="body2">ECTA export license (active)</Typography>
+            <Typography component="li" variant="body2">Sales contract registered and NBE-approved</Typography>
+            <Typography component="li" variant="body2">Letter of Credit issued by buyer&apos;s bank</Typography>
+            <Typography component="li" variant="body2">Forex allocation approved by NBE</Typography>
+            <Typography component="li" variant="body2">Coffee procured from ECX/origin warehouse (ECX Lot Number in hand)</Typography>
           </Box>
           <Typography variant="body2" sx={{ mt: 0.5 }}>
             After this step: ECTA quality inspection → Export permit → Customs declaration → Shipping → Payment settlement
@@ -8506,7 +8506,7 @@ This contract is registered with ECTA and approved by NBE.
           if (!forex) return null;
           return (
             <Alert severity="success" sx={{ mb: 2 }}>
-              <strong>✅ Forex Allocated for this Contract</strong>
+              <strong>Forex allocated for this contract</strong>
               <br />
               Amount: <strong>${forex.allocatedAmount.toLocaleString()} {forex.currency}</strong> &bull;
               Rate: <strong>{forex.exchangeRate} ETB/USD</strong> &bull;
@@ -8523,7 +8523,7 @@ This contract is registered with ECTA and approved by NBE.
           if (!existingShipment) return null;
           return (
             <Alert severity="error" sx={{ mb: 2 }}>
-              <strong>⚠️ Shipment Already Exists</strong>
+              <strong>Shipment already exists</strong>
               <br />
               This contract already has a registered shipment: <strong>{existingShipment.shipmentId}</strong>
               <br />
@@ -8545,7 +8545,7 @@ This contract is registered with ECTA and approved by NBE.
           return (
             <Alert severity="warning" sx={{ mb: 2 }}>
               <Typography variant="body2" fontWeight={600} gutterBottom>
-                ⚠️ No Contracts with Forex Allocation Available
+                No contracts with forex allocation available
               </Typography>
               <Typography variant="body2">
                 To create a shipment, you must first request a Letter of Credit (LC) for your approved contract. 
@@ -8592,7 +8592,7 @@ This contract is registered with ECTA and approved by NBE.
                         disabled={!hasForex}
                         sx={{ opacity: hasForex ? 1 : 0.5 }}
                       >
-                        {hasForex ? '✅' : '⏳'} {contract.contractId} — {contract.coffeeType} ({contract.quantity.toLocaleString()} kg) → {contract.buyerCountry}
+                        {hasForex ? 'Ready' : 'Pending'} {contract.contractId} — {contract.coffeeType} ({contract.quantity.toLocaleString()} kg) → {contract.buyerCountry}
                         {!hasForex && ' (awaiting forex allocation)'}
                       </MenuItem>
                     );
@@ -8903,7 +8903,7 @@ This contract is registered with ECTA and approved by NBE.
       }}
       maxWidth="md"
     
-  title="📦 Shipment Details"
+  title="Shipment Details"
   subtitle={selectedShipmentForDetail ? `Shipment ID: ${selectedShipmentForDetail.shipmentId}` : undefined}
   actions={<>
         {selectedShipmentForDetail?._isPending ? (

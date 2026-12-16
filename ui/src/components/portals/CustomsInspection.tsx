@@ -165,9 +165,9 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
           
           // Debug logging for filtering
           if (hasDeclaration) {
-            logger.debug(`[CUSTOMS-INSPECTIONS] ✅ Declaration exists for ${shipmentId} (inspection ${insp.inspectionId || insp.InspectionID}) - moving to workflow tabs`);
+            logger.debug(`[CUSTOMS-INSPECTIONS] Declaration exists for ${shipmentId} (inspection ${insp.inspectionId || insp.InspectionID}) - moving to workflow tabs`);
           } else if (!isApproved || !hasPermit) {
-            logger.debug(`[CUSTOMS-INSPECTIONS] ❌ Filtered out inspection ${insp.inspectionId || insp.InspectionID}: status=${status}, statusApproved=${statusApproved}, certificate=${certificateNo}, permit=${permitNo}, isApprovedByDocs=${isApprovedByDocuments}`);
+            logger.debug(`[CUSTOMS-INSPECTIONS] Filtered out inspection ${insp.inspectionId || insp.InspectionID}: status=${status}, statusApproved=${statusApproved}, certificate=${certificateNo}, permit=${permitNo}, isApprovedByDocs=${isApprovedByDocuments}`);
           }
           
           // Show ONLY inspections that are approved with permits AND don't have declarations yet
@@ -194,7 +194,7 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
                 
                 if (shipmentResult.success && shipmentResult.data) {
                   const shipment = shipmentResult.data;
-                  logger.debug(`[CUSTOMS-INSPECTIONS] ✅ Enriching inspection with shipment ${shipmentId}`);
+                  logger.debug(`[CUSTOMS-INSPECTIONS] Enriching inspection with shipment ${shipmentId}`);
                   
                   // Enrich with shipment data (support both naming conventions)
                   baseInspection.shipmentId = shipmentId;
@@ -630,7 +630,7 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
                 {getStatus(selectedInspection) === 'PENDING' ? (
                   <Alert severity="warning">
                     <Typography variant="body2" fontWeight={600}>
-                      ⏳ Inspection Pending - Awaiting ECTA
+                      Inspection Pending - Awaiting ECTA
                     </Typography>
                     <Typography variant="body2">
                       This inspection has been requested but not yet performed by ECTA Quality Lab.
@@ -656,7 +656,7 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
                 ) : ['APPROVED', 'QUALITY_APPROVED', 'PERMIT_ISSUED'].includes(getStatus(selectedInspection)) ? (
                   <Alert severity="success">
                     <Typography variant="body2" fontWeight={600}>
-                      ✅ Inspection Approved - Ready for Customs
+                      Inspection Approved - Ready for Customs
                     </Typography>
                     <Typography variant="body2">
                       This shipment has passed quality inspection{getExportPermitNo(selectedInspection) !== 'Not Issued' ? ' and received export permit' : ''}. Ready for customs declaration.
@@ -665,7 +665,7 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
                 ) : (
                   <Alert severity="error">
                     <Typography variant="body2" fontWeight={600}>
-                      ❌ Inspection {getStatus(selectedInspection)}
+                      Inspection {getStatus(selectedInspection)}
                     </Typography>
                     <Typography variant="body2">
                       This inspection has been rejected or requires rework. Contact ECTA for details.

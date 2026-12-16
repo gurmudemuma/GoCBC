@@ -57,7 +57,10 @@ func (s *CoffeeContract) MigrateLCStatus(ctx contractapi.TransactionContextInter
 
 	// Update status and timestamp
 	lc.Status = newStatus
-	txTime, _ := ctx.GetStub().GetTxTimestamp()
+	txTime, err := ctx.GetStub().GetTxTimestamp()
+	if err != nil {
+		return fmt.Errorf("failed to read transaction timestamp: %w", err)
+	}
 	lc.UpdatedAt = time.Unix(txTime.GetSeconds(), int64(txTime.GetNanos())).UTC()
 
 	// Save updated LC
@@ -89,9 +92,14 @@ func (s *CoffeeContract) MigrateLCStatus(ctx contractapi.TransactionContextInter
 		auditLog["performedBy"] = creator
 	}
 
-	auditLogJSON, _ := json.Marshal(auditLog)
+	auditLogJSON, err := json.Marshal(auditLog)
+	if err != nil {
+		return fmt.Errorf("failed to marshal migration audit log: %w", err)
+	}
 	auditKey := fmt.Sprintf("AUDIT_MIGRATE_%s_%d", lcID, txTime.GetSeconds())
-	ctx.GetStub().PutState(auditKey, auditLogJSON)
+	if err := ctx.GetStub().PutState(auditKey, auditLogJSON); err != nil {
+		return fmt.Errorf("failed to persist migration audit log: %w", err)
+	}
 
 	fmt.Printf("=== MigrateLCStatus completed: LC %s status updated from %s to %s ===\n", lcID, oldStatus, newStatus)
 
@@ -105,7 +113,7 @@ func (s *CoffeeContract) MigrateAllInvalidLCStatuses(ctx contractapi.Transaction
 		return "", fmt.Errorf("MigrateAllInvalidLCStatuses: failed to read Fabric transaction timestamp: %w", err)
 	}
 
-	fmt.Println("=== MigrateAllInvalidLCStatuses: Starting batch migration ===")
+	fmt.Printf("=== MigrateAllInvalidLCStatuses: Starting batch migration ===\n")
 
 	// Query all LCs
 	queryString := `{"selector":{"lcId":{"$exists":true}}}`

@@ -287,7 +287,7 @@ export const CustomsClearedShipments: React.FC = () => {
             <>
               <Alert severity="success" sx={{ mb: 3, mt: 1 }}>
                 <Typography variant="body2" fontWeight={600}>
-                  ✅ Customs Cleared - Export Authorized
+                  Customs Cleared - Export Authorized
                 </Typography>
                 <Typography variant="body2">
                   Clearance Number: {selectedShipment.clearanceNumber}

@@ -376,7 +376,7 @@ export const QualityInspectionWorkflow: React.FC<QualityInspectionWorkflowProps>
                       <MenuItem value="Selamawit Bekele">Selamawit Bekele (ECTA Lead Cupper - License #QG-ETH-008)</MenuItem>
                     </Select>
                     <FormHelperText>
-                      ⚠️ MANDATORY: Only ECTA-licensed Q-Graders can perform official quality inspection. 
+                      Mandatory: Only ECTA-licensed Q-Graders can perform official quality inspection. 
                       {exporterTaster && ` (Note: ${exporterTaster} is the exporter's taster - for reference only)`}
                     </FormHelperText>
                   </FormControl>
@@ -623,7 +623,7 @@ export const QualityInspectionWorkflow: React.FC<QualityInspectionWorkflowProps>
           {step === 'done' && (
             <Box sx={{ textAlign: 'center', py: 3 }}>
               <Alert severity="success" sx={{ mb: 3 }}>
-                <strong>✅ Inspection Recorded on Blockchain!</strong>
+                <strong>Inspection recorded on blockchain.</strong>
                 <br />
                 Shipment: {shipment.shipmentId} • Total Score: {calculateTotalScore()}/1000 • Grade: {getQualityGrade()}
                 <br />
@@ -633,7 +633,7 @@ export const QualityInspectionWorkflow: React.FC<QualityInspectionWorkflowProps>
               </Alert>
               
               <Typography variant="h6" gutterBottom>
-                📋 What's Next?
+                What&apos;s Next?
               </Typography>
               <Typography variant="body1" align="left" sx={{ maxWidth: 600, mx: 'auto', mb: 2 }}>
                 The inspection is now recorded on the blockchain. To complete the quality control workflow:

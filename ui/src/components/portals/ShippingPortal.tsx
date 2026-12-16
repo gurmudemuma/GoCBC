@@ -590,7 +590,7 @@ const ShippingPortal: React.FC = () => {
               setSnackbar({
                 open: true,
                 message:
-                  `📦 Customs clearance received for shipment ${data.shipmentId} — ` +
+                  `Customs clearance received for shipment ${data.shipmentId} — ` +
                   `Bill of Lading form opened with auto-filled data.`,
                 severity: 'info'
               });
@@ -600,7 +600,7 @@ const ShippingPortal: React.FC = () => {
               setSnackbar({
                 open: true,
                 message:
-                  `📦 Customs clearance received for shipment ${data.shipmentId} (status ${currentStatus || 'unknown'}). ` +
+                  `Customs clearance received for shipment ${data.shipmentId} (status ${currentStatus || 'unknown'}). ` +
                   `Bill of lading / airway bill recording is available once the shipment is customs-cleared.`,
                 severity: 'info'
               });
@@ -609,7 +609,7 @@ const ShippingPortal: React.FC = () => {
             setSnackbar({
               open: true,
               message:
-                `📦 Customs clearance received for shipment ${data.shipmentId}. ` +
+                `Customs clearance received for shipment ${data.shipmentId}. ` +
                 `Bill of lading / airway bill recording is available once the shipment is customs-cleared.`,
               severity: 'info'
             });
@@ -735,7 +735,7 @@ const ShippingPortal: React.FC = () => {
           const isClearedInDatabase = clearedShipmentIds.has(shipmentId);
 
           if (isClearedInDatabase && status !== 'CUSTOMS_CLEARED') {
-            console.log(`[SHIPPING] ✅ Including ${shipmentId} - cleared in database (blockchain status: ${status})`);
+            console.log(`[SHIPPING] Including ${shipmentId} - cleared in database (blockchain status: ${status})`);
           }
 
           return isClearedInDatabase || !!status;
@@ -807,7 +807,7 @@ const ShippingPortal: React.FC = () => {
             // on the Pre-Shipping tab (not dropped) — unless the customs
             // database already cleared it, in which case it is in shipping.
             if (isClearedInDatabase) {
-              console.log(`[SHIPPING] ⚠️ Using database clearance for ${shipmentId} (blockchain status: ${status})`);
+              console.log(`[SHIPPING] Using database clearance for ${shipmentId} (blockchain status: ${status})`);
               shippingStatus = 'CUSTOMS_CLEARED';
             } else {
               shippingStatus = 'CREATED';
@@ -824,13 +824,13 @@ const ShippingPortal: React.FC = () => {
             shippingStatus = 'CANCELLED';
           } else if (isClearedInDatabase) {
             // If cleared in database but blockchain status not updated, treat as CUSTOMS_CLEARED
-            console.log(`[SHIPPING] ⚠️ Using database clearance for ${shipmentId} (blockchain status: ${status})`);
+            console.log(`[SHIPPING] Using database clearance for ${shipmentId} (blockchain status: ${status})`);
             shippingStatus = 'CUSTOMS_CLEARED';
           } else {
             // Unknown status outside the 18 chaincode states: keep the row and
             // show its real status on the Pre-Shipping tab with no action —
             // never silently drop a record the portal cannot classify.
-            console.warn(`[SHIPPING] ⚠️ UNMAPPED STATUS "${status}" for shipment ${shipmentId} — showing with its real status, no action available`);
+            console.warn(`[SHIPPING] Unmapped status "${status}" for shipment ${shipmentId} — showing with its real status, no action available`);
             shippingStatus = status as ShippingRecord['status'];
           }
           
@@ -909,7 +909,7 @@ const ShippingPortal: React.FC = () => {
         });
         
         // Log final statistics after state update
-        console.log('[SHIPPING] ✅ Final loaded state:', {
+        console.log('[SHIPPING] Final loaded state:', {
           total: mappedRecords.length,
           CREATED: mappedRecords.filter(r => r.status === 'CREATED').length,
           PERMIT_ISSUED: mappedRecords.filter(r => r.status === 'PERMIT_ISSUED').length,
@@ -1023,8 +1023,8 @@ const ShippingPortal: React.FC = () => {
         console.log('[VERIFICATION] Customs clearance:', customsClearance);
         console.log('[VERIFICATION] Duty Amount:', customsClearance?.duty_amount);
         console.log('[VERIFICATION] Tax Amount:', customsClearance?.tax_amount);
-        console.log('[VERIFICATION] ✅ Declaration Value (from JOIN):', customsClearance?.customs_value_usd);
-        console.log('[VERIFICATION] ✅ Quantity (from JOIN):', customsClearance?.quantity);
+        console.log('[VERIFICATION] Declaration value (from JOIN):', customsClearance?.customs_value_usd);
+        console.log('[VERIFICATION] Quantity (from JOIN):', customsClearance?.quantity);
       } catch (err) {
         console.warn('Could not fetch clearance info:', err);
       }
@@ -1521,7 +1521,7 @@ const ShippingPortal: React.FC = () => {
       setVerificationLoading(false);
       setSnackbar({
         open: true,
-        message: '❌ Failed to fetch verification data. Please try again.',
+        message: 'Failed to fetch verification data. Please try again.',
         severity: 'error'
       });
       return null;
@@ -1626,7 +1626,7 @@ const ShippingPortal: React.FC = () => {
       if (specialMappings[slug]) {
         for (const mapping of specialMappings[slug]) {
           if (type.includes(mapping) || mapping.includes(type)) {
-            console.log(`[DOC-MATCH] ✅ MATCHED via special mapping: "${type}" matches "${mapping}"`);
+            console.log(`[DOC-MATCH] Matched via special mapping: "${type}" matches "${mapping}"`);
             return true;
           }
         }
@@ -1643,7 +1643,7 @@ const ShippingPortal: React.FC = () => {
       const isMatch = typeMatch || nameMatch || wordMatch;
       
       if (isMatch) {
-        console.log(`[DOC-MATCH] ✅ MATCHED with document:`, {
+        console.log(`[DOC-MATCH] Matched with document:`, {
           type: doc.type,
           name: doc.fileName || doc.name,
           matchReason: typeMatch ? 'type' : nameMatch ? 'name' : 'words'
@@ -1654,7 +1654,7 @@ const ShippingPortal: React.FC = () => {
     });
     
     if (!found) {
-      console.log(`[DOC-MATCH] ❌ NO MATCH found for "${required}"`);
+      console.log(`[DOC-MATCH] No match found for "${required}"`);
       console.log(`[DOC-MATCH] Available document types:`, uploaded.map(d => d.type));
     }
     
@@ -1785,7 +1785,7 @@ const ShippingPortal: React.FC = () => {
         
         setSnackbar({
           open: true,
-          message: `✅ ${documentType} uploaded successfully!`,
+          message: `${documentType} uploaded successfully.`,
           severity: 'success'
         });
         
@@ -1809,7 +1809,7 @@ const ShippingPortal: React.FC = () => {
       });
       setSnackbar({
         open: true,
-        message: `❌ Failed to upload ${documentType}: ${error.message}`,
+        message: `Failed to upload ${documentType}: ${error.message}`,
         severity: 'error'
       });
     }
@@ -2106,7 +2106,7 @@ const ShippingPortal: React.FC = () => {
 
       setSnackbar({
         open: true,
-        message: `✅ ${documentTypeLabel} generated successfully`,
+        message: `${documentTypeLabel} generated successfully.`,
         severity: 'success',
       });
 
@@ -2125,7 +2125,7 @@ const ShippingPortal: React.FC = () => {
       });
       setSnackbar({
         open: true,
-        message: `❌ Failed to generate ${documentTypeLabel}: ${error?.message || 'Unknown error'}`,
+        message: `Failed to generate ${documentTypeLabel}: ${error?.message || 'Unknown error'}`,
         severity: 'error',
       });
     }
@@ -2138,7 +2138,7 @@ const ShippingPortal: React.FC = () => {
     if (rejectionReason.trim().length < 3) {
       setSnackbar({
         open: true,
-        message: '⚠️ Please provide a rejection reason of at least 3 characters',
+        message: 'Please provide a rejection reason of at least 3 characters',
         severity: 'warning'
       });
       return;
@@ -2165,7 +2165,7 @@ const ShippingPortal: React.FC = () => {
       
       setSnackbar({
         open: true,
-        message: `✅ Rejection recorded on the blockchain (TX ${rejectionResult.txId || 'confirmed'}). Shipment remains at its current status.`,
+        message: `Rejection recorded on the blockchain (TX ${rejectionResult.txId || 'confirmed'}). Shipment remains at its current status.`,
         severity: 'success'
       });
       setApprovalDialog({ ...approvalDialog, open: false });
@@ -2177,7 +2177,7 @@ const ShippingPortal: React.FC = () => {
       console.error('[REJECTION] Failed:', error);
       setSnackbar({
         open: true,
-        message: error instanceof Error ? `❌ ${error.message}` : '❌ Failed to record rejection. Please try again.',
+        message: error instanceof Error ? error.message : 'Failed to record rejection. Please try again.',
         severity: 'error'
       });
     }
@@ -2329,11 +2329,11 @@ const ShippingPortal: React.FC = () => {
 
         setSnackbar({
           open: true,
-          message: `✅ Auto-Mapped from Contract, Customs & Clearance! Weight: ${autoMappedData.weight} kg | Value: $${customsData.customs_value_usd || 'N/A'} | Route: ${autoMappedData.departurePort} → ${autoMappedData.destinationPort} | Clearance: ${customsData.clearance_number || 'N/A'}`,
+          message: `Auto-mapped from contract, customs, and clearance. Weight: ${autoMappedData.weight} kg | Value: $${customsData.customs_value_usd || 'N/A'} | Route: ${autoMappedData.departurePort} → ${autoMappedData.destinationPort} | Clearance: ${customsData.clearance_number || 'N/A'}`,
           severity: 'success'
         });
 
-        console.log('[SHIPPING] ✅ Auto-mapped B/L data from all sources:', {
+        console.log('[SHIPPING] Auto-mapped B/L data from all sources:', {
           shipment: shipment,
           contract: contractData,
           customs: customsData,
@@ -2345,7 +2345,7 @@ const ShippingPortal: React.FC = () => {
       console.error('[SHIPPING] Failed to auto-map B/L data:', error);
       setSnackbar({
         open: true,
-        message: '⚠️ Could not auto-map all fields. Please fill manually.',
+        message: 'Could not auto-map all fields. Please fill manually.',
         severity: 'warning'
       });
     } finally {
@@ -2368,7 +2368,7 @@ const ShippingPortal: React.FC = () => {
       if (!['VESSEL_LOADED', 'LOADED'].includes(currentStatus)) {
         setSnackbar({
           open: true,
-          message: `❌ Bill of lading / airway bill can only be recorded once shipment reaches vessel loading (VESSEL_LOADED/LOADED) — shipment ${shipmentId} is ${currentStatus || 'unknown'}.`,
+          message: `Bill of lading / airway bill can only be recorded once shipment reaches vessel loading (VESSEL_LOADED/LOADED) — shipment ${shipmentId} is ${currentStatus || 'unknown'}.`,
           severity: 'warning'
         });
         return;
@@ -2376,7 +2376,7 @@ const ShippingPortal: React.FC = () => {
     } catch {
       setSnackbar({
         open: true,
-        message: '❌ Could not verify the shipment status — bill of lading recording was not opened.',
+        message: 'Could not verify the shipment status — bill of lading recording was not opened.',
         severity: 'error'
       });
       return;
@@ -2431,15 +2431,15 @@ const ShippingPortal: React.FC = () => {
       setSnackbar({
         open: true,
         message: downloaded > 0
-          ? `✅ Downloaded ${downloaded} of ${docs.length} document(s) for shipment ${shipmentId}${failures.length ? ` — failed: ${failures.join(', ')}` : ''}.`
-          : `❌ Could not download documents for shipment ${shipmentId}.`,
+          ? `Downloaded ${downloaded} of ${docs.length} document(s) for shipment ${shipmentId}${failures.length ? ` — failed: ${failures.join(', ')}` : ''}.`
+          : `Could not download documents for shipment ${shipmentId}.`,
         severity: downloaded > 0 ? 'success' : 'error'
       });
     } catch (error) {
       console.error('[SHIPPING] Failed to download documents:', error);
       setSnackbar({
         open: true,
-        message: error instanceof Error ? `❌ ${error.message}` : '❌ Failed to download documents.',
+        message: error instanceof Error ? error.message : 'Failed to download documents.',
         severity: 'error'
       });
     }
@@ -2475,7 +2475,7 @@ const ShippingPortal: React.FC = () => {
     if (validationErrors.length > 0) {
       setSnackbar({
         open: true,
-        message: `❌ Validation Failed - Please complete: ${validationErrors.join(', ').replace(/•/g, '')}`,
+        message: `Validation failed. Please complete: ${validationErrors.join(', ').replace(/•/g, '')}`,
         severity: 'error'
       });
       return;
@@ -2494,7 +2494,7 @@ const ShippingPortal: React.FC = () => {
       if (!['VESSEL_LOADED', 'LOADED'].includes(currentStatus)) {
         setSnackbar({
           open: true,
-          message: `❌ Bill of lading / airway bill can only be recorded at vessel loading stage (VESSEL_LOADED/LOADED) — shipment ${bolForm.shipmentId} is ${currentStatus || 'unknown'}.`,
+          message: `Bill of lading / airway bill can only be recorded at vessel loading stage (VESSEL_LOADED/LOADED) — shipment ${bolForm.shipmentId} is ${currentStatus || 'unknown'}.`,
           severity: 'warning'
         });
         return;
@@ -2502,7 +2502,7 @@ const ShippingPortal: React.FC = () => {
     } catch {
       setSnackbar({
         open: true,
-        message: '❌ Could not verify the shipment status — bill of lading recording was not submitted.',
+        message: 'Could not verify the shipment status — bill of lading recording was not submitted.',
         severity: 'error'
       });
       return;
@@ -2543,7 +2543,7 @@ const ShippingPortal: React.FC = () => {
         
         setSnackbar({
           open: true,
-          message: `✅ ${docType} Recorded Successfully! ${isSea ? 'B/L' : 'AWB'}: ${docNumber} | ${isSea ? 'Vessel' : 'Flight'}: ${carrier}${isSea ? ` | Container: ${bolForm.containerNumber}` : ''} | Route: ${bolForm.departurePort} → ${bolForm.destinationPort} | ETA: ${new Date(bolForm.estimatedArrival).toLocaleDateString()} | Tracking: ${bolForm.trackingNumber}${txSuffix(result)}`,
+          message: `${docType} recorded successfully. ${isSea ? 'B/L' : 'AWB'}: ${docNumber} | ${isSea ? 'Vessel' : 'Flight'}: ${carrier}${isSea ? ` | Container: ${bolForm.containerNumber}` : ''} | Route: ${bolForm.departurePort} → ${bolForm.destinationPort} | ETA: ${new Date(bolForm.estimatedArrival).toLocaleDateString()} | Tracking: ${bolForm.trackingNumber}${txSuffix(result)}`,
           severity: 'success'
         });
         
@@ -2579,7 +2579,7 @@ const ShippingPortal: React.FC = () => {
       } else {
         setSnackbar({
           open: true,
-          message: `❌ Failed to record ${bolForm.transportMode === 'SEA' ? 'B/L' : 'AWB'}: ${result.error?.message || 'Unknown error'}`,
+          message: `Failed to record ${bolForm.transportMode === 'SEA' ? 'B/L' : 'AWB'}: ${result.error?.message || 'Unknown error'}`,
           severity: 'error'
         });
       }
@@ -2587,7 +2587,7 @@ const ShippingPortal: React.FC = () => {
       console.error('[SHIPPING] Failed to submit shipping document:', error);
       setSnackbar({
         open: true,
-        message: `❌ Network Error: ${error}`,
+        message: `Network error: ${error}`,
         severity: 'error'
       });
     }
@@ -2600,7 +2600,7 @@ const ShippingPortal: React.FC = () => {
     if (!transportCompany.trim() || !truckPlateNumber.trim()) {
       setSnackbar({
         open: true,
-        message: '❌ Transport company and truck plate number are required',
+        message: 'Transport company and truck plate number are required',
         severity: 'warning'
       });
       return;
@@ -2628,7 +2628,7 @@ const ShippingPortal: React.FC = () => {
         // Show professional success message
         setSnackbar({
           open: true,
-          message: `🚛 Land Transport Started! Shipment ${shipmentId} | Transport: ${transportCompany} | Truck: ${truckPlateNumber} | Driver: ${driverName || 'N/A'} | Route: Addis Ababa → Djibouti (800km)`,
+          message: `Land transport started. Shipment ${shipmentId} | Transport: ${transportCompany} | Truck: ${truckPlateNumber} | Driver: ${driverName || 'N/A'} | Route: Addis Ababa → Djibouti (800km)`,
           severity: 'success'
         });
         
@@ -2673,7 +2673,7 @@ const ShippingPortal: React.FC = () => {
       if (result.success) {
         setSnackbar({
           open: true,
-          message: `⚓ Port Arrival Recorded! Shipment ${shipmentId} arrived at Djibouti Port. Status: PORT_ARRIVED. Next: Container stuffing`,
+          message: `Port arrival recorded. Shipment ${shipmentId} arrived at Djibouti Port. Status: PORT_ARRIVED. Next: container stuffing`,
           severity: 'success'
         });
         
@@ -2709,7 +2709,7 @@ const ShippingPortal: React.FC = () => {
     if (!containerNumber.trim()) {
       setSnackbar({
         open: true,
-        message: '❌ Container number is required',
+        message: 'Container number is required',
         severity: 'warning'
       });
       return;
@@ -2737,14 +2737,14 @@ const ShippingPortal: React.FC = () => {
       if (result.success) {
         setSnackbar({
           open: true,
-          message: `✅ Container Stuffed — Shipment ${shipmentId} | Container ${containerNumber} (${containerType}) | Status: CONTAINER_STUFFED. Next step: Vessel loading`,
+          message: `Container stuffing recorded — Shipment ${shipmentId} | Container ${containerNumber} (${containerType}) | Status: CONTAINER_STUFFED. Next step: vessel loading`,
           severity: 'success'
         });
         loadData();
       } else {
         setSnackbar({
           open: true,
-          message: `❌ Failed to Record Container Stuffing: ${result.error?.message || 'Unknown error'}`,
+          message: `Failed to record container stuffing: ${result.error?.message || 'Unknown error'}`,
           severity: 'error'
         });
       }
@@ -2752,7 +2752,7 @@ const ShippingPortal: React.FC = () => {
       console.error('[SHIPPING] Failed to record container stuffing:', error);
       setSnackbar({
         open: true,
-        message: `❌ Network Error: ${error}`,
+        message: `Network error: ${error}`,
         severity: 'error'
       });
     }
@@ -2779,14 +2779,14 @@ const ShippingPortal: React.FC = () => {
       if (result.success) {
         setSnackbar({
           open: true,
-          message: `✅ Vessel Loaded — Shipment ${shipmentId}${actionInputs.vesselName ? ` | Vessel: ${actionInputs.vesselName}` : ''} | Status: VESSEL_LOADED. Next step: Vessel departure`,
+          message: `Vessel loading recorded — Shipment ${shipmentId}${actionInputs.vesselName ? ` | Vessel: ${actionInputs.vesselName}` : ''} | Status: VESSEL_LOADED. Next step: vessel departure`,
           severity: 'success'
         });
         loadData();
       } else {
         setSnackbar({
           open: true,
-          message: `❌ Failed to Record Vessel Loading: ${result.error?.message || 'Unknown error'}`,
+          message: `Failed to record vessel loading: ${result.error?.message || 'Unknown error'}`,
           severity: 'error'
         });
       }
@@ -2794,7 +2794,7 @@ const ShippingPortal: React.FC = () => {
       console.error('[SHIPPING] Failed to record vessel loading:', error);
       setSnackbar({
         open: true,
-        message: `❌ Network Error: ${error}`,
+        message: `Network error: ${error}`,
         severity: 'error'
       });
     }
@@ -2821,14 +2821,14 @@ const ShippingPortal: React.FC = () => {
       if (result.success) {
         setSnackbar({
           open: true,
-          message: `✅ Vessel Departed — Shipment ${shipmentId}${actionInputs.vesselName ? ` | Vessel: ${actionInputs.vesselName}` : ''} | Status: DEPARTED. Next step: Update to in-transit`,
+          message: `Vessel departure recorded — Shipment ${shipmentId}${actionInputs.vesselName ? ` | Vessel: ${actionInputs.vesselName}` : ''} | Status: DEPARTED. Next step: update to in-transit`,
           severity: 'success'
         });
         loadData();
       } else {
         setSnackbar({
           open: true,
-          message: `❌ Failed to Record Vessel Departure: ${result.error?.message || 'Unknown error'}`,
+          message: `Failed to record vessel departure: ${result.error?.message || 'Unknown error'}`,
           severity: 'error'
         });
       }
@@ -2836,7 +2836,7 @@ const ShippingPortal: React.FC = () => {
       console.error('[SHIPPING] Failed to record vessel departure:', error);
       setSnackbar({
         open: true,
-        message: `❌ Network Error: ${error}`,
+        message: `Network error: ${error}`,
         severity: 'error'
       });
     }
@@ -2863,14 +2863,14 @@ const ShippingPortal: React.FC = () => {
       if (result.success) {
         setSnackbar({
           open: true,
-          message: `✅ In-Transit Updated — Shipment ${shipmentId} | Tracking: ${trackingNumber} | Status: IN_TRANSIT | Journey: 25-35 days to Europe. Next step: Destination arrival`,
+          message: `In-transit status updated — Shipment ${shipmentId} | Tracking: ${trackingNumber} | Status: IN_TRANSIT | Journey: 25-35 days to Europe. Next step: destination arrival`,
           severity: 'success'
         });
         loadData();
       } else {
         setSnackbar({
           open: true,
-          message: `❌ Failed to Update In-Transit: ${result.error?.message || 'Unknown error'}`,
+          message: `Failed to update in-transit: ${result.error?.message || 'Unknown error'}`,
           severity: 'error'
         });
       }
@@ -2878,7 +2878,7 @@ const ShippingPortal: React.FC = () => {
       console.error('[SHIPPING] Failed to update in-transit:', error);
       setSnackbar({
         open: true,
-        message: `❌ Network Error: ${error}`,
+        message: `Network error: ${error}`,
         severity: 'error'
       });
     }
@@ -2903,14 +2903,14 @@ const ShippingPortal: React.FC = () => {
       if (result.success) {
         setSnackbar({
           open: true,
-          message: `✅ Destination Arrival Recorded — Shipment ${shipmentId} | Status: DESTINATION_ARRIVED. Next step: Final delivery`,
+          message: `Destination arrival recorded — Shipment ${shipmentId} | Status: DESTINATION_ARRIVED. Next step: final delivery`,
           severity: 'success'
         });
         loadData();
       } else {
         setSnackbar({
           open: true,
-          message: `❌ Failed to Record Destination Arrival: ${result.error?.message || 'Unknown error'}`,
+          message: `Failed to record destination arrival: ${result.error?.message || 'Unknown error'}`,
           severity: 'error'
         });
       }
@@ -2918,7 +2918,7 @@ const ShippingPortal: React.FC = () => {
       console.error('[SHIPPING] Failed to record destination arrival:', error);
       setSnackbar({
         open: true,
-        message: `❌ Network Error: ${error}`,
+        message: `Network error: ${error}`,
         severity: 'error'
       });
     }
@@ -2945,14 +2945,14 @@ const ShippingPortal: React.FC = () => {
       if (result.success) {
         setSnackbar({
           open: true,
-          message: `✅ Delivery Completed — Shipment ${shipmentId} | Status: DELIVERED. Ethiopian Coffee Export Complete!`,
+          message: `Delivery completed — Shipment ${shipmentId} | Status: DELIVERED. Ethiopian coffee export workflow complete.`,
           severity: 'success'
         });
         loadData();
       } else {
         setSnackbar({
           open: true,
-          message: `❌ Failed to Complete Delivery: ${result.error?.message || 'Unknown error'}`,
+          message: `Failed to complete delivery: ${result.error?.message || 'Unknown error'}`,
           severity: 'error'
         });
       }
@@ -2960,7 +2960,7 @@ const ShippingPortal: React.FC = () => {
       console.error('[SHIPPING] Failed to complete delivery:', error);
       setSnackbar({
         open: true,
-        message: `❌ Network Error: ${error}`,
+        message: `Network error: ${error}`,
         severity: 'error'
       });
     }
@@ -3807,7 +3807,7 @@ const ShippingPortal: React.FC = () => {
               <Box sx={{ mt: 4 }}>
                 <Divider sx={{ my: 3 }} />
                 <Typography variant="h6" gutterBottom sx={{ fontWeight: 700, color: brandPrimary }}>
-                  📋 Post-Delivery Workflow Progress
+                  Post-Delivery Workflow Progress
                 </Typography>
                 <Typography variant="body2" color="textSecondary" sx={{ mb: 3 }}>
                   Monitor payment, forex repatriation, LC settlement, and final audit completion for delivered shipments.
@@ -4471,7 +4471,7 @@ const ShippingPortal: React.FC = () => {
               <Box sx={{ mt: 3 }}>
                 <Divider sx={{ mb: 2 }} />
                 <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  🔐 Blockchain Verification
+                  Blockchain Verification
                 </Typography>
                 <Alert severity="info" sx={{ mb: 2 }}>
                   <Typography variant="body2">
@@ -4495,7 +4495,7 @@ const ShippingPortal: React.FC = () => {
         open={billOfLadingDialogOpen}
         onClose={() => setBillOfLadingDialogOpen(false)}
         maxWidth="lg"
-        title={bolForm.transportMode === 'SEA' ? '📋 Record Bill of Lading' : '✈️ Record Airway Bill'}
+        title={bolForm.transportMode === 'SEA' ? 'Record Bill of Lading' : 'Record Airway Bill'}
         subtitle={
           bolForm.transportMode === 'SEA'
             ? 'International Maritime Transport Document - Following COGSA & Hague-Visby Rules'
@@ -4543,7 +4543,7 @@ const ShippingPortal: React.FC = () => {
               } else {
                 setSnackbar({
                   open: true,
-                  message: '⚠️ Please enter a Shipment ID first',
+                  message: 'Please enter a Shipment ID first',
                   severity: 'warning'
                 });
               }
@@ -4568,7 +4568,7 @@ const ShippingPortal: React.FC = () => {
           <Box sx={{ pt: 2 }}>
             <Alert severity="info" sx={{ mb: 3 }}>
               <Typography variant="body2">
-                <strong>📦 Auto-Mapping Available:</strong> Enter a Shipment ID to automatically populate {bolForm.transportMode === 'SEA' ? 'container' : 'cargo'} details,
+                <strong>Auto-mapping available:</strong> Enter a Shipment ID to automatically populate {bolForm.transportMode === 'SEA' ? 'container' : 'cargo'} details,
                 route information, weight, and destination from customs clearance records.
               </Typography>
             </Alert>
@@ -4582,7 +4582,7 @@ const ShippingPortal: React.FC = () => {
               {/* Section 0: Transport Mode Selection */}
               <Grid item xs={12}>
                 <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  🚚 Transport Mode
+                  Transport Mode
                 </Typography>
                 <Divider sx={{ mb: 2 }} />
               </Grid>
@@ -4621,8 +4621,8 @@ const ShippingPortal: React.FC = () => {
                 <Alert severity={bolForm.transportMode === 'SEA' ? 'info' : 'warning'}>
                   <Typography variant="body2">
                     {bolForm.transportMode === 'SEA' 
-                      ? '🚢 Sea freight: 25-35 days transit, lower cost, bulk volumes'
-                      : '✈️ Air freight: 1-3 days transit, higher cost, premium coffee'}
+                      ? 'Sea freight: 25-35 days transit, lower cost, bulk volumes'
+                      : 'Air freight: 1-3 days transit, higher cost, premium coffee'}
                   </Typography>
                 </Alert>
               </Grid>
@@ -4969,7 +4969,7 @@ const ShippingPortal: React.FC = () => {
             {/* Validation Summary */}
             <Alert severity="warning" sx={{ mt: 3 }}>
               <Typography variant="body2">
-                <strong>⚠️ Required Fields:</strong> Shipment ID, B/L Number, Vessel Name, Departure Port, Destination Port, 
+                <strong>Required fields:</strong> Shipment ID, B/L Number, Vessel Name, Departure Port, Destination Port, 
                 ETA, and Weight must be completed before submission.
               </Typography>
             </Alert>
@@ -4995,7 +4995,7 @@ const ShippingPortal: React.FC = () => {
         open={approvalDialog.open}
         onClose={() => setApprovalDialog({ ...approvalDialog, open: false })}
         maxWidth="lg"
-        title="🔍 Workflow Verification & Approval"
+        title="Workflow Verification & Approval"
         subtitle={approvalDialog.actionLabel}
         titleAccessory={
           <Chip
@@ -5067,7 +5067,7 @@ const ShippingPortal: React.FC = () => {
                   they verified the documents. */}
               <Paper elevation={0} sx={{ p: 2, mb: 2, bgcolor: approvalMissingDocs.length ? '#fff3e0' : '#e8f5e9', border: `1px solid ${approvalMissingDocs.length ? '#ff9800' : '#4caf50'}` }}>
                 <Typography variant="subtitle1" fontWeight={700} gutterBottom sx={{ color: brandPrimary }}>
-                  📋 Required Documents for {approvalDialog.actionLabel}
+                  Required Documents for {approvalDialog.actionLabel}
                 </Typography>
                 <Divider sx={{ mb: 2 }} />
                 {approvalDialog.verificationData.requiredDocuments.length === 0 ? (
@@ -5138,7 +5138,7 @@ const ShippingPortal: React.FC = () => {
               {/* Shipment Information */}
               <Paper elevation={0} sx={{ p: 2, mb: 2, bgcolor: '#fafafa', border: '1px solid #e0e0e0' }}>
                 <Typography variant="subtitle1" fontWeight={700} gutterBottom sx={{ color: brandPrimary }}>
-                  📦 Shipment Information
+                  Shipment Information
                 </Typography>
                 <Divider sx={{ mb: 2 }} />
                 <Grid container spacing={2}>
@@ -5346,7 +5346,7 @@ const ShippingPortal: React.FC = () => {
               {approvalDialog.actionType === 'RECORD_PORT_ARRIVAL' && (
                 <Paper elevation={0} sx={{ p: 2, mb: 2, bgcolor: '#e3f2fd', border: '1px solid #2196f3' }}>
                   <Typography variant="subtitle1" fontWeight={700} gutterBottom sx={{ color: '#1565c0' }}>
-                    🚢 Port Arrival Details
+                    Port Arrival Details
                   </Typography>
                   <Divider sx={{ mb: 2 }} />
                   <PortalField
@@ -5364,7 +5364,7 @@ const ShippingPortal: React.FC = () => {
               {approvalDialog.actionType === 'CONTAINER_STUFFING' && (
                 <Paper elevation={0} sx={{ p: 2, mb: 2, bgcolor: '#fff3e0', border: '1px solid #ff9800' }}>
                   <Typography variant="subtitle1" fontWeight={700} gutterBottom sx={{ color: '#e65100' }}>
-                    📦 Container Stuffing Details
+                    Container Stuffing Details
                   </Typography>
                   <Divider sx={{ mb: 2 }} />
                   <Grid container spacing={2}>
@@ -5436,7 +5436,7 @@ const ShippingPortal: React.FC = () => {
               {approvalDialog.actionType === 'IN_TRANSIT_UPDATE' && (
                 <Paper elevation={0} sx={{ p: 2, mb: 2, bgcolor: '#e0f7fa', border: '1px solid #00bcd4' }}>
                   <Typography variant="subtitle1" fontWeight={700} gutterBottom sx={{ color: '#00838f' }}>
-                    🚢 In-Transit Update
+                    In-Transit Update
                   </Typography>
                   <Divider sx={{ mb: 2 }} />
                   <PortalField
@@ -5452,7 +5452,7 @@ const ShippingPortal: React.FC = () => {
               {approvalDialog.actionType === 'DESTINATION_ARRIVAL' && (
                 <Paper elevation={0} sx={{ p: 2, mb: 2, bgcolor: '#e3f2fd', border: '1px solid #2196f3' }}>
                   <Typography variant="subtitle1" fontWeight={700} gutterBottom sx={{ color: '#1565c0' }}>
-                    🏁 Destination Arrival
+                    Destination Arrival
                   </Typography>
                   <Divider sx={{ mb: 2 }} />
                   <PortalField
@@ -5470,7 +5470,7 @@ const ShippingPortal: React.FC = () => {
               {approvalDialog.actionType === 'DELIVERY_COMPLETE' && (
                 <Paper elevation={0} sx={{ p: 2, mb: 2, bgcolor: '#f1f8e9', border: '1px solid #8bc34a' }}>
                   <Typography variant="subtitle1" fontWeight={700} gutterBottom sx={{ color: '#558b2f' }}>
-                    ✅ Delivery Completion
+                    Delivery Completion
                   </Typography>
                   <Divider sx={{ mb: 2 }} />
                   <PortalField
@@ -5489,7 +5489,7 @@ const ShippingPortal: React.FC = () => {
               <Paper elevation={0} sx={{ p: 2, bgcolor: '#fafafa', border: '1px solid #e0e0e0' }}>
                 <Box display="flex" alignItems="center" justifyContent="space-between" mb={2}>
                   <Typography variant="subtitle1" fontWeight={700} sx={{ color: brandPrimary }}>
-                    📄 Supporting Documents
+                    Supporting Documents
                   </Typography>
                   <Chip 
                     label={`${approvalDialog.verificationData.uploadedDocuments.length} Documents`} 

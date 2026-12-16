@@ -138,7 +138,7 @@ export const InspectionManagement: React.FC = () => {
         setNotification({ 
           open: true, 
           type: 'success', 
-          title: '✅ Inspection Approved', 
+          title: 'Inspection approved', 
           message: `Certificate ${certificateNo} issued for ${selectedInspection.shipmentId}.`, 
           details: '🎯 NEXT STEP: Click "Issue Permit" button to generate export permit. This will authorize customs clearance.' 
         });
@@ -160,7 +160,7 @@ export const InspectionManagement: React.FC = () => {
         rejectionReason,
       });
       if (res.data.success) {
-        setNotification({ open: true, type: 'warning', title: '⚠️ Inspection Rejected', message: `Shipment ${selectedInspection.shipmentId} did not pass quality standards.`, details: `Reason: ${rejectionReason}` });
+        setNotification({ open: true, type: 'warning', title: 'Inspection rejected', message: `Shipment ${selectedInspection.shipmentId} did not pass quality standards.`, details: `Reason: ${rejectionReason}` });
         setRejectDialogOpen(false);
         loadInspections();
       } else {
@@ -182,7 +182,7 @@ export const InspectionManagement: React.FC = () => {
         setNotification({ 
           open: true, 
           type: 'success', 
-          title: '✅ Export Permit Issued', 
+          title: 'Export permit issued', 
           message: `Permit ${permitNumber} issued for ${selectedInspection.shipmentId}.`, 
           details: '🎯 NEXT STEPS:\n1. Exporter proceeds to CUSTOMS for clearance\n2. Customs officer verifies permit & documents\n3. After clearance, shipment moves to SHIPPING' 
         });
@@ -313,7 +313,7 @@ export const InspectionManagement: React.FC = () => {
                     )}
                     {insp.status === 'APPROVED' && insp.exportPermitNo && (
                       <Box>
-                        <Chip label="✅ Permit Issued" color="success" size="small" variant="filled" sx={{ mb: 0.5 }} />
+                        <Chip label="Permit Issued" color="success" size="small" variant="filled" sx={{ mb: 0.5 }} />
                         <Typography variant="caption" color="primary" display="block" sx={{ fontWeight: 600 }}>
                           → Next: Customs Clearance
                         </Typography>
@@ -321,7 +321,7 @@ export const InspectionManagement: React.FC = () => {
                     )}
                     {insp.status === 'PENDING' && (
                       <Typography variant="caption" color="text.secondary">
-                        ⏳ Awaiting inspection
+                        Awaiting inspection
                       </Typography>
                     )}
                     {insp.status === 'REJECTED' && (

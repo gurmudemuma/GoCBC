@@ -538,7 +538,7 @@ const CustomsPortal: React.FC = () => {
       
       try {
         console.log('[CUSTOMS] ═══════════════════════════════════════');
-        console.log('[CUSTOMS] 🔍 Starting validation for shipment:', shipmentId);
+        console.log('[CUSTOMS] Starting validation for shipment:', shipmentId);
         console.log('[CUSTOMS] Skip validation:', skipValidation);
         console.log('[CUSTOMS] ═══════════════════════════════════════');
         
@@ -563,7 +563,7 @@ const CustomsPortal: React.FC = () => {
         }
         
         const shipment = result.data;
-        console.log('[CUSTOMS] ✅ Shipment fetched:', shipment);
+        console.log('[CUSTOMS] Shipment fetched:', shipment);
         console.log('[CUSTOMS] 📋 Available fields:', Object.keys(shipment));
         
         // Extract all possible field variations
@@ -578,7 +578,7 @@ const CustomsPortal: React.FC = () => {
         };
         
         console.log('[CUSTOMS] 📊 Extracted shipment data:', shipmentData);
-        console.log('[CUSTOMS] 🔍 Validation:', {
+        console.log('[CUSTOMS] Validation:', {
           hasExporterId: !!shipmentData.exporterId,
           hasQuantity: !!shipmentData.quantity,
           hasValue: !!shipmentData.valueUSD,
@@ -596,7 +596,7 @@ const CustomsPortal: React.FC = () => {
           const inspectionResult = await inspectionResponse.json();
           
           if (!inspectionResult.success || !inspectionResult.data || inspectionResult.data.length === 0) {
-            console.error(`[CUSTOMS] ❌ No inspection found for shipment ${shipmentId}`);
+            console.error(`[CUSTOMS] No inspection found for shipment ${shipmentId}`);
             
             // ✅ FIX: Try fuzzy matching with normalized IDs as fallback
             console.log('[CUSTOMS] 🔄 Attempting fuzzy match with all inspections...');
@@ -613,7 +613,7 @@ const CustomsPortal: React.FC = () => {
               });
               
               if (fuzzyMatch) {
-                console.log(`[CUSTOMS] ✅ Fuzzy match found! Inspection: ${fuzzyMatch.inspectionId || fuzzyMatch.InspectionID}`);
+                console.log(`[CUSTOMS] Fuzzy match found. Inspection: ${fuzzyMatch.inspectionId || fuzzyMatch.InspectionID}`);
                 inspectionResult.data = [fuzzyMatch]; // Use fuzzy match
               } else {
                 showError(
@@ -681,7 +681,7 @@ const CustomsPortal: React.FC = () => {
             }
           }
           
-          console.log('[CUSTOMS] 🔍 Extracted inspection details:');
+          console.log('[CUSTOMS] Extracted inspection details:');
           console.log('  - Status:', inspStatus || '(empty)');
           console.log('  - Certificate:', certificateNo || '(empty)');
           console.log('  - Export Permit:', exportPermitNo || '(empty)');
@@ -746,27 +746,27 @@ Once fixed, refresh this page and try creating the declaration again.`;
               solution = 'ECTA needs to issue Export Permit and save it to blockchain.';
             }
             
-            console.error('[CUSTOMS] ❌ Approval check FAILED:', reason);
+            console.error('[CUSTOMS] Approval check failed:', reason);
             console.error('[CUSTOMS] 💡 Solution:', solution);
             
             showError(
               'Quality Inspection Not Approved',
-              `Inspection Status: ${inspStatus}\nCertificate in blockchain: ${certificateNo || 'EMPTY ❌'}\nPermit in blockchain: ${exportPermitNo || 'EMPTY ❌'}\n\nPROBLEM: ${reason}`,
+              `Inspection Status: ${inspStatus}\nCertificate in blockchain: ${certificateNo || 'MISSING'}\nPermit in blockchain: ${exportPermitNo || 'MISSING'}\n\nIssue: ${reason}`,
               solution
             );
             setIsLoadingShipmentData(false);
             return;
           }
           
-          console.log('[CUSTOMS] ✅ Inspection APPROVED - Certificate:', certificateNo, 'Permit:', exportPermitNo);
+          console.log('[CUSTOMS] Inspection approved. Certificate:', certificateNo, 'Permit:', exportPermitNo);
           
           // Verify export permit exists
           let hasExportPermit = hasPermit;
           if (hasExportPermit) {
-            console.log('[CUSTOMS] ✅ Export permit found on inspection:', exportPermitNo);
+            console.log('[CUSTOMS] Export permit found on inspection:', exportPermitNo);
           } else {
             // Fallback: check uploaded documents for this shipment for an EXPORT_PERMIT
-            console.log('[CUSTOMS] 🔍 Checking uploaded documents for export permit...');
+            console.log('[CUSTOMS] Checking uploaded documents for export permit...');
             try {
               const docsResponse = await apiFetch(`/documents/entity/SHIPMENT/${shipmentId}`, {
                 headers: { 'Authorization': `Bearer ${token}` }
@@ -781,7 +781,7 @@ Once fixed, refresh this page and try creating the declaration again.`;
 
                 if (permitDoc) {
                   hasExportPermit = true;
-                  console.log('[CUSTOMS] ✅ Export permit found as uploaded document:', permitDoc);
+                  console.log('[CUSTOMS] Export permit found as uploaded document:', permitDoc);
                 }
               }
             } catch (docErr) {
@@ -825,17 +825,17 @@ Once fixed, refresh this page and try creating the declaration again.`;
         
         if (contractId && contractId.trim() !== '') {
           try {
-            console.log('[CUSTOMS] 🔍 Fetching contract:', contractId);
+            console.log('[CUSTOMS] Fetching contract:', contractId);
             const contractResponse = await apiFetch(`/contracts/${contractId}`, {
               headers: { 'Authorization': `Bearer ${token}` }
             });
             const contractResult = await contractResponse.json();
             
             if (!contractResult.success || !contractResult.data) {
-              console.warn('[CUSTOMS] ⚠️ Contract not found:', contractId);
+              console.warn('[CUSTOMS] Contract not found:', contractId);
             } else {
               const contract = contractResult.data;
-              console.log('[CUSTOMS] ✅ Contract fetched:', contract);
+              console.log('[CUSTOMS] Contract fetched:', contract);
               console.log('[CUSTOMS] 📋 Available fields:', Object.keys(contract));
               
               // Extract destination with all possible field variations
@@ -851,21 +851,21 @@ Once fixed, refresh this page and try creating the declaration again.`;
               // invented $9.25/kg.
               contractValue = contract.totalValue ?? contract.total_value ?? contract.amount ?? contract.Amount ?? '';
 
-              console.log('[CUSTOMS] ✅ Contract data extracted:');
+              console.log('[CUSTOMS] Contract data extracted:');
               console.log('  - Destination:', destination);
               console.log('  - Currency:', currency);
             }
           } catch (err) {
-            console.error('[CUSTOMS] ⚠️ Error fetching contract:', err);
+            console.error('[CUSTOMS] Error fetching contract:', err);
           }
         } else {
-          console.warn('[CUSTOMS] ⚠️ No contract ID found on shipment');
+          console.warn('[CUSTOMS] No contract ID found on shipment');
         }
         
         // Always check for an existing declaration. `skipValidation` only
         // skips the quality/permit prerequisites for the permit-ready
         // shortcut; it must never bypass duplicate protection.
-        console.log('[CUSTOMS] 🔍 Checking for existing declarations...');
+        console.log('[CUSTOMS] Checking for existing declarations...');
         try {
           const existingDeclResponse = await apiFetch('/customs/declarations', {
             headers: { 'Authorization': `Bearer ${token}` }
@@ -895,10 +895,10 @@ Once fixed, refresh this page and try creating the declaration again.`;
               // id can never succeed. Remember the rejected declaration
               // so the submit step generates CD-<shipmentId>-R<ts>.
               if (['REJECTED', 'CANCELLED'].includes(declStatus)) {
-                console.log('[CUSTOMS] ⚠️ Previous declaration was terminal:', declId, declStatus, '— allowing re-submission with a new declaration ID.');
+                console.log('[CUSTOMS] Previous declaration was terminal:', declId, declStatus, '— allowing re-submission with a new declaration ID.');
                 setResubmittingDeclarationId(declId);
               } else {
-                console.log('[CUSTOMS] ⚠️ Declaration already exists:', declId, 'Status:', declStatus);
+                console.log('[CUSTOMS] Declaration already exists:', declId, 'Status:', declStatus);
                 setNewDeclarationDialogOpen(false);
                 setSelectedDeclaration(existingDecl as CustomsDeclaration);
                 setSnackbar({
@@ -911,7 +911,7 @@ Once fixed, refresh this page and try creating the declaration again.`;
               }
             }
           }
-          console.log('[CUSTOMS] ✅ No existing declaration found');
+          console.log('[CUSTOMS] No existing declaration found');
         } catch (err) {
           console.warn('[CUSTOMS] Could not check for existing declarations:', err);
         }
@@ -928,7 +928,7 @@ Once fixed, refresh this page and try creating the declaration again.`;
           // fabricating one.
           if (contractValue !== '' && Number(contractValue) > 0) {
             customsValue = String(contractValue);
-            console.log('[CUSTOMS] ✅ Value from contract total_value:', customsValue);
+            console.log('[CUSTOMS] Value from contract total_value:', customsValue);
           }
         }
         
@@ -957,10 +957,10 @@ Once fixed, refresh this page and try creating the declaration again.`;
         
         console.log('[CUSTOMS] ═══════════════════════════════════════');
         if (missingFields.length > 0) {
-          console.warn('[CUSTOMS] ⚠️ Missing fields:', missingFields);
+          console.warn('[CUSTOMS] Missing fields:', missingFields);
           console.log('[CUSTOMS] ═══════════════════════════════════════');
         } else {
-          console.log('[CUSTOMS] ✅ All fields populated successfully');
+          console.log('[CUSTOMS] All fields populated successfully');
           console.log('[CUSTOMS] ═══════════════════════════════════════');
         }
         
@@ -973,19 +973,19 @@ Once fixed, refresh this page and try creating the declaration again.`;
           if (missingFields.length > 0) {
             showError(
               'Partial Auto-Fill',
-              `Shipment: ${shipmentId}\n✓ Quality inspection approved\n✓ Export permit issued\n\n⚠️ Missing fields (must enter manually):\n${missingFields.map(f => '• ' + f).join('\n')}`,
+              `Shipment: ${shipmentId}\n- Quality inspection approved\n- Export permit issued\n\nMissing fields (must enter manually):\n${missingFields.map(f => '• ' + f).join('\n')}`,
               'Please fill in the missing information before submitting.'
             );
           } else {
             showSuccess(
               'All Prerequisites Verified!',
-              `Shipment: ${shipmentId}\n✓ Quality inspection approved\n✓ Export permit issued\n✓ Contract validated\n✓ All fields auto-populated\n\n📋 Form Data:\n• Exporter: ${extractedData.exporterId}\n• Quantity: ${extractedData.quantity} kg\n• Value: $${extractedData.value}\n• Destination: ${extractedData.destination}\n• Currency: ${extractedData.currency}\n\nForm ready for declaration submission.`
+              `Shipment: ${shipmentId}\n- Quality inspection approved\n- Export permit issued\n- Contract validated\n- All fields auto-populated\n\nForm data:\n• Exporter: ${extractedData.exporterId}\n• Quantity: ${extractedData.quantity} kg\n• Value: $${extractedData.value}\n• Destination: ${extractedData.destination}\n• Currency: ${extractedData.currency}\n\nForm ready for declaration submission.`
             );
           }
         }
         
       } catch (error) {
-        console.error('[CUSTOMS] ❌ Error during data fetching:', error);
+        console.error('[CUSTOMS] Error during data fetching:', error);
         console.log('[CUSTOMS] ═══════════════════════════════════════');
         if (!skipValidation) {
           showError(
@@ -995,7 +995,7 @@ Once fixed, refresh this page and try creating the declaration again.`;
           );
         } else {
           // Even if we skip validation, we should still update the form with whatever data we got
-          console.warn('[CUSTOMS] ⚠️ Auto-fill partially failed, but continuing because skipValidation=true');
+          console.warn('[CUSTOMS] Auto-fill partially failed, but continuing because skipValidation=true');
         }
       } finally {
         setIsLoadingShipmentData(false);
@@ -2892,7 +2892,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
         {/* Tab 1: Inspection Completed */}
         <PortalTabPanel value={tabValue} index={1}>
           <Typography variant="h6" gutterBottom sx={{ mb: 2 }}>
-            🔍 Under Inspection
+            Under Inspection
           </Typography>
           
           <Alert severity="warning" sx={{ mb: 2 }}>
@@ -2944,7 +2944,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
         {/* Tab 3: Cleared */}
         <PortalTabPanel value={tabValue} index={3}>
           <Typography variant="h6" gutterBottom sx={{ mb: 2 }}>
-            ✅ Cleared Declarations
+            Cleared Declarations
           </Typography>
           
           <Alert severity="success" sx={{ mb: 2 }}>
@@ -2977,7 +2977,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
         {/* Tab 4: Rejected */}
         <PortalTabPanel value={tabValue} index={4}>
           <Typography variant="h6" gutterBottom sx={{ mb: 2 }}>
-            ❌ Rejected Declarations
+            Rejected Declarations
           </Typography>
           
           <Alert severity="error" sx={{ mb: 2 }}>
@@ -3458,7 +3458,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
               {/* Declaration Summary */}
               <Alert severity="warning" sx={{ mb: 3 }}>
                 <Typography variant="body2">
-                  <strong>⚠️ Declaration Rejection</strong><br />
+                  <strong>Declaration Rejection</strong><br />
                   <strong>Declaration:</strong> {selectedDeclaration.declarationId}<br />
                   <strong>Exporter:</strong> {selectedDeclaration.exporterId}<br />
                   <strong>Value:</strong> {formatCurrency(selectedDeclaration.value, selectedDeclaration.currency)}<br />
@@ -3502,9 +3502,9 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
                     onChange={(e) => setRejectionForm({ ...rejectionForm, severityLevel: e.target.value })}
                     helperText="Can this be corrected?"
                   >
-                    <MenuItem value="CORRECTABLE">🟡 Correctable (Can resubmit after fix)</MenuItem>
-                    <MenuItem value="MAJOR">🟠 Major Issue (Requires significant correction)</MenuItem>
-                    <MenuItem value="CRITICAL">🔴 Critical (Permanent rejection)</MenuItem>
+                    <MenuItem value="CORRECTABLE">Correctable (Can resubmit after fix)</MenuItem>
+                    <MenuItem value="MAJOR">Major issue (Requires significant correction)</MenuItem>
+                    <MenuItem value="CRITICAL">Critical (Permanent rejection)</MenuItem>
                   </PortalField>
                 </Grid>
 
@@ -3657,7 +3657,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
               {/* Final Warning */}
               <Alert severity="error" sx={{ mt: 2 }}>
                 <Typography variant="body2">
-                  <strong>⚠️ Rejection Consequences</strong><br />
+                  <strong>Rejection Consequences</strong><br />
                   By rejecting this declaration:
                   • Export will be blocked until corrected<br />
                   • Exporter will be notified immediately<br />
@@ -4152,7 +4152,7 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
               {inspectionAutoData.contactPerson && (
                 <Alert severity="success" sx={{ mb: 2 }}>
                   <Typography variant="body2">
-                    ✅ <strong>Auto-Mapped from Exporter Registration:</strong><br />
+                    <strong>Auto-mapped from exporter registration:</strong><br />
                     Contact: {inspectionAutoData.contactPerson} ({inspectionAutoData.contactPhone})<br />
                     Company: {inspectionAutoData.companyName}<br />
                     Location: {inspectionAutoData.shipmentLocation}
@@ -4192,10 +4192,10 @@ ${rejectionForm.officerNotes ? '\n[INTERNAL NOTES - NOT VISIBLE TO EXPORTER]:\n'
                     onChange={(e) => setInspectionForm({ ...inspectionForm, priorityLevel: e.target.value })}
                     helperText="Urgency of inspection"
                   >
-                    <MenuItem value="URGENT">🔴 Urgent (Within 24 hours)</MenuItem>
-                    <MenuItem value="HIGH">🟠 High (Within 48 hours)</MenuItem>
-                    <MenuItem value="NORMAL">🟢 Normal (3-5 business days)</MenuItem>
-                    <MenuItem value="LOW">⚪ Low (Routine schedule)</MenuItem>
+                    <MenuItem value="URGENT">Urgent (Within 24 hours)</MenuItem>
+                    <MenuItem value="HIGH">High (Within 48 hours)</MenuItem>
+                    <MenuItem value="NORMAL">Normal (3-5 business days)</MenuItem>
+                    <MenuItem value="LOW">Low (Routine schedule)</MenuItem>
                   </PortalField>
                 </Grid>
 

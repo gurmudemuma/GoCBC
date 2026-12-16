@@ -641,8 +641,8 @@ const NBEPortal: React.FC = () => {
         console.log(`Loaded ${allContracts.length} contracts from API`);
       }
 
-      // 🔗 Load forex allocations from API (which fetches from blockchain)
-      console.log('[NBE] 🔗 Loading forex from API...');
+      // Load forex allocations from API (which fetches from blockchain)
+      console.log('[NBE] Loading forex allocations from API...');
       try {
         const response = await apiFetch('/forex', {
           method: 'GET',
@@ -654,7 +654,7 @@ const NBEPortal: React.FC = () => {
         
         const result = await response.json();
         const blockchainForex = result.data || [];
-        console.log(`[NBE] ✅ Loaded ${blockchainForex.length} forex from API (blockchain source)`);
+        console.log(`[NBE] Loaded ${blockchainForex.length} forex allocations from API (blockchain source)`);
         
         const forexData = blockchainForex.map((forex: any) => {
           const status = String(forex.status || 'REQUESTED').toUpperCase();
@@ -696,12 +696,12 @@ const NBEPortal: React.FC = () => {
           ALLOCATED: forexData.filter((f: any) => f.status === 'ALLOCATED').length,
         });
       } catch (error) {
-        console.error('[NBE] ❌ Failed to load forex from API:', error);
+        console.error('[NBE] Failed to load forex allocations from API:', error);
         setForexAllocations([]);
       }
 
-      // 🔗 Load Letters of Credit for monitoring
-      console.log('[NBE] 🔗 Loading LCs from API...');
+      // Load letters of credit for monitoring
+      console.log('[NBE] Loading letters of credit from API...');
       try {
         const lcResponse = await apiFetch('/nbe/lc-monitoring', {
           method: 'GET',
@@ -713,10 +713,10 @@ const NBEPortal: React.FC = () => {
         
         const lcResult = await lcResponse.json();
         const lcs = lcResult.data || [];
-        console.log(`[NBE] ✅ Loaded ${lcs.length} LCs for monitoring`);
+        console.log(`[NBE] Loaded ${lcs.length} letters of credit for monitoring`);
         setLettersOfCredit(lcs);
       } catch (error) {
-        console.error('[NBE] ❌ Failed to load LCs:', error);
+        console.error('[NBE] Failed to load letters of credit:', error);
         setLettersOfCredit([]);
       }
 
@@ -780,7 +780,7 @@ const NBEPortal: React.FC = () => {
             return status === 'DELIVERED' || status === 'COMPLETED';
           });
           setDeliveredShipments(delivered);
-          console.log(`[NBE] ✅ Delivered shipments for forex repatriation: ${delivered.length}`);
+          console.log(`[NBE] Delivered shipments for forex repatriation: ${delivered.length}`);
         }
       } catch (err) {
         console.warn('[NBE] Could not load delivered shipments:', err);
@@ -1205,6 +1205,8 @@ const NBEPortal: React.FC = () => {
   };
 
   const stats = getContractStats();
+  const normalizedUserRole = normalizeRole(user?.role || '');
+  const canSetNbePolicy = roleMatches(normalizedUserRole, ['ADMIN', 'NBE', 'NBE_ADMIN', 'NBE_APPROVER', 'NBE OFFICER']);
 
   // Define role-based tab access for NBE
   const getRoleBasedTabs = () => {
@@ -1220,6 +1222,7 @@ const NBEPortal: React.FC = () => {
       // - NBE_APPROVER: Full supervisory access
       { index: 0, label: 'Forex Monitoring', icon: <CurrencyExchange sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'NBE_ADMIN', 'ADMIN', 'NBE OFFICER'] },
       { index: 1, label: 'LC Monitoring', icon: <AccountBalance sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'NBE_ADMIN', 'ADMIN', 'NBE OFFICER'] },
+      { index: 2, label: 'Exchange Rates', icon: <TrendingUp sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'NBE_ADMIN', 'ADMIN', 'NBE OFFICER', 'NBE_ANALYST'] },
       { index: 3, label: 'SWIFT Monitoring', icon: <FlightTakeoff sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'NBE_ADMIN', 'ADMIN', 'NBE OFFICER'] },
       { index: 4, label: 'Forex Repatriation', icon: <CheckCircle sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'NBE_ADMIN', 'ADMIN', 'NBE OFFICER'] },
       { index: 5, label: 'Policy & Compliance', icon: <Gavel sx={{ fontSize: 20 }} />, roles: ['NBE', 'NBE_APPROVER', 'NBE_ADMIN', 'ADMIN', 'NBE OFFICER'] },
@@ -1249,7 +1252,6 @@ const NBEPortal: React.FC = () => {
   // ?tab=<index> deep-link from global search results. Old links to the
   // moved tabs (7 User Management, 8 Audit Trail) redirect to Settings.
   useTabFromQuery(setTabValue, visibleTabs.map((tab) => tab.index), {
-    2: '/settings?section=system',
     6: '/portals/nbe?tab=12',
     7: '/settings?section=users',
     8: '/settings?section=system',
@@ -1887,7 +1889,7 @@ const NBEPortal: React.FC = () => {
                   </Typography>
                   <Box mt={1}>
                     <Typography variant="caption" sx={{ color: stats.pending > 0 ? '#ff9800' : '#4caf50', fontWeight: 600 }}>
-                      {stats.pending > 0 ? '⚠ Needs approval' : '✓ All clear'}
+                      {stats.pending > 0 ? 'Needs approval' : 'All clear'}
                     </Typography>
                   </Box>
                 </CardContent>
@@ -2268,6 +2270,65 @@ const NBEPortal: React.FC = () => {
               },
             }}
             pageSizeOptions={[5, 10, 25]}
+          />
+        </PortalTabPanel>
+
+        <PortalTabPanel value={tabValue} index={2}>
+          <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
+            <Box>
+              <Typography variant="h5" fontWeight={600}>
+                Exchange Rates
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Active and historical NBE rates used for forex allocation and compliance checks.
+              </Typography>
+            </Box>
+            {canSetNbePolicy ? (
+              <PrimaryButton brand="NBE" onClick={() => setRateDialogOpen(true)} ledgerWrite>
+                <Add sx={{ mr: 0.75 }} />
+                Update Exchange Rate
+              </PrimaryButton>
+            ) : (
+              <Chip size="small" variant="outlined" label="Read-only role" />
+            )}
+          </Box>
+
+          <PortalDataGrid
+            brand="NBE"
+            rows={exchangeRates}
+            getRowId={(row) => row.rateId || `${row.currency}-${row.effectiveDate}`}
+            columns={[
+              { field: 'currency', headerName: 'Currency', width: 130 },
+              {
+                field: 'buyingRate',
+                headerName: 'Buying (ETB)',
+                width: 150,
+                renderCell: (params) => Number(params.value || 0).toFixed(4),
+              },
+              {
+                field: 'sellingRate',
+                headerName: 'Selling (ETB)',
+                width: 150,
+                renderCell: (params) => Number(params.value || 0).toFixed(4),
+              },
+              {
+                field: 'midRate',
+                headerName: 'Mid (ETB)',
+                width: 140,
+                renderCell: (params) => Number(params.value || 0).toFixed(4),
+              },
+              { field: 'status', headerName: 'Status', width: 120, renderCell: (params) => <StatusChip status={String(params.value || '')} /> },
+              {
+                field: 'effectiveDate',
+                headerName: 'Effective Date',
+                width: 170,
+                renderCell: (params) => formatDate(params.value),
+              },
+            ]}
+            autoHeight
+            disableRowSelectionOnClick
+            pageSizeOptions={[5, 10, 25]}
+            initialState={{ pagination: { paginationModel: { pageSize: 10 } } }}
           />
         </PortalTabPanel>
 
@@ -3083,7 +3144,7 @@ const NBEPortal: React.FC = () => {
 
               {/* Blockchain Verification Section */}
               <Box sx={{ mt: 3 }}>
-                <Typography variant="h6" gutterBottom>🔐 Blockchain Verification</Typography>
+                <Typography variant="h6" gutterBottom>Blockchain Verification</Typography>
                 <Divider sx={{ mb: 2 }} />
                 <Alert severity="info" sx={{ mb: 2 }}>
                   <Typography variant="body2">

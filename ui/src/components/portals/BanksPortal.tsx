@@ -1200,7 +1200,7 @@ const BanksPortal: React.FC = () => {
               devLog(`[BANKS] ⚡ Approved contracts loaded: ${approvedContracts.length}`);
               return approvedContracts;
             }
-            devLog('[BANKS] ⚠️ No contracts returned from API');
+            devLog('[BANKS] No contracts returned from API');
             return [];
           })
           .catch(err => { 
@@ -1271,7 +1271,7 @@ const BanksPortal: React.FC = () => {
               setForexLoadError(null);
               devLog(`[BANKS] ⚡ Forex loaded: ${result.data?.length || 0}`);
               if (result.data && result.data.length > 0) {
-                devLog(`[BANKS] 🔍 Forex statuses:`, result.data.map((f: any) => ({ id: f.forexId, status: f.status })));
+                devLog(`[BANKS] Forex statuses:`, result.data.map((f: any) => ({ id: f.forexId, status: f.status })));
               }
               return result.data || [];
             }
@@ -1445,7 +1445,7 @@ const BanksPortal: React.FC = () => {
         // ✅ ENHANCED DEBUG: Show why LCs are not qualifying for payment release
         if (forPayment.length === 0 && lcs.length > 0) {
           const utilizedLCs = lcs.filter((lc: any) => lc.status === 'UTILIZED');
-          devLog(`[BANKS] 🔍 DEBUG Payment Release Filter:`);
+          devLog(`[BANKS] Debug payment release filter:`);
           devLog(`  - Total LCs: ${lcs.length}`);
           devLog(`  - LCs in UTILIZED status: ${utilizedLCs.length}`);
           devLog(`  - LCs with documents: ${lcs.filter((lc: any) => lc.documents && lc.documents.length > 0).length}`);
@@ -1553,10 +1553,10 @@ const BanksPortal: React.FC = () => {
       let issuingBankValue = contract.buyerBank || '';
       if (!issuingBankValue) {
         // If buyer bank not specified, leave blank so user must enter it
-        console.warn('[LC FORM] ⚠️ Buyer bank not found in contract');
+        console.warn('[LC FORM] Buyer bank not found in contract');
         issuingBankValue = '';
       } else {
-        console.log('[LC FORM] ✅ Using buyerBank as issuing bank:', issuingBankValue);
+        console.log('[LC FORM] Using buyerBank as issuing bank:', issuingBankValue);
       }
       
       // ✅ FIX: Better advising bank handling  
@@ -1566,7 +1566,7 @@ const BanksPortal: React.FC = () => {
         console.log('[LC FORM] Using user organization as advising bank:', userOrg);
         advisingBankValue = userOrg;
       } else {
-        console.log('[LC FORM] ✅ Using exporterBank as advising bank:', advisingBankValue);
+        console.log('[LC FORM] Using exporterBank as advising bank:', advisingBankValue);
       }
       
       const formData = {
@@ -1840,7 +1840,7 @@ const BanksPortal: React.FC = () => {
     : null;
 
   const handleViewLCDetails = async (lc: LetterOfCredit) => {
-    devLog('[BANKS] 📋 Fetching complete LC details for:', lc.lcId);
+    devLog('[BANKS] Fetching complete LC details for:', lc.lcId);
     
     // ✅ Show dialog immediately with loading state
     setSelectedLC(lc);
@@ -1872,7 +1872,7 @@ const BanksPortal: React.FC = () => {
       if (lcResponse.ok) {
         const result = await lcResponse.json();
         if (result.success && result.data) {
-          devLog('[BANKS] ✅ Fetched complete LC data:', result.data);
+          devLog('[BANKS] Fetched complete LC data:', result.data);
           devLog('[BANKS] 📎 LC Documents count:', result.data.documents?.length || 0);
           devLog('[BANKS] 📎 LC Documents:', result.data.documents);
           
@@ -1881,7 +1881,7 @@ const BanksPortal: React.FC = () => {
             ? shipmentsResult.data.filter((s: any) => s.contractId === result.data.contractId)
             : [];
           
-          devLog('[BANKS] ✅ Found', relatedShipments.length, 'shipments for contract:', result.data.contractId);
+          devLog('[BANKS] Found', relatedShipments.length, 'shipments for contract:', result.data.contractId);
           
           // Attach shipments to LC data
           setSelectedLC({
@@ -1889,11 +1889,11 @@ const BanksPortal: React.FC = () => {
             relatedShipments
           });
         } else {
-          console.warn('[BANKS] ⚠️ API returned no data, using cached LC');
+          console.warn('[BANKS] API returned no data, using cached LC');
           setSelectedLC(lc);
         }
       } else {
-        console.warn('[BANKS] ⚠️ API fetch failed, using cached LC');
+        console.warn('[BANKS] API fetch failed, using cached LC');
         setSelectedLC(lc);
       }
 
@@ -1901,12 +1901,12 @@ const BanksPortal: React.FC = () => {
       if (checklistResponse && checklistResponse.ok) {
         const checklistResult = await checklistResponse.json();
         if (checklistResult.success && checklistResult.data) {
-          devLog('[BANKS] ✅ Document checklist loaded:', checklistResult.data);
+          devLog('[BANKS] Document checklist loaded:', checklistResult.data);
           setDocumentChecklist(checklistResult.data);
         }
       }
     } catch (error) {
-      console.error('[BANKS] ❌ Error fetching LC details:', error);
+      console.error('[BANKS] Error fetching LC details:', error);
       // Keep the initial LC data as fallback
       setSelectedLC(lc);
     } finally {
@@ -1915,7 +1915,7 @@ const BanksPortal: React.FC = () => {
   };
 
   const handleViewContractDetails = async (contract: SalesContract) => {
-    devLog('[BANKS] 📄 handleViewContractDetails called with contract:', {
+    devLog('[BANKS] handleViewContractDetails called with contract:', {
       contractId: contract.contractId,
       buyerName: contract.buyerName,
       buyerId: contract.buyerId,
@@ -1932,7 +1932,7 @@ const BanksPortal: React.FC = () => {
     
     if (token || user) {
       try {
-        devLog('[BANKS] 📄 Fetching documents for contract:', contract.contractId);
+        devLog('[BANKS] Fetching documents for contract:', contract.contractId);
         const response = await apiFetch(`/documents/entity/CONTRACT/${contract.contractId}`, {
           method: 'GET',
           headers: {
@@ -1942,10 +1942,10 @@ const BanksPortal: React.FC = () => {
         });
         
         const result = await response.json();
-        devLog('[BANKS] 📄 Documents API response:', { success: result.success, dataLength: result.data?.length });
+        devLog('[BANKS] Documents API response:', { success: result.success, dataLength: result.data?.length });
         
         if (result.success && result.data && Array.isArray(result.data)) {
-          devLog('[BANKS] 📄 Raw documents from API:', result.data);
+          devLog('[BANKS] Raw documents from API:', result.data);
           contractDocuments = result.data.map((doc: any) => {
             const docId = doc.document_id || doc.documentId || doc.id;
             return {
@@ -1959,16 +1959,16 @@ const BanksPortal: React.FC = () => {
               category: doc.document_type || doc.category || 'CONTRACT_DOCUMENT',
             };
           });
-          devLog('[BANKS] 📄 Mapped documents:', contractDocuments);
+          devLog('[BANKS] Mapped documents:', contractDocuments);
         }
       } catch (error) {
-        console.error('[BANKS] ❌ Error fetching contract documents:', error);
+        console.error('[BANKS] Error fetching contract documents:', error);
       }
     }
     
     // If no documents found, provide standard required documents list
     if (contractDocuments.length === 0) {
-      devLog('[BANKS] ⚠️  No documents found for contract, showing MISSING placeholders');
+      devLog('[BANKS] No documents found for contract, showing MISSING placeholders');
       contractDocuments = [
         { id: '1', name: 'Sales Contract (Signed)', type: 'PDF', status: 'MISSING', uploadedDate: 'N/A', size: 'N/A' },
         { id: '2', name: 'Commercial Invoice', type: 'PDF', status: 'MISSING', uploadedDate: 'N/A', size: 'N/A' },
@@ -3587,7 +3587,7 @@ const BanksPortal: React.FC = () => {
   // Payment Methods tab (tab 0) renders letterOfCredits directly.
   const getFilteredForex = () => {
     let filtered = forexAllocations.filter((forex) => !isSupersededForexRequest(forex));
-    devLog(`[BANKS] 🔍 getFilteredForex() called with ${filtered.length} active forex allocations`);
+    devLog(`[BANKS] getFilteredForex() called with ${filtered.length} active forex allocations`);
     
     if (searchTerm) {
       filtered = filtered.filter(forex => 
@@ -3595,7 +3595,7 @@ const BanksPortal: React.FC = () => {
         forex.lcId.toLowerCase().includes(searchTerm.toLowerCase()) ||
         forex.exporterId.toLowerCase().includes(searchTerm.toLowerCase())
       );
-      devLog(`[BANKS] 🔍 After search filter (term: "${searchTerm}"): ${filtered.length} items`);
+      devLog(`[BANKS] After search filter (term: "${searchTerm}"): ${filtered.length} items`);
     }
     if (filterStatus !== 'ALL') {
       // CONFIRMED_OR_ALLOCATED is a filter bucket, not a status: it matches
@@ -3607,18 +3607,18 @@ const BanksPortal: React.FC = () => {
       } else {
         filtered = filtered.filter(forex => forex.status === filterStatus);
       }
-      devLog(`[BANKS] 🔍 After status filter (status: "${filterStatus}"): ${filtered.length} items`);
+      devLog(`[BANKS] After status filter (status: "${filterStatus}"): ${filtered.length} items`);
     }
     if (amountMin) {
       filtered = filtered.filter(forex => forex.allocatedAmount >= parseFloat(amountMin));
-      devLog(`[BANKS] 🔍 After min amount filter (min: ${amountMin}): ${filtered.length} items`);
+      devLog(`[BANKS] After min amount filter (min: ${amountMin}): ${filtered.length} items`);
     }
     if (amountMax) {
       filtered = filtered.filter(forex => forex.allocatedAmount <= parseFloat(amountMax));
-      devLog(`[BANKS] 🔍 After max amount filter (max: ${amountMax}): ${filtered.length} items`);
+      devLog(`[BANKS] After max amount filter (max: ${amountMax}): ${filtered.length} items`);
     }
     
-    devLog(`[BANKS] ✅ getFilteredForex() returning ${filtered.length} items`);
+    devLog(`[BANKS] getFilteredForex() returning ${filtered.length} items`);
     return filtered;
   };
 
@@ -6001,7 +6001,7 @@ const BanksPortal: React.FC = () => {
                 <Divider sx={{ my: 3 }} />
                 <Accordion>
                   <AccordionSummary expandIcon={<ExpandMore />}>
-                    <Typography>🔐 Blockchain Verification</Typography>
+                    <Typography>Blockchain Verification</Typography>
                   </AccordionSummary>
                   <AccordionDetails>
                     {forexDetailsOpen && <BlockchainSignatureVerification entityType="FOREX_ALLOCATION" entityId={selectedForex.forexId || ''} />}
@@ -6934,8 +6934,8 @@ const BanksPortal: React.FC = () => {
                                   </TableCell>
                                   <TableCell>
                                     <Typography variant="body2">
-                                      {shipment.transportMode === 'AIR' ? '✈️ Air' : 
-                                       shipment.transportMode === 'SEA' ? '🚢 Sea' : 
+                                      {shipment.transportMode === 'AIR' ? 'Air' : 
+                                       shipment.transportMode === 'SEA' ? 'Sea' : 
                                        shipment.transportMode || 'In Transit'}
                                     </Typography>
                                   </TableCell>
@@ -6969,7 +6969,7 @@ const BanksPortal: React.FC = () => {
                   <Grid item xs={12}>
                     <Divider sx={{ my: 2 }} />
                     <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                      ✅ Document Compliance Check
+                      Document Compliance Check
                     </Typography>
                     
                     {/* Validation Summary */}
@@ -6988,8 +6988,8 @@ const BanksPortal: React.FC = () => {
                     >
                       <Typography variant="body2" fontWeight={600}>
                         {documentChecklist.validation?.canApprove || documentChecklist.validation?.canIssue
-                          ? `✅ All requirements met for ${documentChecklist.currentStage}`
-                          : `⚠️ ${documentChecklist.validation?.missingDocuments?.length || documentChecklist.validation?.missingRequirements?.length || 0} requirement(s) not met`
+                          ? `All requirements met for ${documentChecklist.currentStage}`
+                          : `${documentChecklist.validation?.missingDocuments?.length || documentChecklist.validation?.missingRequirements?.length || 0} requirement(s) not met`
                         }
                       </Typography>
                       {documentChecklist.validation?.reason && (
@@ -7041,7 +7041,7 @@ const BanksPortal: React.FC = () => {
                                   </Typography>
                                   {req.fileName && (
                                     <Typography variant="caption" display="block" color="success.main" sx={{ mt: 0.5 }}>
-                                      📄 {req.fileName}
+                                      {req.fileName}
                                     </Typography>
                                   )}
                                 </Box>
@@ -7159,7 +7159,7 @@ const BanksPortal: React.FC = () => {
                 <Grid item xs={12}>
                   <Divider sx={{ my: 2 }} />
                   <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                    📄 Available Documents for Review
+                    Available Documents for Review
                   </Typography>
                   
                   {selectedLC.documents && selectedLC.documents.length > 0 ? (
@@ -7280,7 +7280,7 @@ const BanksPortal: React.FC = () => {
                   <Divider sx={{ my: 3 }} />
                   
                   <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                    🔐 Cryptographic Signatures & Blockchain Verification
+                    Cryptographic Signatures & Blockchain Verification
                   </Typography>
                   <BlockchainSignatureVerification
                     entityType="LETTER_OF_CREDIT"
@@ -9229,7 +9229,7 @@ const BanksPortal: React.FC = () => {
         <Box sx={{ p: 2 }}>
           <Alert severity="info" sx={{ mb: 3 }}>
             <Typography variant="body2" fontWeight={600} gutterBottom>
-              📋 Required Documents for UCP 600 Compliance
+              Required Documents for UCP 600 Compliance
             </Typography>
             <Typography variant="body2">
               Upload all required shipping documents to proceed with document examination and payment release.
@@ -9242,42 +9242,42 @@ const BanksPortal: React.FC = () => {
               { 
                 type: 'BILL_OF_LADING', 
                 label: 'Bill of Lading', 
-                icon: '📄',
+                icon: 'Doc',
                 description: 'Proof of shipment and cargo ownership',
                 required: true,
               },
               { 
                 type: 'COMMERCIAL_INVOICE', 
                 label: 'Commercial Invoice', 
-                icon: '🧾',
+                icon: 'Invoice',
                 description: 'Detailed invoice for payment processing',
                 required: true,
               },
               { 
                 type: 'PACKING_LIST', 
                 label: 'Packing List', 
-                icon: '📦',
+                icon: 'List',
                 description: 'Detailed list of shipped goods',
                 required: true,
               },
               { 
                 type: 'CERTIFICATE_OF_ORIGIN', 
                 label: 'Certificate of Origin', 
-                icon: '🌍',
+                icon: 'Origin',
                 description: 'Proof of goods origin (Ethiopia)',
                 required: false,
               },
               { 
                 type: 'INSURANCE_CERTIFICATE', 
                 label: 'Insurance Certificate', 
-                icon: '🛡️',
+                icon: 'Insurance',
                 description: 'Cargo insurance documentation',
                 required: false,
               },
               { 
                 type: 'INSPECTION_CERTIFICATE', 
                 label: 'Quality Inspection Certificate', 
-                icon: '✅',
+                icon: 'Verified',
                 description: 'Coffee quality certification',
                 required: false,
               },
