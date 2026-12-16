@@ -46,6 +46,7 @@ import {
   Shield as ShieldIcon,
 } from '@mui/icons-material';
 import axios from 'axios';
+import logger from '@/utils/logger';
 
 interface Signature {
   signature_id: string;
@@ -114,7 +115,7 @@ const DocumentSignatureTracker: React.FC<DocumentSignatureTrackerProps> = ({
         setError('Failed to fetch signatures');
       }
     } catch (err: any) {
-      console.error('Error fetching signatures:', err);
+      logger.error('Error fetching signatures:', err);
       // Silently handle 401 errors - user token expired
       if (err.response?.status === 401) {
         setError('Session expired');

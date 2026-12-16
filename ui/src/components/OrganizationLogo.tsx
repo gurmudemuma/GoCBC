@@ -49,6 +49,7 @@ import React from 'react';
 import { Box, Typography } from '@mui/material';
 import { Coffee } from '@mui/icons-material';
 import { PORTAL_BRANDS } from '@/components/shared/portal/PortalBrand';
+import logger from '@/utils/logger';
 
 type Props = {
   role: string;
@@ -96,7 +97,7 @@ export default function OrganizationLogo({ role, height = 40 }: Props) {
   const brand =
     (PORTAL_BRANDS as Record<string, { orgName: string; portalName: string }>)[key] || FALLBACK_BRAND;
 
-  console.log('[OrganizationLogo] role:', role, 'key:', key, 'src:', src, 'brand:', brand);
+  logger.debug('[OrganizationLogo] role:', role, 'key:', key, 'src:', src, 'brand:', brand);
 
   return (
     <Box

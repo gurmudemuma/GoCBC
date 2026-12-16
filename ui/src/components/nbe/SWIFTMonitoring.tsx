@@ -50,6 +50,7 @@ import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import axios from 'axios';
 import { API_BASE_URL } from '@/config/api.config';
+import logger from '@/utils/logger';
 import {
   LineChart,
   Line,
@@ -174,7 +175,7 @@ const SWIFTMonitoring: React.FC<SWIFTMonitoringProps> = ({
         setStats(statsResponse.data.data);
       }
     } catch (error) {
-      console.error('Failed to load monitoring data:', error);
+      logger.error('Failed to load monitoring data:', error);
     } finally {
       setLoading(false);
     }

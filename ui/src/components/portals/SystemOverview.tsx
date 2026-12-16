@@ -26,6 +26,7 @@ import {
   TrendingUp as TrendingIcon,
 } from '@mui/icons-material';
 import api from '@/utils/api';
+import logger from '@/utils/logger';
 
 interface SystemStats {
   exporters: {
@@ -79,7 +80,7 @@ const SystemOverview: React.FC = () => {
         setError('Failed to load system statistics');
       }
     } catch (err: any) {
-      console.error('Error fetching statistics:', err);
+      logger.error('Error fetching statistics:', err);
       setError(err.response?.data?.error || 'Failed to load system statistics');
     } finally {
       setLoading(false);

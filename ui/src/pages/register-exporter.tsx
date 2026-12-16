@@ -18,6 +18,7 @@ import Head from 'next/head';
 import { useRouter } from 'next/router';
 import api from '@/utils/api';
 import { API_BASE_URL } from '@/config/api.config';
+import logger from '@/utils/logger';
 import BankSelect from '@/components/common/BankSelect';
 import BankBranchSelect from '@/components/common/BankBranchSelect';
 import PhoneInput from '@/components/common/PhoneInput';
@@ -715,7 +716,7 @@ const RegisterExporterPage = () => {
       setUploadFailures(failures);
       setMode('success');
     } catch (err: any) {
-      console.error('[REGISTER] Submission error:', err);
+      logger.error('[REGISTER] Submission error:', err);
       const apiInvoice = err.response?.data?.data?.invoice as RegistrationInvoice | undefined;
       if (apiInvoice) setRegistrationInvoice(apiInvoice);
       setError(err.response?.data?.error?.message || err.message || 'Submission failed. Please try again.');

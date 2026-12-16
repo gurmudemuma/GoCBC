@@ -1,3 +1,5 @@
+import logger from '@/utils/logger';
+
 /**
  * Document Helpers
  * Standardized document viewing and downloading functions for all portals
@@ -47,7 +49,7 @@ export function viewDocument(documentId: string, authToken?: string): void {
   const viewUrl = resolveDocumentActionUrl(documentId, 'view', token);
   if (!viewUrl) return;
 
-  console.log('[DOC-VIEW] Opening document:', documentId, token ? '(token mode)' : '(cookie mode)');
+  logger.debug('[DOC-VIEW] Opening document:', documentId, token ? '(token mode)' : '(cookie mode)');
   window.open(viewUrl, '_blank');
 }
 
@@ -61,7 +63,7 @@ export function downloadDocument(documentId: string, authToken?: string): void {
   const downloadUrl = resolveDocumentActionUrl(documentId, 'download', token);
   if (!downloadUrl) return;
 
-  console.log('[DOC-DOWNLOAD] Downloading document:', documentId, token ? '(token mode)' : '(cookie mode)');
+  logger.debug('[DOC-DOWNLOAD] Downloading document:', documentId, token ? '(token mode)' : '(cookie mode)');
   window.open(downloadUrl, '_blank');
 }
 

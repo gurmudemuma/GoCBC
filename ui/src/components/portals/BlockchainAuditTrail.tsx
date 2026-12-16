@@ -40,6 +40,7 @@ import {
   Search,
 } from '@mui/icons-material';
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
+import logger from '@/utils/logger';
 
 interface BlockchainAuditLog {
   logId: string;
@@ -133,7 +134,7 @@ const BlockchainAuditTrail: React.FC<BlockchainAuditTrailProps> = ({
         setError(result.error || 'Failed to fetch blockchain audit trail');
       }
     } catch (err: any) {
-      console.error('Error fetching blockchain audit trail:', err);
+      logger.error('Error fetching blockchain audit trail:', err);
       setError('Failed to load blockchain audit trail. Blockchain may not be connected.');
     } finally {
       setLoading(false);

@@ -48,6 +48,7 @@ import SignatureOverlay from './SignatureOverlay';
 import PDFViewer from './PDFViewer';
 import PendingClockIcon from '@/components/common/PendingClockIcon';
 import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
+import logger from '../../utils/logger';
 
 interface Document {
   document_id: string;
@@ -138,7 +139,7 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
         setDocuments(docs);
       }
     } catch (err: any) {
-      console.error('Error fetching documents:', err);
+      logger.error('Error fetching documents:', err);
       const errorMessage = err.response?.status === 401 
         ? 'Authentication required. Please log in again.' 
         : err.response?.data?.error?.message || 'Failed to load documents';
@@ -200,7 +201,7 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
         }
       }
     } catch (err: any) {
-      console.error('Upload error:', err);
+      logger.error('Upload error:', err);
       setError(err.response?.data?.error?.message || 'Upload failed');
     } finally {
       setUploading(false);
@@ -242,7 +243,7 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
         onDocumentUploaded(response.data.data);
       }
     } catch (err: any) {
-      console.error('Required document upload error:', err);
+      logger.error('Required document upload error:', err);
       setError(err.response?.data?.error?.message || err.message || 'Upload failed');
     } finally {
       setUploading(false);
@@ -270,7 +271,7 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
       link.click();
       link.remove();
     } catch (err) {
-      console.error('Download error:', err);
+      logger.error('Download error:', err);
       setError('Failed to download document');
     }
   };
@@ -288,17 +289,17 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
         getAuthConfig()
       );
       
-      console.log('Signatures response:', response.data); // DEBUG
+      logger.debug('Signatures response:', response.data); // DEBUG
       
       if (response.data.success && response.data.data?.signatures) {
-        console.log('Setting signatures:', response.data.data.signatures); // DEBUG
+        logger.debug('Setting signatures:', response.data.data.signatures); // DEBUG
         setViewingSignatures(response.data.data.signatures);
       } else {
-        console.log('No signatures found in response'); // DEBUG
+        logger.debug('No signatures found in response'); // DEBUG
         setViewingSignatures([]);
       }
     } catch (err) {
-      console.error('Error fetching signatures:', err);
+      logger.error('Error fetching signatures:', err);
       setViewingSignatures([]);
     }
   };
@@ -838,7 +839,7 @@ export const DocumentManagementPanel: React.FC<DocumentManagementPanelProps> = (
                             setViewingSignatures(response.data.data.signatures);
                           }
                         } catch (err) {
-                          console.error('Error refetching signatures:', err);
+                          logger.error('Error refetching signatures:', err);
                         }
                         
                         if (onDocumentSigned) {

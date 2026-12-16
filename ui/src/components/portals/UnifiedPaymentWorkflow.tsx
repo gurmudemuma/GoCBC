@@ -40,6 +40,7 @@ import {
   AccountBalance,
   SwapHoriz,
 } from '@mui/icons-material';
+import logger from '@/utils/logger';
 
 // CBE Color Palette
 const CBE_COLORS = {
@@ -144,7 +145,7 @@ export const UnifiedPaymentWorkflow: React.FC<UnifiedPaymentWorkflowProps> = ({
   // 🔇 Logging Control - Set to true to enable verbose logs
   const DEV_LOGGING = true; // ✅ ENABLED FOR DEBUGGING LC VISIBILITY ISSUE
   const devLog = (...args: any[]) => {
-    if (DEV_LOGGING) console.log(...args);
+    if (DEV_LOGGING) logger.debug(...args);
   };
 
   const [showWorkflow, setShowWorkflow] = useState(false);

@@ -12,6 +12,7 @@ import {
 } from '@mui/icons-material';
 import axios from 'axios';
 import { API_BASE_URL } from '@/config/api.config';
+import logger from '@/utils/logger';
 
 interface SignatureStatusBadgeProps {
   documentId: string;
@@ -69,7 +70,7 @@ const SignatureStatusBadge: React.FC<SignatureStatusBadgeProps> = ({
         });
       }
     } catch (err: any) {
-      console.error('Failed to fetch signature status:', err);
+      logger.error('Failed to fetch signature status:', err);
       setError(err.message);
     } finally {
       setLoading(false);

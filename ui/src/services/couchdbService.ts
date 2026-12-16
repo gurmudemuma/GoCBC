@@ -1,3 +1,5 @@
+import logger from '@/utils/logger';
+
 /**
  * Direct CouchDB Blockchain Query Service
  * 
@@ -18,7 +20,7 @@ const COUCHDB_CONFIG = {
 // 🔇 Logging Control - Set to true to enable verbose logs
 const DEV_LOGGING = false;
 const devLog = (...args: any[]) => {
-  if (DEV_LOGGING) console.log(...args);
+  if (DEV_LOGGING) logger.debug(...args);
 };
 
 interface ForexAllocation {

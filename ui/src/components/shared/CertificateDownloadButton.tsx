@@ -4,6 +4,7 @@ import { Download, FileDownload } from '@mui/icons-material';
 import { CertificateData, downloadCertificate, getCertificateFilename } from '@/utils/certificateGenerator';
 import PendingClockIcon from '@/components/common/PendingClockIcon';
 import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
+import logger from '@/utils/logger';
 
 interface CertificateDownloadButtonProps {
   data: CertificateData;
@@ -29,7 +30,7 @@ const CertificateDownloadButton: React.FC<CertificateDownloadButtonProps> = ({
       setDownloading(true);
       await downloadCertificate(data);
     } catch (error) {
-      console.error('Download failed:', error);
+      logger.error('Download failed:', error);
       alert(error instanceof Error ? error.message : 'Failed to download certificate. Please try again.');
     } finally {
       setDownloading(false);

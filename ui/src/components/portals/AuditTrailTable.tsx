@@ -59,6 +59,7 @@ import {
 } from '@mui/icons-material';
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
 import BlockchainAuditTrail from './BlockchainAuditTrail';
+import logger from '@/utils/logger';
 
 interface AuditLog {
   id: number;
@@ -133,7 +134,7 @@ const AuditTrailTable: React.FC<AuditTrailTableProps> = ({
         setError(result.error || 'Failed to fetch audit logs');
       }
     } catch (err: any) {
-      console.error('Error fetching audit logs:', err);
+      logger.error('Error fetching audit logs:', err);
       setError('Failed to load audit trail. Please try again.');
     } finally {
       setLoading(false);

@@ -4,7 +4,16 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { useRouter } from 'next/router';
 import api from '@/utils/api';
+import logger from '@/utils/logger';
 import LoadingScreen from '@/components/LoadingScreen';
+
+const authDebugEnabled = process.env.NEXT_PUBLIC_DEBUG_AUTH === 'true';
+const authDebugLog = (...args: any[]) => {
+  if (authDebugEnabled) logger.debug(...args);
+};
+const authDebugWarn = (...args: any[]) => {
+  if (authDebugEnabled) logger.warn(...args);
+};
 
 export type UserRole = 
   // Primary organization roles
@@ -108,7 +117,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     if (!loading && user && user.role === 'EXPORTER' && user.status === 'rejected') {
       const allowedPaths = ['/resubmit-application', '/login'];
       if (!allowedPaths.includes(router.pathname)) {
-        console.warn(`Rejected user blocked from accessing ${router.pathname} - redirecting to resubmit page`);
+        authDebugWarn(`Rejected user blocked from accessing ${router.pathname} - redirecting to resubmit page`);
         router.replace('/resubmit-application');
       }
     }
@@ -117,7 +126,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     if (!loading && user && user.status === 'inactive' && user.role === 'EXPORTER') {
       const allowedPaths = ['/application-status', '/login'];
       if (!allowedPaths.includes(router.pathname)) {
-        console.warn(`Inactive applicant blocked from accessing ${router.pathname} - redirecting to application status page`);
+        authDebugWarn(`Inactive applicant blocked from accessing ${router.pathname} - redirecting to application status page`);
         router.replace('/application-status');
       }
     }
@@ -159,13 +168,13 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
             
             // Clear any old authToken (legacy mode token) since we're in cookie mode
             if (token) {
-              console.log('Clearing old legacy token - now using cookie mode');
+              authDebugLog('Clearing old legacy token - now using cookie mode');
               localStorage.removeItem('authToken');
             }
           }
         } else {
           // Session validation failed, clear session
-          console.warn('Session validation failed, clearing session');
+          authDebugWarn('Session validation failed, clearing session');
           localStorage.removeItem('authToken');
           localStorage.removeItem('user');
         }
@@ -197,7 +206,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           }
         } catch (refreshError: any) {
           if (refreshError.response?.status !== 401) {
-            console.warn('Cookie session refresh during restore failed:', refreshError);
+            authDebugWarn('Cookie session refresh during restore failed:', refreshError);
           }
         }
 
@@ -224,7 +233,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
             }
           } catch (tokenError) {
             // Both cookie and token validation failed - clear everything
-            console.warn('Both cookie and token validation failed, clearing session');
+            authDebugWarn('Both cookie and token validation failed, clearing session');
             localStorage.removeItem('authToken');
             localStorage.removeItem('user');
             
@@ -236,7 +245,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           }
         } else {
           // No cookie, no token - session is invalid
-          console.warn('No valid session found, clearing any stale data');
+          authDebugWarn('No valid session found, clearing any stale data');
           localStorage.removeItem('authToken');
           localStorage.removeItem('user');
           
@@ -249,7 +258,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       }
     } catch (error) {
       // Silent failure - just clear invalid data
-      console.error('Failed to restore session:', error);
+      logger.error('Failed to restore session:', error);
       localStorage.removeItem('authToken');
       localStorage.removeItem('user');
     } finally {
@@ -267,11 +276,11 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       
       // If token expires in less than 2 hours, refresh it
       if (timeUntilExpiry < 2 * 60 * 60 * 1000) {
-        console.log('Token expiring soon, refreshing...');
+        authDebugLog('Token expiring soon, refreshing...');
         refreshToken();
       }
     } catch (error) {
-      console.error('Failed to check token expiry:', error);
+      logger.error('Failed to check token expiry:', error);
     }
   };
 
@@ -288,21 +297,21 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       if (response.data.success) {
         // Cookie mode - no token in response
         if (response.data.data.cookieAuth) {
-          console.log('Token refreshed successfully (cookie mode)');
+          authDebugLog('Token refreshed successfully (cookie mode)');
           // No need to store token, it's in HttpOnly cookie
         } 
         // Legacy mode - token in response
         else if (response.data.data.token) {
           const newToken = response.data.data.token;
           localStorage.setItem('authToken', newToken);
-          console.log('Token refreshed successfully (legacy mode)');
+          authDebugLog('Token refreshed successfully (legacy mode)');
         }
       }
     } catch (error: any) {
-      console.error('Failed to refresh token:', error);
+      logger.error('Failed to refresh token:', error);
       // If refresh fails and we get 401, user needs to login again
       if (error.response?.status === 401) {
-        console.warn('Refresh token expired, logging out');
+        authDebugWarn('Refresh token expired, logging out');
         logout();
       }
     }
@@ -310,7 +319,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const login = async (username: string, password: string) => {
     try {
-      console.log('Attempting login for user:', username);
+      authDebugLog('Attempting login for user:', username);
       const response = await api.post('/auth/login', 
         { username, password },
         { withCredentials: true } // Important: allow cookies to be set
@@ -324,7 +333,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       
       // Cookie mode - no token in response
       if (responseData.cookieAuth) {
-        console.log('Login successful (cookie mode)');
+        authDebugLog('Login successful (cookie mode)');
         const userData = responseData.user;
         localStorage.removeItem('authToken');
         
@@ -339,20 +348,20 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         
         // Handle special statuses
         if (userData.role === 'EXPORTER' && userData.status === 'rejected') {
-          console.log('User has rejected status, redirecting to resubmission page');
+          authDebugLog('User has rejected status, redirecting to resubmission page');
           router.push('/resubmit-application');
           return;
         }
         
         if (userData.role === 'EXPORTER' && userData.status === 'inactive') {
-          console.log('User is an applicant with pending application');
+          authDebugLog('User is an applicant with pending application');
           router.push('/application-status');
           return;
         }
         
         // Redirect to portal
         const roleRoute = getPortalRoute(userData.role);
-        console.log('Redirecting to portal:', roleRoute);
+        authDebugLog('Redirecting to portal:', roleRoute);
         router.push(roleRoute);
       }
       // Legacy mode - token in response
@@ -368,7 +377,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           userData.role = userData.role.toUpperCase() as UserRole;
         }
         
-        console.log('Login successful (legacy mode) for user:', userData.username, 'Role:', userData.role);
+        authDebugLog('Login successful (legacy mode) for user:', userData.username, 'Role:', userData.role);
         
         // Store token and user data
         localStorage.setItem('authToken', token);
@@ -377,24 +386,24 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
         // Handle special statuses
         if (userData.role === 'EXPORTER' && userData.status === 'rejected') {
-          console.log('User has rejected status, redirecting to resubmission page');
+          authDebugLog('User has rejected status, redirecting to resubmission page');
           router.push('/resubmit-application');
           return;
         }
 
         if (userData.role === 'EXPORTER' && userData.status === 'inactive') {
-          console.log('User is an applicant with pending application');
+          authDebugLog('User is an applicant with pending application');
           router.push('/application-status');
           return;
         }
 
         // Redirect to portal
         const roleRoute = getPortalRoute(userData.role);
-        console.log('Redirecting to portal:', roleRoute);
+        authDebugLog('Redirecting to portal:', roleRoute);
         router.push(roleRoute);
       }
     } catch (error: any) {
-      console.error('Login error:', error);
+      logger.error('Login error:', error);
       
       // Better error message extraction
       let errorMessage = 'Login failed';
@@ -490,7 +499,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         ? { Authorization: `Bearer ${localStorage.getItem('authToken')}` }
         : {}
     }).catch((error) => {
-      console.error('Logout API call failed:', error);
+      logger.error('Logout API call failed:', error);
       // Continue with client-side logout even if API call fails
     });
     

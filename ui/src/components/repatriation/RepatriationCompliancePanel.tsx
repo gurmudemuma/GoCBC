@@ -39,6 +39,7 @@ import {
 } from '@mui/icons-material';
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
 import { useNotification } from '@/hooks/useNotification';
+import logger from '@/utils/logger';
 
 const NBE_COLORS = {
   bronze: '#8B6F47',
@@ -127,7 +128,7 @@ const RepatriationCompliancePanel: React.FC<RepatriationCompliancePanelProps> = 
       setSelectedIds([]);
       onRefresh();
     } catch (error) {
-      console.error('[COMPLIANCE] Error sending notices:', error);
+      logger.error('[COMPLIANCE] Error sending notices:', error);
       showError('Error', 'Failed to send compliance notices');
     } finally {
       setSending(false);

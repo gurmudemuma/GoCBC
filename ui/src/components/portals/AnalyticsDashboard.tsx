@@ -63,6 +63,7 @@ import {
   DashboardKPI,
   StatusChip,
 } from '@/components/modern';
+import logger from '../../utils/logger';
 
 interface DashboardStats {
   // Module-wise statistics
@@ -156,7 +157,7 @@ const AnalyticsDashboard: React.FC = () => {
     }
 
     try {
-      console.log('[ANALYTICS] Fetching dashboard data');
+      logger.debug('[ANALYTICS] Fetching dashboard data');
       
       const response = await apiFetch('/analytics/dashboard', {
         headers: { 'Authorization': `Bearer ${token}` }
@@ -167,12 +168,12 @@ const AnalyticsDashboard: React.FC = () => {
       if (result.success && result.data) {
         setDashboardStats(result.data);
         setLastUpdated(new Date());
-        console.log('[ANALYTICS] ✅ Dashboard data loaded');
+        logger.debug('[ANALYTICS] ✅ Dashboard data loaded');
       } else {
-        console.error('[ANALYTICS] Failed to load dashboard data:', result);
+        logger.error('[ANALYTICS] Failed to load dashboard data:', result);
       }
     } catch (error) {
-      console.error('[ANALYTICS] Failed to fetch dashboard data:', error);
+      logger.error('[ANALYTICS] Failed to fetch dashboard data:', error);
     } finally {
       setLoading(false);
     }
@@ -206,7 +207,7 @@ const AnalyticsDashboard: React.FC = () => {
       link.remove();
       window.URL.revokeObjectURL(url);
     } catch (error) {
-      console.error('[ANALYTICS] Export failed:', error);
+      logger.error('[ANALYTICS] Export failed:', error);
       alert('Export failed: could not reach the analytics API.');
     } finally {
       setExporting(false);

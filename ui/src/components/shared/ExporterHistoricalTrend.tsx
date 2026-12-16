@@ -29,6 +29,7 @@ import {
   Assessment,
 } from '@mui/icons-material';
 import axios from 'axios';
+import logger from '@/utils/logger';
 
 interface HistoricalData {
   exporterId: string;
@@ -90,7 +91,7 @@ const ExporterHistoricalTrend: React.FC<Props> = ({ exporterId, contractId }) =>
           setError('Failed to load historical data');
         }
       } catch (err: any) {
-        console.error('Error loading historical data:', err);
+        logger.error('Error loading historical data:', err);
         setError(err.response?.data?.error?.message || 'Failed to load historical data');
       } finally {
         setLoading(false);

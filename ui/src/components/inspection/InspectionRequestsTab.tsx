@@ -45,6 +45,7 @@ import { DashboardKPI } from '@/components/modern';
 import { PortalDataGrid } from '@/components/shared/portal';
 import { BlockchainStatusIcon, BlockchainTxChip } from '@/components/blockchain';
 import { useNotification } from '@/hooks/useNotification';
+import logger from '@/utils/logger';
 
 // NOTE (0.8): the old InspectionSchedulingDialog / InspectionConductDialog /
 // InspectionReportDialog components are NOT used here any more — they called
@@ -196,7 +197,7 @@ const InspectionRequestsTab: React.FC = () => {
         showError('Error', result.error || 'Failed to fetch inspections');
       }
     } catch (error: any) {
-      console.error('[INSPECTION] Error fetching data:', error);
+      logger.error('[INSPECTION] Error fetching data:', error);
       showError('Error', 'Failed to load inspection data');
     } finally {
       setLoading(false);

@@ -3,6 +3,7 @@
 
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
 import { API_BASE_URL } from '@/config/api.config';
+import logger from '@/utils/logger';
 import { notifyServiceChargeRequired } from '@/utils/serviceChargePrompt';
 import { 
   ApiResponse, 
@@ -48,7 +49,7 @@ class CECBSApi {
             }
           } else {
             // Token is malformed, remove it
-            console.warn('Malformed token detected, removing from localStorage');
+            logger.warn('Malformed token detected, removing from localStorage');
             localStorage.removeItem('authToken');
             // Redirect to login if not already there
             if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
@@ -103,7 +104,7 @@ class CECBSApi {
 
           originalRequest._retry = true;
           
-          console.warn('Authentication failed (401) - Session expired or invalid token');
+          logger.warn('Authentication failed (401) - Session expired or invalid token');
           
           // Clear authentication data
           localStorage.removeItem('authToken');
@@ -111,7 +112,7 @@ class CECBSApi {
           
           // Only redirect if not already on login page
           if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-            console.log('Redirecting to login page...');
+            logger.debug('Redirecting to login page...');
             window.location.href = '/login?error=session_expired';
           }
         }

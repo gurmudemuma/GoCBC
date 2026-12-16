@@ -112,12 +112,22 @@ import {
 } from '@/components/shared/portal';
 import { PaymentMethodForms } from './PaymentMethodForms';
 import { NotificationDialog } from '@/components/common/NotificationDialog';
+import { logger } from '@/utils/logger';
 
 // Blockchain Components
 import BlockchainBadge from '@/components/blockchain/BlockchainBadge';
 import { BlockchainStatusIcon, BlockchainTxChip } from '@/components/blockchain';
 
 import { useNotification } from '@/hooks/useNotification';
+
+const console: Console = {
+  ...globalThis.console,
+  log: (...args: unknown[]) => logger.debug(...args),
+  info: (...args: unknown[]) => logger.info(...args),
+  debug: (...args: unknown[]) => logger.debug(...args),
+  warn: (...args: unknown[]) => logger.warn(...args),
+  error: (...args: unknown[]) => logger.error(...args),
+};
 import PendingClockIcon from '@/components/common/PendingClockIcon';
 import { useSingleDialogState } from '@/hooks/useSingleDialogState';
 import { extractTxId } from '@/utils/txId';

@@ -40,6 +40,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { apiFetch, getAuthHeaders, API_BASE_URL } from '@/config/api.config';
+import logger from '../../utils/logger';
 
 interface KPICardProps {
   title: string;
@@ -116,7 +117,7 @@ const AnalyticsDashboard: React.FC<{
         setKpis(data.data);
       }
     } catch (error) {
-      console.error('Error loading dashboard data:', error);
+      logger.error('Error loading dashboard data:', error);
     } finally {
       setLoading(false);
     }
@@ -138,7 +139,7 @@ const AnalyticsDashboard: React.FC<{
         setTimeSeriesData(data.data);
       }
     } catch (error) {
-      console.error('Error loading time series data:', error);
+      logger.error('Error loading time series data:', error);
     }
   };
 
@@ -199,7 +200,7 @@ const AnalyticsDashboard: React.FC<{
         document.body.removeChild(a);
       }
     } catch (error) {
-      console.error('Error exporting report:', error);
+      logger.error('Error exporting report:', error);
     }
   };
 

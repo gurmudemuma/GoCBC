@@ -97,6 +97,7 @@ import api from '@/utils/api';
 import SystemOverview from '../portals/SystemOverview';
 import SystemTraceability from '../portals/SystemTraceability';
 import ExporterTraceability from '../portals/ExporterTraceability';
+import logger from '../../utils/logger';
 
 interface TabPanelProps {
   children?: React.ReactNode;
@@ -277,7 +278,7 @@ const AdminPortal: React.FC = () => {
         }));
       }
     } catch (error) {
-      console.error('Failed to load system stats:', error);
+      logger.error('Failed to load system stats:', error);
     } finally {
       setLoading(false);
     }
@@ -297,7 +298,7 @@ const AdminPortal: React.FC = () => {
             identities = identitiesResponse.data.data || [];
           }
         } catch (idError) {
-          console.warn('Blockchain identities unavailable:', idError);
+          logger.warn('Blockchain identities unavailable:', idError);
           // Continue without identities - will show 0 for enrolled
         }
         
@@ -342,7 +343,7 @@ const AdminPortal: React.FC = () => {
         setOrganizationStats(orgStats);
       }
     } catch (error) {
-      console.error('Failed to load organization stats:', error);
+      logger.error('Failed to load organization stats:', error);
     }
   };
 
@@ -394,7 +395,7 @@ const AdminPortal: React.FC = () => {
         setExpiringCerts(response.data.data);
       }
     } catch (error) {
-      console.error('Failed to load expiring certificates:', error);
+      logger.error('Failed to load expiring certificates:', error);
       setExpiringCerts([]);
     }
   };
@@ -415,7 +416,7 @@ const AdminPortal: React.FC = () => {
         });
       }
     } catch (error) {
-      console.error('Failed to load blockchain health:', error);
+      logger.error('Failed to load blockchain health:', error);
       setBlockchainHealth(prev => ({ ...prev, status: 'error' }));
     }
   };
@@ -439,7 +440,7 @@ const AdminPortal: React.FC = () => {
         });
       }
     } catch (error) {
-      console.error('Failed to load traceability stats:', error);
+      logger.error('Failed to load traceability stats:', error);
     }
   };
 

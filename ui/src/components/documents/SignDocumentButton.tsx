@@ -36,6 +36,7 @@ import {
 import axios from 'axios';
 import { API_BASE_URL } from '@/config/api.config';
 import PendingClockIcon from '@/components/common/PendingClockIcon';
+import logger from '../../utils/logger';
 
 interface SignDocumentButtonProps {
   documentId: string;
@@ -106,7 +107,7 @@ const SignDocumentButton: React.FC<SignDocumentButtonProps> = ({
           setSignatures(response.data.data.signatures);
         }
       } catch (err) {
-        console.error('Error fetching signatures:', err);
+        logger.error('Error fetching signatures:', err);
       } finally {
         setCheckingSignatures(false);
       }
@@ -163,7 +164,7 @@ const SignDocumentButton: React.FC<SignDocumentButtonProps> = ({
             setSignatures(sigResponse.data.data.signatures);
           }
         } catch (sigErr) {
-          console.error('Error refetching signatures:', sigErr);
+          logger.error('Error refetching signatures:', sigErr);
         }
         
         // Call success callback
@@ -179,7 +180,7 @@ const SignDocumentButton: React.FC<SignDocumentButtonProps> = ({
         throw new Error(response.data.error?.message || 'Failed to sign document');
       }
     } catch (err: any) {
-      console.error('Error signing document:', err);
+      logger.error('Error signing document:', err);
       const errorCode = err.response?.data?.error?.code;
       const errorMessage = err.response?.data?.error?.message || err.message || 'Failed to sign document';
       

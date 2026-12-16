@@ -11,6 +11,7 @@ import {
 import { Check as CheckIcon } from '@mui/icons-material';
 import { useElapsedSeconds } from '@/components/shared/portal/LedgerProgress';
 import PendingClockIcon from '@/components/common/PendingClockIcon';
+import logger from '@/utils/logger';
 
 interface AnimatedButtonProps extends Omit<ButtonProps, 'onClick'> {
   /**
@@ -284,7 +285,7 @@ export const AnimatedButton: React.FC<AnimatedButtonProps> = ({
     } catch (error) {
       setInternalLoading(false);
       busyRef.current = false;
-      console.error('Button action failed:', error);
+      logger.error('Button action failed:', error);
       throw error;
     }
   };

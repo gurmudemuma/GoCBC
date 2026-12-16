@@ -46,6 +46,7 @@ import SWIFTMessageDetail from './SWIFTMessageDetail';
 import SWIFTNotifications from './SWIFTNotifications';
 import SWIFTStatistics from './SWIFTStatistics';
 import useSWIFTWebSocket from '../../hooks/useSWIFTWebSocket';
+import logger from '@/utils/logger';
 
 const { Option } = Select;
 const { RangePicker } = DatePicker;
@@ -172,7 +173,7 @@ const SWIFTDashboard: React.FC<SWIFTDashboardProps> = ({
         setStats(result.data);
       }
     } catch (error) {
-      console.error('Failed to load statistics:', error);
+      logger.error('Failed to load statistics:', error);
     }
   };
 

@@ -30,6 +30,7 @@ import {
 } from '@mui/icons-material';
 import axios from 'axios';
 import { couchDBService } from '../../services/couchdbService';
+import logger from '../../utils/logger';
 
 interface BusinessActivity {
   action: string;
@@ -84,7 +85,7 @@ const BusinessActivityTimeline: React.FC<Props> = ({ entityType, entityId }) => 
       await Promise.race([fetchPromise, timeout]);
       
     } catch (err) {
-      console.error('[Timeline] Failed to load:', err);
+      logger.error('[Timeline] Failed to load:', err);
       setError('Timeline temporarily unavailable');
       setLoading(false);
     }
@@ -96,7 +97,7 @@ const BusinessActivityTimeline: React.FC<Props> = ({ entityType, entityId }) => 
       const displayEntity = entityId.startsWith(entityType + '-') || entityId.startsWith(entityType + '_') 
         ? entityId 
         : `${entityType} ${entityId}`;
-      console.log(`[Timeline] 🔗 Fetching ${displayEntity} from BLOCKCHAIN...`);
+      logger.debug(`[Timeline] 🔗 Fetching ${displayEntity} from BLOCKCHAIN...`);
       const reconstructedActivities: BusinessActivity[] = [];
 
       if (entityType === 'LC') {
@@ -104,7 +105,7 @@ const BusinessActivityTimeline: React.FC<Props> = ({ entityType, entityId }) => 
         try {
           const auditRecords = await couchDBService.getAuditTrail('LC', entityId);
           
-          console.log(`[Timeline] ✅ Found ${auditRecords.length} audit records on blockchain`);
+          logger.debug(`[Timeline] ✅ Found ${auditRecords.length} audit records on blockchain`);
           
           if (auditRecords.length > 0) {
             auditRecords.forEach((record: any) => {
@@ -170,7 +171,7 @@ const BusinessActivityTimeline: React.FC<Props> = ({ entityType, entityId }) => 
             return; // Success - exit early
           }
         } catch (blockchainErr) {
-          console.log('[Timeline] ⚠️ Blockchain audit unavailable, trying fallback...');
+          logger.debug('[Timeline] ⚠️ Blockchain audit unavailable, trying fallback...');
         }
         
         // Fallback: Try to get LC from blockchain and reconstruct timeline
@@ -179,7 +180,7 @@ const BusinessActivityTimeline: React.FC<Props> = ({ entityType, entityId }) => 
           const lc = allLCs.find(l => l.lcId === entityId || l.lcId === `LC_${entityId}`);
           
           if (lc) {
-            console.log('[Timeline] ✅ Found LC on blockchain, reconstructing timeline...');
+            logger.debug('[Timeline] ✅ Found LC on blockchain, reconstructing timeline...');
             
             // LC Request
             if (lc.createdAt) {
@@ -259,7 +260,7 @@ const BusinessActivityTimeline: React.FC<Props> = ({ entityType, entityId }) => 
             return; // Success - exit early
           }
         } catch (lcErr) {
-          console.log('[Timeline] ⚠️ Could not fetch LC from blockchain');
+          logger.debug('[Timeline] ⚠️ Could not fetch LC from blockchain');
         }
         
       } else if (entityType === 'FOREX') {
@@ -267,7 +268,7 @@ const BusinessActivityTimeline: React.FC<Props> = ({ entityType, entityId }) => 
         try {
           const auditRecords = await couchDBService.getAuditTrail('FOREX', entityId);
           
-          console.log(`[Timeline] ✅ Found ${auditRecords.length} forex audit records on blockchain`);
+          logger.debug(`[Timeline] ✅ Found ${auditRecords.length} forex audit records on blockchain`);
           
           if (auditRecords.length > 0) {
             auditRecords.forEach((record: any) => {
@@ -334,7 +335,7 @@ const BusinessActivityTimeline: React.FC<Props> = ({ entityType, entityId }) => 
             return; // Success - exit early
           }
         } catch (blockchainErr) {
-          console.log('[Timeline] ⚠️ Blockchain forex audit unavailable, trying fallback...');
+          logger.debug('[Timeline] ⚠️ Blockchain forex audit unavailable, trying fallback...');
         }
         
         // Fallback: Get forex from blockchain and reconstruct
@@ -343,7 +344,7 @@ const BusinessActivityTimeline: React.FC<Props> = ({ entityType, entityId }) => 
           const forex = allForex.find(f => f.forexId === entityId || f.forexId === `FOREX_${entityId}` || entityId.includes(f.forexId));
 
           if (forex) {
-            console.log('[Timeline] ✅ Found forex on blockchain, reconstructing DETAILED timeline...');
+            logger.debug('[Timeline] ✅ Found forex on blockchain, reconstructing DETAILED timeline...');
             
             // Forex Request
             if (forex.requestDate) {
@@ -422,17 +423,17 @@ const BusinessActivityTimeline: React.FC<Props> = ({ entityType, entityId }) => 
             return; // Success - exit early
           }
         } catch (forexErr) {
-          console.log('[Timeline] ⚠️ Could not fetch forex from blockchain');
+          logger.debug('[Timeline] ⚠️ Could not fetch forex from blockchain');
         }
       }
 
       // If we reach here, no data was found
-      console.log('[Timeline] ℹ️ No timeline data available from blockchain');
+      logger.debug('[Timeline] ℹ️ No timeline data available from blockchain');
       setActivities([]);
       setLoading(false);
       
     } catch (err: any) {
-      console.error('[Timeline] ❌ Error fetching timeline:', err);
+      logger.error('[Timeline] ❌ Error fetching timeline:', err);
       setError('Timeline temporarily unavailable');
       setLoading(false);
     }

@@ -5,6 +5,7 @@ import React, { useEffect } from 'react';
 import { useRouter } from 'next/router';
 import { useAuth, UserRole } from '@/contexts/AuthContext';
 import { Box, CircularProgress, Typography } from '@mui/material';
+import logger from '../utils/logger';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -32,7 +33,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
     // CRITICAL: Rejected users can ONLY access resubmit-application page
     if (user.status === 'rejected' && router.pathname !== '/resubmit-application') {
-      console.warn(`Rejected user attempting to access ${router.pathname} - redirecting to resubmit page`);
+      logger.warn(`Rejected user attempting to access ${router.pathname} - redirecting to resubmit page`);
       router.replace('/resubmit-application');
       return;
     }
@@ -44,7 +45,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
       const normalizedAllowedRoles = allowedRoles.map(r => r.toUpperCase());
       
       if (!normalizedAllowedRoles.includes(normalizedUserRole)) {
-        console.warn(`Access denied: User role ${user.role} (normalized: ${normalizedUserRole}) not in allowed roles`, allowedRoles);
+        logger.warn(`Access denied: User role ${user.role} (normalized: ${normalizedUserRole}) not in allowed roles`, allowedRoles);
         router.replace('/login'); // Redirect to login instead of unauthorized
         return;
       }
@@ -52,7 +53,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
     // Check permission-based access
     if (requirePermission && !user.permissions.includes(requirePermission)) {
-      console.warn(`Access denied: User missing permission ${requirePermission}`);
+      logger.warn(`Access denied: User missing permission ${requirePermission}`);
       router.replace('/login'); // Redirect to login instead of unauthorized
       return;
     }

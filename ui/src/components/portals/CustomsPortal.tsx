@@ -87,9 +87,19 @@ import { DocumentUploadDialog } from './DocumentUploadDialog';
 import { DocumentManagementPanel } from '@/components/documents';
 import BlockchainSignatureVerification from '@/components/documents/BlockchainSignatureVerification';
 import { BlockchainStatusIcon, BlockchainTxChip, BlockchainBadge } from '@/components/blockchain';
+import { logger } from '@/utils/logger';
 
 // NEW: Border Crossing Documentation Tab
 import { BorderCrossingTab } from '@/components/bordercrossing';
+
+const console: Console = {
+  ...globalThis.console,
+  log: (...args: unknown[]) => logger.debug(...args),
+  info: (...args: unknown[]) => logger.info(...args),
+  debug: (...args: unknown[]) => logger.debug(...args),
+  warn: (...args: unknown[]) => logger.warn(...args),
+  error: (...args: unknown[]) => logger.error(...args),
+};
 
 interface CustomsDeclaration {
   declarationId: string;

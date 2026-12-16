@@ -34,6 +34,7 @@ import { useNotification } from '@/hooks/useNotification';
 import api from '@/utils/api';
 import { apiFetch } from '@/config/api.config';
 import { usePortalLiveRefresh, type LiveNotificationRow } from '@/utils/useLiveNotifications';
+import logger from '../../utils/logger';
 
 
 interface QualityInspection {
@@ -83,7 +84,7 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
     try {
       const token = localStorage.getItem('authToken');
       if (!token) {
-        console.log('[CUSTOMS-INSPECTIONS] No auth token');
+        logger.debug('[CUSTOMS-INSPECTIONS] No auth token');
         setLoading(false);
         return;
       }
@@ -103,9 +104,9 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
         const inspectionsList: any[] = Array.isArray(result.data)
           ? result.data
           : (result.data.inspections || []);
-        console.log(`[CUSTOMS-INSPECTIONS] Loaded ${inspectionsList.length} quality inspections`);
-        console.log('[CUSTOMS-INSPECTIONS] Sample inspection data:', inspectionsList[0]);
-        console.log('[CUSTOMS-INSPECTIONS] Fields:', Object.keys(inspectionsList[0] || {}));
+        logger.debug(`[CUSTOMS-INSPECTIONS] Loaded ${inspectionsList.length} quality inspections`);
+        logger.debug('[CUSTOMS-INSPECTIONS] Sample inspection data:', inspectionsList[0]);
+        logger.debug('[CUSTOMS-INSPECTIONS] Fields:', Object.keys(inspectionsList[0] || {}));
         
         // Load existing declarations to filter out inspections that already have declarations
         let existingDeclarationShipments: Set<string> = new Set();
@@ -119,10 +120,10 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
             existingDeclarationShipments = new Set(
               declResult.data.map((d: any) => d.shipmentId || d.ShipmentID || d.shipmentID || '')
             );
-            console.log(`[CUSTOMS-INSPECTIONS] Found ${existingDeclarationShipments.size} shipments with existing declarations`);
+            logger.debug(`[CUSTOMS-INSPECTIONS] Found ${existingDeclarationShipments.size} shipments with existing declarations`);
           }
         } catch (error) {
-          console.warn('[CUSTOMS-INSPECTIONS] Could not load existing declarations:', error);
+          logger.warn('[CUSTOMS-INSPECTIONS] Could not load existing declarations:', error);
         }
         
         // Filter to only show APPROVED inspections with export permits that DON'T have declarations yet
@@ -164,16 +165,16 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
           
           // Debug logging for filtering
           if (hasDeclaration) {
-            console.log(`[CUSTOMS-INSPECTIONS] ✅ Declaration exists for ${shipmentId} (inspection ${insp.inspectionId || insp.InspectionID}) - moving to workflow tabs`);
+            logger.debug(`[CUSTOMS-INSPECTIONS] ✅ Declaration exists for ${shipmentId} (inspection ${insp.inspectionId || insp.InspectionID}) - moving to workflow tabs`);
           } else if (!isApproved || !hasPermit) {
-            console.log(`[CUSTOMS-INSPECTIONS] ❌ Filtered out inspection ${insp.inspectionId || insp.InspectionID}: status=${status}, statusApproved=${statusApproved}, certificate=${certificateNo}, permit=${permitNo}, isApprovedByDocs=${isApprovedByDocuments}`);
+            logger.debug(`[CUSTOMS-INSPECTIONS] ❌ Filtered out inspection ${insp.inspectionId || insp.InspectionID}: status=${status}, statusApproved=${statusApproved}, certificate=${certificateNo}, permit=${permitNo}, isApprovedByDocs=${isApprovedByDocuments}`);
           }
           
           // Show ONLY inspections that are approved with permits AND don't have declarations yet
           return isApproved && hasPermit && !hasDeclaration;
         });
         
-        console.log(`[CUSTOMS-INSPECTIONS] Filtered to ${permitReady.length} permit-ready inspections WITHOUT declarations`);
+        logger.debug(`[CUSTOMS-INSPECTIONS] Filtered to ${permitReady.length} permit-ready inspections WITHOUT declarations`);
         
         // ENRICHMENT: Fetch shipment and exporter details for each inspection
         const enrichmentPromises = permitReady.map(async (insp: any) => {
@@ -193,7 +194,7 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
                 
                 if (shipmentResult.success && shipmentResult.data) {
                   const shipment = shipmentResult.data;
-                  console.log(`[CUSTOMS-INSPECTIONS] ✅ Enriching inspection with shipment ${shipmentId}`);
+                  logger.debug(`[CUSTOMS-INSPECTIONS] ✅ Enriching inspection with shipment ${shipmentId}`);
                   
                   // Enrich with shipment data (support both naming conventions)
                   baseInspection.shipmentId = shipmentId;
@@ -234,13 +235,13 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
         
         const enrichedInspections = await Promise.all(enrichmentPromises);
         setInspections(enrichedInspections);
-        console.log(`[CUSTOMS-INSPECTIONS] ${enrichedInspections.length} inspections enriched with shipment/exporter data`);
+        logger.debug(`[CUSTOMS-INSPECTIONS] ${enrichedInspections.length} inspections enriched with shipment/exporter data`);
       } else {
-        console.log('[CUSTOMS-INSPECTIONS] No inspections found or query failed');
+        logger.debug('[CUSTOMS-INSPECTIONS] No inspections found or query failed');
         setInspections([]);
       }
     } catch (error) {
-      console.error('[CUSTOMS-INSPECTIONS] Failed to load inspections:', error);
+      logger.error('[CUSTOMS-INSPECTIONS] Failed to load inspections:', error);
       setInspections([]);
       showError(
         'Failed to Load Inspections',
@@ -688,7 +689,7 @@ export const CustomsInspection: React.FC<CustomsInspectionProps> = ({ onCreateDe
                   onCreateDeclaration(getShipmentId(selectedInspection), getInspectionId(selectedInspection));
                   setDetailsDialogOpen(false);
                 } else {
-                  console.error('[CUSTOMS-INSPECTION] No onCreateDeclaration handler provided');
+                  logger.error('[CUSTOMS-INSPECTION] No onCreateDeclaration handler provided');
                 }
               }}
             >

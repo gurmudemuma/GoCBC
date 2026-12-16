@@ -4,6 +4,7 @@
 import React, { useState } from 'react';
 import { Chip, Tooltip, Snackbar, Alert } from '@mui/material';
 import { ContentCopy, Link as LinkIcon } from '@mui/icons-material';
+import logger from '@/utils/logger';
 
 interface BlockchainTxChipProps {
   txId: string;
@@ -35,7 +36,7 @@ const BlockchainTxChip: React.FC<BlockchainTxChipProps> = ({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (err) {
-      console.error('Failed to copy TX ID:', err);
+      logger.error('Failed to copy TX ID:', err);
     }
   };
 

@@ -78,6 +78,7 @@ import { PortalOrgKey } from '@/components/shared/portal/PortalBrand';
 import { isPortalTabIndexSupported, portalSlugFromPath, resolvePortalTabUrl } from '@/utils/portalTabNames';
 import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import { PendingClockIconButton as IconButton } from '@/components/common/PendingClockIconButton';
+import logger from '../utils/logger';
 
 interface NotificationCenterProps {
   userRole: string;
@@ -384,7 +385,7 @@ const NotificationCenter: React.FC<NotificationCenterProps> = ({ userRole }) => 
         setUnreadCount(typeof body.unreadCount === 'number' ? body.unreadCount : rows.filter((r) => !r.read).length);
       }
     } catch (err) {
-      console.warn('Failed to load notifications feed:', err);
+      logger.warn('Failed to load notifications feed:', err);
     } finally {
       setLoading(false);
     }
@@ -425,7 +426,7 @@ const NotificationCenter: React.FC<NotificationCenterProps> = ({ userRole }) => 
     try {
       await api.patch(`/notifications/${id}/read`);
     } catch (err) {
-      console.warn(`Failed to mark notification ${id} read:`, err);
+      logger.warn(`Failed to mark notification ${id} read:`, err);
       return;
     }
     const apply = (list: FeedNotification[]) => list.map((r) => (r.id === id ? { ...r, read: true } : r));
@@ -439,7 +440,7 @@ const NotificationCenter: React.FC<NotificationCenterProps> = ({ userRole }) => 
     try {
       await api.post('/notifications/read-all');
     } catch (err) {
-      console.warn('Failed to mark all notifications read:', err);
+      logger.warn('Failed to mark all notifications read:', err);
       return;
     }
     const apply = (list: FeedNotification[]) => list.map((r) => ({ ...r, read: true }));
@@ -515,7 +516,7 @@ const NotificationCenter: React.FC<NotificationCenterProps> = ({ userRole }) => 
         if (typeof body.unreadCount === 'number') setUnreadCount(body.unreadCount);
       }
     } catch (err) {
-      console.warn('Failed to load full notification list:', err);
+      logger.warn('Failed to load full notification list:', err);
     } finally {
       setAllLoading(false);
     }

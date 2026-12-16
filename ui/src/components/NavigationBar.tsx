@@ -51,6 +51,7 @@ import NotificationCenter from '@/components/NotificationCenter';
 import OrganizationLogo from '@/components/OrganizationLogo';
 import { canManageUsers as canManageUsersRole } from '@/utils/roleGates';
 import api from '@/utils/api';
+import logger from '@/utils/logger';
 
 // Global search (GET /api/v1/search) result shape — kept local to this
 // component; the endpoint is the single source of truth.
@@ -172,7 +173,7 @@ const NavigationBar: React.FC = () => {
   const getOrganizationLogo = (role: string) => {
     // Full header lockup for every portal: emblem in its white chip +
     // organisation name + portal subtitle (see OrganizationLogo).
-    console.log('[NavigationBar] Rendering logo for role:', role);
+    logger.debug('[NavigationBar] Rendering logo for role:', role);
     return <OrganizationLogo role={role} height={40} />;
   };
 

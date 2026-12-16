@@ -2,6 +2,7 @@
 // Provides real-time notifications when SWIFT messages are created, updated, or settled
 
 import { API_BASE_URL } from '@/config/api.config';
+import logger from '@/utils/logger';
 
 type SWIFTEventType = 
   | 'MESSAGE_CREATED'
@@ -40,7 +41,7 @@ class SWIFTWebSocketService {
   private connect() {
     // Guard against SSR
     if (!this.isClient) {
-      console.warn('WebSocket not available during SSR');
+      logger.warn('WebSocket not available during SSR');
       return;
     }
 
@@ -53,7 +54,7 @@ class SWIFTWebSocketService {
       this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
-        console.log('SWIFT WebSocket connected');
+        logger.debug('SWIFT WebSocket connected');
         this.reconnectAttempts = 0;
         this.startHeartbeat();
         
@@ -81,21 +82,21 @@ class SWIFTWebSocketService {
             this.notifyListeners(swiftEvent);
           }
         } catch (error) {
-          console.error('Failed to parse WebSocket message:', error);
+          logger.error('Failed to parse WebSocket message:', error);
         }
       };
 
       this.ws.onerror = (error) => {
-        console.error('WebSocket error:', error);
+        logger.error('WebSocket error:', error);
       };
 
       this.ws.onclose = () => {
-        console.log('SWIFT WebSocket disconnected');
+        logger.debug('SWIFT WebSocket disconnected');
         this.stopHeartbeat();
         this.attemptReconnect();
       };
     } catch (error) {
-      console.error('Failed to create WebSocket:', error);
+      logger.error('Failed to create WebSocket:', error);
       this.attemptReconnect();
     }
   }
@@ -103,13 +104,13 @@ class SWIFTWebSocketService {
   private attemptReconnect() {
     if (!this.isClient || this.reconnectAttempts >= this.maxReconnectAttempts) {
       if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-        console.error('Max reconnection attempts reached');
+        logger.error('Max reconnection attempts reached');
       }
       return;
     }
 
     this.reconnectAttempts++;
-    console.log(`Attempting to reconnect (${this.reconnectAttempts}/${this.maxReconnectAttempts})...`);
+    logger.debug(`Attempting to reconnect (${this.reconnectAttempts}/${this.maxReconnectAttempts})...`);
     
     setTimeout(() => {
       this.connect();
@@ -139,7 +140,7 @@ class SWIFTWebSocketService {
       try {
         callback(event);
       } catch (error) {
-        console.error('Error in event listener:', error);
+        logger.error('Error in event listener:', error);
       }
     });
 
@@ -149,7 +150,7 @@ class SWIFTWebSocketService {
       try {
         callback(event);
       } catch (error) {
-        console.error('Error in wildcard listener:', error);
+        logger.error('Error in wildcard listener:', error);
       }
     });
   }

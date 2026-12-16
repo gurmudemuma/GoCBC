@@ -29,6 +29,7 @@ import { CheckCircle, Cancel, Assignment, Refresh } from '@mui/icons-material';
 import { AnimatedButton, StatusChip } from '@/components/modern';
 import { NotificationDialog } from '@/components/common/NotificationDialog';
 import api from '@/utils/api';
+import logger from '@/utils/logger';
 
 interface Inspection {
   inspectionId: string;
@@ -87,7 +88,7 @@ export const InspectionManagement: React.FC = () => {
         setInspections(response.data.data || []);
       }
     } catch (error) {
-      console.error('Failed to load inspections:', error);
+      logger.error('Failed to load inspections:', error);
     } finally {
       setLoading(false);
     }

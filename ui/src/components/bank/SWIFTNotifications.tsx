@@ -25,6 +25,7 @@ import {
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import { apiFetch } from '@/config/api.config';
+import logger from '@/utils/logger';
 
 dayjs.extend(relativeTime);
 
@@ -94,7 +95,7 @@ const SWIFTNotifications: React.FC<SWIFTNotificationsProps> = ({ onMessageClick 
         setNotifications(notifs);
       }
     } catch (error) {
-      console.error('Failed to load notifications:', error);
+      logger.error('Failed to load notifications:', error);
     }
   };
 

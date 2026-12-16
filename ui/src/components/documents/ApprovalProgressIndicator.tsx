@@ -6,6 +6,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { API_BASE_URL } from '@/config/api.config';
+import logger from '../../utils/logger';
 
 interface ApprovalRequirement {
   minApprovers: number;
@@ -94,7 +95,7 @@ export const ApprovalProgressIndicator: React.FC<ApprovalProgressIndicatorProps>
         setError(response.data.error?.message || 'Failed to fetch approval status');
       }
     } catch (err: any) {
-      console.error('Error fetching approval status:', err);
+      logger.error('Error fetching approval status:', err);
       setError(err.response?.data?.error?.message || 'Failed to fetch approval status');
     } finally {
       setLoading(false);
@@ -128,7 +129,7 @@ export const ApprovalProgressIndicator: React.FC<ApprovalProgressIndicatorProps>
         setError(response.data.error?.message || 'Failed to approve document');
       }
     } catch (err: any) {
-      console.error('Error approving document:', err);
+      logger.error('Error approving document:', err);
       setError(err.response?.data?.error?.message || 'Failed to approve document');
     } finally {
       setApproving(false);

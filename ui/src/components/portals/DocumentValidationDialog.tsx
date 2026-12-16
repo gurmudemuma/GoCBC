@@ -41,6 +41,7 @@ import {
   Close,
   VerifiedUser,
 } from '@mui/icons-material';
+import logger from '../../utils/logger';
 
 interface Document {
   id: string;
@@ -451,7 +452,7 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
                                       
                                       const docUrl = buildApiUrl(`/documents/${doc.id}/download?inline=true`);
                                       
-                                      console.log('[DOCUMENT] Viewing document:', { 
+                                      logger.debug('[DOCUMENT] Viewing document:', { 
                                         docId: doc.id, 
                                         docUrl, 
                                         docStatus: doc.status,
@@ -470,7 +471,7 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
                                       });
                                       
                                       if (!response.ok) {
-                                        console.error('[DOCUMENT] Fetch failed:', {
+                                        logger.error('[DOCUMENT] Fetch failed:', {
                                           status: response.status,
                                           statusText: response.statusText
                                         });
@@ -479,7 +480,7 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
                                       
                                       // Get content type
                                       const contentType = response.headers.get('content-type') || '';
-                                      console.log('[DOCUMENT] Content-Type:', contentType);
+                                      logger.debug('[DOCUMENT] Content-Type:', contentType);
                                       
                                       // Create blob URL and open in new tab
                                       const blob = await response.blob();
@@ -496,7 +497,7 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
                                       // Clean up blob URL after a delay
                                       setTimeout(() => URL.revokeObjectURL(blobUrl), 100);
                                     } catch (error) {
-                                      console.error('[DOCUMENT] Error viewing document:', error);
+                                      logger.error('[DOCUMENT] Error viewing document:', error);
                                       alert(`Failed to view document: ${error instanceof Error ? error.message : 'Unknown error'}`);
                                     }
                                   }}
@@ -517,7 +518,7 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
                                       
                                       const docUrl = buildApiUrl(`/documents/${doc.id}/download`);
                                       
-                                      console.log('[DOCUMENT] Downloading document:', { 
+                                      logger.debug('[DOCUMENT] Downloading document:', { 
                                         docId: doc.id, 
                                         docUrl, 
                                         docName: doc.name,
@@ -536,7 +537,7 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
                                       });
                                       
                                       if (!response.ok) {
-                                        console.error('[DOCUMENT] Fetch failed:', {
+                                        logger.error('[DOCUMENT] Fetch failed:', {
                                           status: response.status,
                                           statusText: response.statusText
                                         });
@@ -555,9 +556,9 @@ export const DocumentValidationDialog: React.FC<DocumentValidationDialogProps> =
                                       
                                       // Clean up
                                       URL.revokeObjectURL(blobUrl);
-                                      console.log('[DOCUMENT] Download completed');
+                                      logger.debug('[DOCUMENT] Download completed');
                                     } catch (error) {
-                                      console.error('[DOCUMENT] Error downloading document:', error);
+                                      logger.error('[DOCUMENT] Error downloading document:', error);
                                       alert(`Failed to download document: ${error instanceof Error ? error.message : 'Unknown error'}`);
                                     }
                                   }}

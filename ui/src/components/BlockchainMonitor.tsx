@@ -35,6 +35,7 @@ import {
   Link as LinkIcon,
 } from '@mui/icons-material';
 import api from '@/utils/api';
+import logger from '@/utils/logger';
 
 interface BlockchainStats {
   status: string;
@@ -72,7 +73,7 @@ const BlockchainMonitor: React.FC = () => {
         setStats(response.data.data);
       }
     } catch (error) {
-      console.error('Failed to load blockchain stats:', error);
+      logger.error('Failed to load blockchain stats:', error);
     } finally {
       setLoading(false);
       setRefreshing(false);

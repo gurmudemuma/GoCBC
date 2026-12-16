@@ -9,6 +9,7 @@ import { Box, CircularProgress, Typography, IconButton, Stack } from '@mui/mater
 import { ZoomIn, ZoomOut, NavigateBefore, NavigateNext } from '@mui/icons-material';
 import * as pdfjsLib from 'pdfjs-dist';
 import axios from 'axios';
+import logger from '@/utils/logger';
 
 // Configure PDF.js worker
 if (typeof window !== 'undefined') {
@@ -75,7 +76,7 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ documentId, token, width, 
       const url = URL.createObjectURL(blob);
       setPdfUrl(url);
     } catch (err: any) {
-      console.error('Error fetching PDF from API:', err);
+      logger.error('Error fetching PDF from API:', err);
       setError('Failed to load PDF document from server');
       setLoading(false);
     }
@@ -92,7 +93,7 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ documentId, token, width, 
       setNumPages(pdfDoc.numPages);
       setLoading(false);
     } catch (err: any) {
-      console.error('Error loading PDF:', err);
+      logger.error('Error loading PDF:', err);
       setError('Failed to render PDF document');
       setLoading(false);
     }
@@ -118,7 +119,7 @@ export const PDFViewer: React.FC<PDFViewerProps> = ({ documentId, token, width, 
 
       await page.render(renderContext).promise;
     } catch (err) {
-      console.error('Error rendering page:', err);
+      logger.error('Error rendering page:', err);
     }
   };
 

@@ -59,6 +59,10 @@ function maskPhone(phone: string): string {
   return `${phone.slice(0, 6)}****${phone.slice(-2)}`;
 }
 
+function isPublicRegistrationInvoice(invoice: any): boolean {
+  return invoice?.service_code === 'EXPORTER_APPLICATION';
+}
+
 function invoiceCanBeAccessedByPayer(req: Request, invoice: any, email: string | null): boolean {
   const user = userOf(req);
   const ownsInvoice = Boolean(user?.exporterId && invoice.payer_id === user.exporterId);
@@ -67,11 +71,10 @@ function invoiceCanBeAccessedByPayer(req: Request, invoice: any, email: string |
     email === String(invoice.payer_email).toLowerCase()
   );
   const publicApplicant = Boolean(
-    invoice.service_code === 'EXPORTER_APPLICATION' && email &&
+    isPublicRegistrationInvoice(invoice) && email &&
     email === String(invoice.payer_email || '').toLowerCase()
   );
-  const publicInvoiceHolder = !user && invoice.service_code !== 'EXPORTER_APPLICATION';
-  return ownsInvoice || applicantOwnsInvoice || publicApplicant || publicInvoiceHolder;
+  return ownsInvoice || applicantOwnsInvoice || publicApplicant;
 }
 
 function roleCanManagePortal(role: string, portal: string): boolean {
@@ -377,12 +380,8 @@ router.post('/invoices/:invoiceId/payment-reference', optionalAuth, uploadReceip
     const user = userOf(req);
     const ownsInvoice = user?.exporterId && invoice.payer_id === user.exporterId;
     const applicantOwnsInvoice = user?.applicationId && invoice.payer_email && email === String(invoice.payer_email).toLowerCase();
-    // SC invoice IDs are random UUID bearer references. A submitted reference
-    // is only a claim; authorized service staff must reconcile it against the
-    // official bank statement before the invoice can be marked paid.
-    const publicInvoiceHolder = !user && invoice.service_code !== 'EXPORTER_APPLICATION';
-    const publicApplicant = invoice.service_code === 'EXPORTER_APPLICATION' && email && email === String(invoice.payer_email || '').toLowerCase();
-    if (!ownsInvoice && !applicantOwnsInvoice && !publicApplicant && !publicInvoiceHolder) {
+    const publicApplicant = isPublicRegistrationInvoice(invoice) && email && email === String(invoice.payer_email || '').toLowerCase();
+    if (!ownsInvoice && !applicantOwnsInvoice && !publicApplicant) {
       return res.status(403).json({ success: false, error: { code: 'INVOICE_OWNER_MISMATCH', message: 'The invoice does not match the supplied payer identity' } });
     }
     if (invoice.status === 'PAID') return res.json({ success: true, data: { invoiceId, status: 'PAID' }, timestamp: new Date().toISOString() });
@@ -1044,7 +1043,7 @@ router.get('/invoices/:invoiceId/receipt', optionalAuth, async (req: Request, re
     }
     const ownsInvoice = Boolean(
       (user?.exporterId && user.exporterId === row.payer_id) || applicantOwnsInvoice ||
-      (email && row.payer_email && email === String(row.payer_email).toLowerCase())
+      (isPublicRegistrationInvoice(row) && email && row.payer_email && email === String(row.payer_email).toLowerCase())
     );
     const role = String(user?.role || '').toUpperCase();
     const canReview = Boolean(user && (role === 'ADMIN' || role.startsWith('BANK') || roleCanManagePortal(role, row.portal)));
@@ -1101,11 +1100,24 @@ router.get('/invoices/:invoiceId', optionalAuth, async (req: Request, res: Respo
     );
     if (!row) return res.status(404).json({ success: false, error: { code: 'INVOICE_NOT_FOUND', message: 'Service charge invoice was not found' } });
     const user = userOf(req);
-    if (row.payer_email && email !== String(row.payer_email).toLowerCase()) {
-      return res.status(403).json({ success: false, error: { code: 'INVOICE_OWNER_MISMATCH', message: 'Supply the invoice payer email to read this invoice' } });
-    }
-    if (row.payer_id && user?.exporterId !== row.payer_id) {
-      return res.status(403).json({ success: false, error: { code: 'INVOICE_OWNER_MISMATCH', message: 'Sign in as the exporter who owns this invoice' } });
+    const publicApplicant = Boolean(
+      isPublicRegistrationInvoice(row) &&
+      row.payer_email &&
+      email === String(row.payer_email).toLowerCase()
+    );
+    const exporterOwner = Boolean(row.payer_id && user?.exporterId === row.payer_id);
+    const applicantOwner = Boolean(user?.applicationId && row.payer_email && email && email === String(row.payer_email).toLowerCase());
+
+    if (!exporterOwner && !applicantOwner && !publicApplicant) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'INVOICE_OWNER_MISMATCH',
+          message: isPublicRegistrationInvoice(row)
+            ? 'Sign in or supply the application payer email to read this invoice'
+            : 'Sign in as the exporter who owns this invoice',
+        },
+      });
     }
     return res.json({ success: true, data: safeInvoiceRow(row), timestamp: new Date().toISOString() });
   } catch (error: any) {

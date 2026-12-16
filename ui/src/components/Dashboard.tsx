@@ -41,6 +41,7 @@ import {
 } from '@mui/icons-material';
 import { useAuth } from '@/contexts/AuthContext';
 import api from '@/utils/api';
+import logger from '@/utils/logger';
 import {
   LineChart,
   Line,
@@ -112,7 +113,7 @@ const Dashboard: React.FC = () => {
         setStats(response.data as unknown as ExtendedDashboardStats);
       }
     } catch (error) {
-      console.error('Failed to load dashboard data:', error);
+      logger.error('Failed to load dashboard data:', error);
     } finally {
       setLoading(false);
       setRefreshing(false);

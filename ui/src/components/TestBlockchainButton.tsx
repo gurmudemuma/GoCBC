@@ -14,6 +14,7 @@ import { Dialog, DialogTitle, DialogContent, DialogActions, Typography, Box, Ale
 import { PendingClockButton as Button } from '@/components/common/PendingClockButton';
 import { Science } from '@mui/icons-material';
 import { apiFetch } from '@/config/api.config';
+import logger from '../utils/logger';
 
 interface ForexData {
   forexId: string;
@@ -35,7 +36,7 @@ export const TestBlockchainButton: React.FC = () => {
     setResult(null);
 
     try {
-      console.log('🧪 Testing authenticated blockchain API access...');
+      logger.debug('🧪 Testing authenticated blockchain API access...');
       const response = await apiFetch('/banking/forex');
 
       if (!response.ok) {
@@ -54,7 +55,7 @@ export const TestBlockchainButton: React.FC = () => {
 
       const forexData = payload.data;
 
-      console.log(`✅ Found ${forexData.length} forex records from blockchain:`, forexData);
+      logger.debug(`✅ Found ${forexData.length} forex records from blockchain:`, forexData);
       
       setResult({
         success: true,
@@ -62,7 +63,7 @@ export const TestBlockchainButton: React.FC = () => {
       });
       
     } catch (error: any) {
-      console.error('❌ Blockchain test failed:', error);
+      logger.error('❌ Blockchain test failed:', error);
       setResult({
         success: false,
         error: error.message

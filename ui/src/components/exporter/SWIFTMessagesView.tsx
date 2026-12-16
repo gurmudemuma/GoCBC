@@ -35,6 +35,7 @@ import relativeTime from 'dayjs/plugin/relativeTime';
 import axios from 'axios';
 import { API_BASE_URL } from '@/config/api.config';
 import BlockchainSignatureVerification from '@/components/documents/BlockchainSignatureVerification';
+import logger from '../../utils/logger';
 
 dayjs.extend(relativeTime);
 
@@ -91,7 +92,7 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
   useEffect(() => {
     // Render parent data immediately, then refresh from the ledger-backed API.
     if (initialLcStatuses && initialLcStatuses.length > 0) {
-      console.log('[SWIFT VIEW] Using initial LC data from parent:', initialLcStatuses.length);
+      logger.debug('[SWIFT VIEW] Using initial LC data from parent:', initialLcStatuses.length);
       // Map the initial data to include empty messages array if not present
       const mappedLCs = initialLcStatuses.map((lc: any) => ({
         lcId: lc.lcId,
@@ -144,7 +145,7 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
                 issuedDate = getLcIssuedDate(detailResponse.data.data);
               }
             } catch (error) {
-              console.warn(`[SWIFT VIEW] Could not recover issued date for LC ${lc.lcId}:`, error);
+              logger.warn(`[SWIFT VIEW] Could not recover issued date for LC ${lc.lcId}:`, error);
             }
           }
 
@@ -172,7 +173,7 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
               messages: ledgerMessages,
             };
           } catch (error) {
-            console.error(`Failed to load messages for LC ${lc.lcId}:`, error);
+            logger.error(`Failed to load messages for LC ${lc.lcId}:`, error);
             return {
               lcId: lc.lcId,
               lcNumber: lc.lcNumber || lc.lcId,
@@ -193,7 +194,7 @@ const SWIFTMessagesView: React.FC<SWIFTMessagesViewProps> = ({ initialLcStatuses
           : current);
       }
     } catch (error) {
-      console.error('Failed to load LC statuses:', error);
+      logger.error('Failed to load LC statuses:', error);
     } finally {
       setLoading(false);
     }

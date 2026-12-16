@@ -38,6 +38,7 @@ import {
   ContentCopy as ContentCopyIcon,
 } from '@mui/icons-material';
 import api from '../../utils/api';
+import logger from '../../utils/logger';
 
 interface AuditLog {
   logId: string;
@@ -129,11 +130,11 @@ const AuditTrailViewer: React.FC<AuditTrailViewerProps> = ({
     } catch (err: any) {
       // Gracefully handle 404 - audit endpoints not yet implemented
       if (err.response?.status === 404) {
-        console.log('[AUDIT] Audit trail endpoints not yet implemented');
+        logger.debug('[AUDIT] Audit trail endpoints not yet implemented');
         setError('Audit trail feature coming soon');
         setAuditLogs([]);
       } else {
-        console.error('Error fetching audit logs:', err);
+        logger.error('Error fetching audit logs:', err);
         setError(err.response?.data?.error || 'Failed to fetch audit logs');
       }
     } finally {
@@ -156,10 +157,10 @@ const AuditTrailViewer: React.FC<AuditTrailViewerProps> = ({
     } catch (err: any) {
       // Gracefully handle 404 - audit endpoints not yet implemented
       if (err.response?.status === 404) {
-        console.log('[AUDIT] Audit verification endpoints not yet implemented');
+        logger.debug('[AUDIT] Audit verification endpoints not yet implemented');
         setVerificationStatus(null);
       } else {
-        console.error('Error verifying audit trail:', err);
+        logger.error('Error verifying audit trail:', err);
       }
     }
   };
@@ -434,10 +435,10 @@ Ethiopian Customs Commission (ECC)
     } catch (err: any) {
       // Gracefully handle 404 - audit endpoints not yet implemented
       if (err.response?.status === 404) {
-        console.log('[AUDIT] Compliance report endpoints not yet implemented');
+        logger.debug('[AUDIT] Compliance report endpoints not yet implemented');
         alert('Compliance report feature coming soon');
       } else {
-        console.error('Error downloading compliance report:', err);
+        logger.error('Error downloading compliance report:', err);
         alert('Failed to download compliance report');
       }
     }

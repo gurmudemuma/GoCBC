@@ -34,6 +34,7 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/router';
 import api from '@/utils/api';
+import logger from '@/utils/logger';
 import Head from 'next/head';
 import { validateBankAccount, validatePhoneNumber, validateTIN } from '@/utils/fieldValidation';
 import PendingClockIcon from '@/components/common/PendingClockIcon';
@@ -104,7 +105,7 @@ const ResubmitApplicationPage: React.FC = () => {
           // Fall back to the check payload — the form still loads, but
           // the fields the check omits stay blank instead of failing
           // the whole page.
-          console.warn('Full application load failed, using status-check data:', fullErr);
+          logger.warn('Full application load failed, using status-check data:', fullErr);
         }
         setApplication(app);
 
@@ -134,7 +135,7 @@ const ResubmitApplicationPage: React.FC = () => {
       }
     } catch (err: any) {
       setError('Failed to load application data. Please try again.');
-      console.error('Load error:', err);
+      logger.error('Load error:', err);
     } finally {
       setLoading(false);
     }

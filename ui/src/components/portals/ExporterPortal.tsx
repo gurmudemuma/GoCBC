@@ -133,6 +133,16 @@ import BlockchainSignatureVerification from '@/components/documents/BlockchainSi
 import { BlockchainStatusIcon, BlockchainTxChip, BlockchainBadge } from '@/components/blockchain';
 import ServiceChargesPanel from './ServiceChargesPanel';
 import { useAuth } from '@/contexts/AuthContext';
+import { logger } from '@/utils/logger';
+
+const console: Console = {
+  ...globalThis.console,
+  log: (...args: unknown[]) => logger.debug(...args),
+  info: (...args: unknown[]) => logger.info(...args),
+  debug: (...args: unknown[]) => logger.debug(...args),
+  warn: (...args: unknown[]) => logger.warn(...args),
+  error: (...args: unknown[]) => logger.error(...args),
+};
 
 interface ExporterProfile {
   exporterId: string;

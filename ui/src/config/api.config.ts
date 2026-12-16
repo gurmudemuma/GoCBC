@@ -24,6 +24,7 @@
 //   - `API_ENDPOINTS` collects the endpoint paths the portals use.
 
 import { notifyServiceChargeRequired } from '@/utils/serviceChargePrompt';
+import logger from '@/utils/logger';
 
 export const API_BASE_URL: string =
   process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3001/api/v1';
@@ -133,7 +134,7 @@ async function handleServiceChargeRequired(response: Response): Promise<void> {
       });
     }
   } catch (error) {
-    console.warn('Could not read service-charge details from the payment-required response.', error);
+    logger.warn('Could not read service-charge details from the payment-required response.', error);
   }
 }
 

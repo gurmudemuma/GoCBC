@@ -27,6 +27,7 @@ import {
 import { CheckCircle, Visibility, FileDownload, LocalShipping, Close } from '@mui/icons-material';
 import { AnimatedButton, StatusChip } from '@/components/modern';
 import { apiFetch } from '@/config/api.config';
+import logger from '../../utils/logger';
 
 interface ClearedShipment {
   declarationId: string;
@@ -94,10 +95,10 @@ export const CustomsClearedShipments: React.FC = () => {
           }));
         
         setClearedShipments(cleared);
-        console.log(`[CUSTOMS-CLEARED] Loaded ${cleared.length} cleared shipments`);
+        logger.debug(`[CUSTOMS-CLEARED] Loaded ${cleared.length} cleared shipments`);
       }
     } catch (error) {
-      console.error('[CUSTOMS-CLEARED] Failed to load:', error);
+      logger.error('[CUSTOMS-CLEARED] Failed to load:', error);
     } finally {
       setLoading(false);
     }

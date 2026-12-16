@@ -34,6 +34,7 @@ import {
 } from '@mui/icons-material';
 import axios from 'axios';
 import { API_BASE_URL } from '@/config/api.config';
+import logger from '../../utils/logger';
 
 interface BlockchainSignature {
   signature_id: string;
@@ -144,7 +145,7 @@ const BlockchainSignatureVerification: React.FC<Props> = ({ entityType, entityId
             })));
           }
         } catch (docErr) {
-          console.warn(`Failed to verify signatures for ${doc.document_id}:`, docErr);
+          logger.warn(`Failed to verify signatures for ${doc.document_id}:`, docErr);
         }
       }
 
@@ -199,7 +200,7 @@ const BlockchainSignatureVerification: React.FC<Props> = ({ entityType, entityId
           }
         }
       } catch (entityErr: any) {
-        console.warn(`Failed to fetch entity blockchain transactions:`, entityErr);
+        logger.warn(`Failed to fetch entity blockchain transactions:`, entityErr);
       }
 
       // STEP 3: Combine both sources
@@ -221,7 +222,7 @@ const BlockchainSignatureVerification: React.FC<Props> = ({ entityType, entityId
       setSummary(summaryData);
 
     } catch (err: any) {
-      console.error('Error verifying blockchain signatures:', err);
+      logger.error('Error verifying blockchain signatures:', err);
       setError(err.response?.data?.error?.message || 'Failed to verify signatures on blockchain');
     } finally {
       setLoading(false);

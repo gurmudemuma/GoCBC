@@ -33,6 +33,7 @@ import { NotificationDialog } from '@/components/common/NotificationDialog';
 import { useNotification } from '@/hooks/useNotification';
 import { extractTxId } from '@/utils/txId';
 import api from '@/utils/api';
+import logger from '@/utils/logger';
 
 // Transport Mode Type
 type TransportMode = 'SEA' | 'AIR';
@@ -135,7 +136,7 @@ export const QualityInspectionWorkflow: React.FC<QualityInspectionWorkflowProps>
           // Note: Do NOT auto-select the taster - ECTA inspector must be selected
         }
       } catch (error) {
-        console.error('Failed to fetch exporter:', error);
+        logger.error('Failed to fetch exporter:', error);
       } finally {
         setLoadingExporter(false);
       }

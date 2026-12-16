@@ -10,6 +10,7 @@ import { Visibility, Warning, CheckCircle, FilterList, Refresh } from '@mui/icon
 import { PortalCard, PortalDataGrid } from '@/components/shared/portal';
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
 import { useNotification } from '@/hooks/useNotification';
+import logger from '@/utils/logger';
 import DiscrepancyReportingDialog from './DiscrepancyReportingDialog';
 import DiscrepancyDetailsDialog from './DiscrepancyDetailsDialog';
 import DiscrepancyResolutionDialog from './DiscrepancyResolutionDialog';
@@ -88,7 +89,7 @@ const LCDiscrepancyTab: React.FC<LCDiscrepancyTabProps> = ({ onStatsUpdate }) =>
           // Fall back to the embedded array so the tab never goes blank
           // when the ledger read fails — but keep the chaincode status
           // names (OPEN, not REPORTED); the embedded copy may be stale.
-          console.warn(`[Discrepancies] ledger read failed for ${lcId}, using embedded array:`, e);
+          logger.warn(`[Discrepancies] ledger read failed for ${lcId}, using embedded array:`, e);
           return { lcId, items: lc.discrepancies || lc.Discrepancies || [] };
         }
       }));

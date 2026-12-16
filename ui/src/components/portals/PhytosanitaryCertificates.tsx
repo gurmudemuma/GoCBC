@@ -20,6 +20,7 @@ import {
 } from '@mui/icons-material';
 import api from '../../utils/api';
 import { AnimatedButton } from '@/components/modern';
+import logger from '@/utils/logger';
 
 interface PhytosanitaryCertificate {
   certificateID: string;
@@ -90,7 +91,7 @@ export const PhytosanitaryCertificates: React.FC = () => {
         setCertificates(response.data.data || []);
       }
     } catch (error: any) {
-      console.error('Error loading certificates:', error);
+      logger.error('Error loading certificates:', error);
       setNotification({
         open: true,
         type: 'error',

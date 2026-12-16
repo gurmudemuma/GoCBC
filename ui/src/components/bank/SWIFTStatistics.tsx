@@ -27,6 +27,7 @@ import {
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { apiFetch } from '@/config/api.config';
+import logger from '@/utils/logger';
 
 interface SWIFTStats {
   totalMessages: number;
@@ -71,7 +72,7 @@ const SWIFTStatistics: React.FC = () => {
         setStats(result.data);
       }
     } catch (error) {
-      console.error('Failed to load statistics:', error);
+      logger.error('Failed to load statistics:', error);
     } finally {
       setLoading(false);
     }

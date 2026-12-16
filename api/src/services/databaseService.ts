@@ -11,7 +11,12 @@ export class DatabaseService {
   private connected = false;
 
   private constructor() {
-    const connectionString = process.env.DATABASE_URL || 'postgresql://cecbs:cecbs123@localhost:5432/cecbs';
+    const connectionString = process.env.DATABASE_URL;
+    if (!connectionString) {
+      throw new Error(
+        'DATABASE_URL is required. Refusing to start with implicit default database credentials.'
+      );
+    }
 
     this.pgPool = new Pool({
       connectionString,

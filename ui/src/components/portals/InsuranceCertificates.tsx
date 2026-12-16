@@ -18,6 +18,7 @@ import {
   Search as SearchIcon
 } from '@mui/icons-material';
 import api from '../../utils/api';
+import logger from '@/utils/logger';
 
 interface InsuranceCertificate {
   insuranceID: string;
@@ -96,7 +97,7 @@ export const InsuranceCertificates: React.FC = () => {
         setCertificates(response.data.data || []);
       }
     } catch (error: any) {
-      console.error('Error loading certificates:', error);
+      logger.error('Error loading certificates:', error);
     } finally {
       setLoading(false);
     }

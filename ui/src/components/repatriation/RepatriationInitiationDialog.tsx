@@ -34,6 +34,7 @@ import { apiFetch, getAuthHeaders } from '@/config/api.config';
 import { useNotification } from '@/hooks/useNotification';
 import { bankAccountHelperText, validateBankAccount, validateBIC } from '@/utils/fieldValidation';
 import PendingClockIcon from '@/components/common/PendingClockIcon';
+import logger from '@/utils/logger';
 
 const CBE_COLORS = {
   purple: '#9b30b7',
@@ -126,7 +127,7 @@ const RepatriationInitiationDialog: React.FC<RepatriationInitiationDialogProps> 
           if (Number.isFinite(currentRate) && currentRate > 0) setExchangeRate(currentRate);
         }
       } catch (error) {
-        console.error('[REPATRIATION] Could not load active NBE policy/rate:', error);
+        logger.error('[REPATRIATION] Could not load active NBE policy/rate:', error);
       }
     };
     void loadPolicyAndRate();
@@ -186,7 +187,7 @@ const RepatriationInitiationDialog: React.FC<RepatriationInitiationDialogProps> 
         setPayments(eligible);
       }
     } catch (error) {
-      console.error('[REPATRIATION] Error fetching payments:', error);
+      logger.error('[REPATRIATION] Error fetching payments:', error);
     } finally {
       setLoading(false);
     }
@@ -300,7 +301,7 @@ const RepatriationInitiationDialog: React.FC<RepatriationInitiationDialogProps> 
         showError('Error', result.error || 'Failed to initiate repatriation');
       }
     } catch (error: any) {
-      console.error('[REPATRIATION] Error submitting:', error);
+      logger.error('[REPATRIATION] Error submitting:', error);
       showError('Error', 'Failed to initiate repatriation');
     } finally {
       setSubmitting(false);

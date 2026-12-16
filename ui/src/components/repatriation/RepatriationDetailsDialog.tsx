@@ -39,6 +39,7 @@ import {
 } from '@mui/icons-material';
 import { BlockchainStatusIcon, BlockchainTxChip } from '@/components/blockchain';
 import { apiFetch, getAuthHeaders } from '@/config/api.config';
+import logger from '@/utils/logger';
 
 const NBE_COLORS = {
   bronze: '#8B6F47',
@@ -129,7 +130,7 @@ const RepatriationDetailsDialog: React.FC<RepatriationDetailsDialogProps> = ({
         setDetailedData(result.data);
       }
     } catch (error) {
-      console.error('[REPATRIATION] Error fetching details:', error);
+      logger.error('[REPATRIATION] Error fetching details:', error);
     } finally {
       setLoading(false);
     }

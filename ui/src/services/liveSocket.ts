@@ -23,6 +23,7 @@
 // Next.js — live updates silently failed in production.
 
 import { API_BASE_URL } from '@/config/api.config';
+import logger from '@/utils/logger';
 
 /** One row of the persisted feed — GET /api/v1/notifications. */
 export interface LiveNotificationRow {
@@ -161,7 +162,7 @@ function connectSocket(): void {
   } catch (err) {
     // Socket construction itself failed (e.g. WS blocked): stay in
     // polling-fallback mode rather than crashing the caller.
-    console.warn('WebSocket unavailable, using polling fallback:', err);
+    logger.warn('WebSocket unavailable, using polling fallback:', err);
     connecting = false;
     setConnected(false);
     return;

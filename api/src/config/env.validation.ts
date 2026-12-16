@@ -138,9 +138,12 @@ export function validateEnvironment(): EnvironmentConfig {
     throw new Error('Strict workflow mode requires SWIFT_SIMULATION_ENABLED=false.');
   }
 
-  const databaseUrl =
-    process.env.DATABASE_URL ||
-    'postgresql://cecbs:cecbs123@localhost:5432/cecbs';
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) {
+    throw new Error(
+      'DATABASE_URL is required. Configure the PostgreSQL connection URL in the environment.'
+    );
+  }
 
   if (isProduction) {
     const keyPassphrase = process.env.KEY_PASSPHRASE || '';
@@ -159,9 +162,6 @@ export function validateEnvironment(): EnvironmentConfig {
       throw new Error('DOCUMENT_ENCRYPTION_KEY must be a fresh production key, not an example value.');
     }
 
-    if (!process.env.DATABASE_URL) {
-      throw new Error('DATABASE_URL must be explicitly configured in production.');
-    }
     let databaseHost: string;
     try {
       const database = new URL(databaseUrl);

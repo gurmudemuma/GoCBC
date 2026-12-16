@@ -55,6 +55,7 @@ import api from '@/utils/api';
 import PhoneInput from '@/components/common/PhoneInput';
 import { validatePhoneNumber } from '@/utils/fieldValidation';
 import BlockchainIdentityPanel from './BlockchainIdentityPanel';
+import logger from '../../utils/logger';
 
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -202,7 +203,7 @@ const UserManagement: React.FC = () => {
     // Super admin can see ALL roles from ALL organizations
     if (currentUser?.role === 'ADMIN') {
       const allRoles = ADMIN_CONFIG.allRoles;
-      console.log('🔵 Super Admin: Showing all roles from all organizations:', allRoles.length);
+      logger.debug('🔵 Super Admin: Showing all roles from all organizations:', allRoles.length);
       return allRoles;
     }
     
@@ -210,12 +211,12 @@ const UserManagement: React.FC = () => {
     const selectedOrg = watchOrganization || currentUser?.organization || '';
     
     if (!selectedOrg) {
-      console.log('⚠️ No organization selected, returning empty role options');
+      logger.debug('⚠️ No organization selected, returning empty role options');
       return [];
     }
     
     const roles = getRolesByOrganization(selectedOrg);
-    console.log('🔵 Role options for organization', selectedOrg, ':', roles);
+    logger.debug('🔵 Role options for organization', selectedOrg, ':', roles);
     return roles;
   }, [watchOrganization, currentUser?.organization, currentUser?.role]);
   // Load users
@@ -246,10 +247,10 @@ const UserManagement: React.FC = () => {
         setUsers(parsedUsers);
         setTotalUsers(parseInt(response.data.pagination.total) || 0);
         
-        console.log('Loaded user accounts:', parsedUsers.length);
+        logger.debug('Loaded user accounts:', parsedUsers.length);
       }
     } catch (error) {
-      console.error('Failed to load users:', error);
+      logger.error('Failed to load users:', error);
       showSnackbar('Failed to load users', 'error');
     } finally {
       setLoading(false);
@@ -734,12 +735,12 @@ const UserManagement: React.FC = () => {
       ecta_license: '',
     });
     
-    console.log('🔵 Opening Create User Dialog. Current User:', {
+    logger.debug('🔵 Opening Create User Dialog. Current User:', {
       role: currentUser?.role,
       organization: currentUser?.organization,
       normalizedOrg: orgValue,
     });
-    console.log('🔵 Available organizations:', ADMIN_CONFIG.organizations);
+    logger.debug('🔵 Available organizations:', ADMIN_CONFIG.organizations);
     
     setCreateDialogOpen(true);
   };
@@ -756,7 +757,7 @@ const UserManagement: React.FC = () => {
 
   const handleResetPassword = async () => {
     if (!selectedUser) {
-      console.error('No user selected for password reset');
+      logger.error('No user selected for password reset');
       return;
     }
 
@@ -844,11 +845,11 @@ const UserManagement: React.FC = () => {
                   label="Role Filter"
                   onChange={(e) => {
                     const value = e.target.value;
-                    console.log('🔵 Role Filter onChange:', value);
-                    console.log('🔵 Event:', e);
-                    console.log('🔵 Current roleFilter before:', roleFilter);
+                    logger.debug('🔵 Role Filter onChange:', value);
+                    logger.debug('🔵 Event:', e);
+                    logger.debug('🔵 Current roleFilter before:', roleFilter);
                     setRoleFilter(value);
-                    console.log('🔵 Set roleFilter to:', value);
+                    logger.debug('🔵 Set roleFilter to:', value);
                   }}
                 >
                   <MenuItem value="all">All Roles</MenuItem>
@@ -1145,7 +1146,7 @@ const UserManagement: React.FC = () => {
                         label="Role"
                         onChange={(e) => {
                           const value = e.target.value;
-                          console.log('🟢 Role Select onChange triggered:', value);
+                          logger.debug('🟢 Role Select onChange triggered:', value);
                           field.onChange(value);
                         }}
                         MenuProps={{
@@ -1208,11 +1209,11 @@ const UserManagement: React.FC = () => {
                         disabled={currentUser?.role !== 'ADMIN'}
                         onChange={(e) => {
                           const value = e.target.value;
-                          console.log('🟢 Organization Select onChange triggered:', value);
+                          logger.debug('🟢 Organization Select onChange triggered:', value);
                           field.onChange(value);
                           // Reset role when organization changes
                           setValue('role', '', { shouldValidate: false });
-                          console.log('🔵 Role reset due to organization change');
+                          logger.debug('🔵 Role reset due to organization change');
                         }}
                       >
                         {currentUser?.role === 'ADMIN' ? (

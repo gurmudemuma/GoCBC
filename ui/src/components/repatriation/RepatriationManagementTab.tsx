@@ -44,6 +44,7 @@ import { PortalDataGrid } from '@/components/shared/portal';
 import { BlockchainStatusIcon, BlockchainTxChip } from '@/components/blockchain';
 import { useNotification } from '@/hooks/useNotification';
 import PendingClockIcon from '@/components/common/PendingClockIcon';
+import logger from '@/utils/logger';
 import RepatriationDetailsDialog from './RepatriationDetailsDialog';
 import RepatriationCompliancePanel from './RepatriationCompliancePanel';
 
@@ -186,7 +187,7 @@ const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ r
         showError('Error', result.error || 'Failed to fetch repatriations');
       }
     } catch (error: any) {
-      console.error('[REPATRIATION] Error fetching data:', error);
+      logger.error('[REPATRIATION] Error fetching data:', error);
       showError('Error', 'Failed to load repatriation data');
     } finally {
       setLoading(false);
@@ -278,7 +279,7 @@ const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ r
         showError('Error', result.error || 'Failed to verify repatriation');
       }
     } catch (error: any) {
-      console.error('[REPATRIATION] Error verifying:', error);
+      logger.error('[REPATRIATION] Error verifying:', error);
       showError('Error', 'Failed to verify repatriation');
     }
   };
@@ -315,7 +316,7 @@ const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ r
         showError('Error', result.error?.message || result.error || 'Failed to apply penalty');
       }
     } catch (error: any) {
-      console.error('[REPATRIATION] Error applying penalty:', error);
+      logger.error('[REPATRIATION] Error applying penalty:', error);
       showError('Error', 'Failed to apply penalty');
     } finally {
       setActionBusy(false);
@@ -352,7 +353,7 @@ const RepatriationManagementTab: React.FC<RepatriationManagementTabProps> = ({ r
         showError('Error', result.error?.message || result.error || 'Failed to decide waiver');
       }
     } catch (error: any) {
-      console.error('[REPATRIATION] Error deciding waiver:', error);
+      logger.error('[REPATRIATION] Error deciding waiver:', error);
       showError('Error', 'Failed to decide waiver');
     } finally {
       setActionBusy(false);

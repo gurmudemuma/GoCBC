@@ -38,6 +38,7 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/router';
 import api from '@/utils/api';
+import logger from '@/utils/logger';
 
 interface Application {
   id: number;
@@ -102,14 +103,14 @@ const ApplicationStatusPage: React.FC = () => {
           const full = await api.get(`/exporters/applications/${app.application_id}`);
           if (full.data?.success) app = full.data.data;
         } catch (fullErr) {
-          console.warn('Full application load failed, using status-check data:', fullErr);
+          logger.warn('Full application load failed, using status-check data:', fullErr);
         }
         setApplication(app);
       } else {
         setError('Application not found');
       }
     } catch (err: any) {
-      console.error('Error fetching application:', err);
+      logger.error('Error fetching application:', err);
       setError(err.response?.data?.error?.message || 'Failed to load application status');
     } finally {
       setLoading(false);

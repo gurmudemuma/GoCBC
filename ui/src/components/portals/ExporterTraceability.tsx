@@ -37,6 +37,7 @@ import {
   Verified as VerifiedIcon,
 } from '@mui/icons-material';
 import api from '@/utils/api';
+import logger from '@/utils/logger';
 
 interface TraceabilityStage {
   stage: string;
@@ -104,7 +105,7 @@ const ExporterTraceability: React.FC<ExporterTraceabilityProps> = ({ exporterId 
         setError('Failed to load traceability data');
       }
     } catch (err: any) {
-      console.error('Error fetching traceability:', err);
+      logger.error('Error fetching traceability:', err);
       setError(err.response?.data?.error || 'Failed to load traceability data');
     } finally {
       setLoading(false);

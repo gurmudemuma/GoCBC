@@ -59,6 +59,7 @@ import {
   Category,
 } from '@mui/icons-material';
 import api from '@/utils/api';
+import logger from '@/utils/logger';
 
 interface AuditLog {
   id: number;
@@ -167,7 +168,7 @@ const SystemTraceability: React.FC<SystemTraceabilityProps> = ({
         setError('Failed to load activity trail');
       }
     } catch (err: any) {
-      console.error('Error fetching activities:', err);
+      logger.error('Error fetching activities:', err);
       setError(err.response?.data?.error || 'Failed to load activity trail');
     } finally {
       setLoading(false);
