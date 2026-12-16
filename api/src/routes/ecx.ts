@@ -64,21 +64,73 @@ router.get('/', authMiddleware, async (req: Request, res: Response) => {
 });
 
 // GET /api/v1/ecx/warehouse — alias for /lots
-router.get('/warehouse', authMiddleware, async (req: Request, res: Response) => {
+async function getLotsFromSources(): Promise<{ data: any[]; source: 'blockchain' | 'database' }> {
+  let blockchainData: any[] | undefined;
   try {
     const result = await fabricService.queryChaincode('QueryAllECXLots', []);
     if (result.success) {
-      const data = Array.isArray(result.data) ? result.data : (result.data ? [result.data] : []);
-      res.json({ success: true, data, timestamp: new Date().toISOString() });
+      blockchainData = Array.isArray(result.data) ? result.data : (result.data ? [result.data] : []);
+      if (blockchainData.length > 0) {
+        return { data: blockchainData, source: 'blockchain' };
+      }
+      logger.info('[ECX] QueryAllECXLots returned 0 lots, falling back to PostgreSQL mirror');
     } else {
       logger.warn('QueryAllECXLots not available yet:', result.error);
-      res.json({ success: true, data: [], message: 'ECX chaincode functions pending deployment', timestamp: new Date().toISOString() });
     }
   } catch (err: any) {
-    logger.warn('ECX warehouse query failed:', err.message);
-    res.json({ success: true, data: [], message: err.message, timestamp: new Date().toISOString() });
+    logger.warn('ECX lot chaincode query failed:', err.message);
   }
-});
+
+  try {
+    return { data: await getLotsFromPG(), source: 'database' };
+  } catch (err: any) {
+    if (blockchainData) {
+      logger.warn('[ECX] PostgreSQL fallback failed; returning the successful empty Fabric result:', err.message);
+      return { data: blockchainData, source: 'blockchain' };
+    }
+    logger.error('[ECX] Both Fabric and PostgreSQL lot queries failed:', err.message);
+    throw new Error('ECX lot data is unavailable from both Fabric and PostgreSQL');
+  }
+}
+
+async function respondWithLots(req: Request, res: Response): Promise<void> {
+  const user = (req as any).user || {};
+  const isExporter = String(user.role || '').toUpperCase() === 'EXPORTER';
+  const exporterId = String(user.exporterId || '').trim();
+  if (isExporter && !exporterId) {
+    res.status(401).json({
+      success: false,
+      error: { code: 'UNAUTHORIZED', message: 'Exporter ID not found in token' },
+      timestamp: new Date().toISOString(),
+    });
+    return;
+  }
+
+  try {
+    const result = await getLotsFromSources();
+    const data = isExporter
+      ? result.data.filter((lot) =>
+        String(lot.exporterId || lot.ExporterID || lot.exporter_id || '').trim().toLowerCase() === exporterId.toLowerCase()
+      )
+      : result.data;
+    res.json({
+      success: true,
+      data,
+      count: data.length,
+      source: result.source,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err: any) {
+    logger.error('[ECX] Lot query failed:', err.message);
+    res.status(503).json({
+      success: false,
+      error: { code: 'ECX_SOURCES_UNAVAILABLE', message: err.message },
+      timestamp: new Date().toISOString(),
+    });
+  }
+}
+
+router.get('/warehouse', authMiddleware, respondWithLots);
 
 // GET /api/v1/ecx/market — market prices
 router.get('/market', authMiddleware, async (req: Request, res: Response) => {
@@ -249,47 +301,7 @@ async function getLotsFromPG(): Promise<any[]> {
   }));
 }
 
-router.get('/lots', authMiddleware, async (req: Request, res: Response) => {
-  const user = (req as any).user || {};
-  const isExporter = String(user.role || '').toUpperCase() === 'EXPORTER';
-  const exporterId = String(user.exporterId || '').trim();
-  if (isExporter && !exporterId) {
-    return res.status(401).json({
-      success: false,
-      error: { code: 'UNAUTHORIZED', message: 'Exporter ID not found in token' },
-      timestamp: new Date().toISOString(),
-    });
-  }
-  const scopeLotsToExporter = (lots: any[]) => isExporter
-    ? lots.filter((lot) => String(lot.exporterId || lot.ExporterID || lot.exporter_id || '').trim().toLowerCase() === exporterId.toLowerCase())
-    : lots;
-
-  try {
-    const result = await fabricService.queryChaincode('QueryAllECXLots', []);
-    if (result.success) {
-      const data = Array.isArray(result.data) ? result.data : (result.data ? [result.data] : []);
-      if (data.length > 0) {
-        const scopedData = scopeLotsToExporter(data);
-        return res.json({ success: true, data: scopedData, count: scopedData.length, source: 'blockchain', timestamp: new Date().toISOString() });
-      }
-      // Chain returned no lots — fall through to the PG mirror below.
-      logger.info('[ECX] QueryAllECXLots returned 0 lots, falling back to PostgreSQL mirror');
-    } else {
-      // ECX functions not yet deployed — fall through to the PG mirror.
-      logger.warn('QueryAllECXLots not available yet:', result.error);
-    }
-  } catch (err: any) {
-    logger.warn('ECX lots query failed (functions may not be deployed yet):', err.message);
-  }
-  try {
-    const pgLots = await getLotsFromPG();
-    const scopedLots = scopeLotsToExporter(pgLots);
-    return res.json({ success: true, data: scopedLots, count: scopedLots.length, source: 'database', timestamp: new Date().toISOString() });
-  } catch (pgErr: any) {
-    logger.warn('ECX lots PostgreSQL fallback failed:', pgErr.message);
-    return res.json({ success: true, data: [], message: 'ECX chaincode functions pending deployment', timestamp: new Date().toISOString() });
-  }
-});
+router.get('/lots', authMiddleware, respondWithLots);
 
 // GET /api/v1/ecx/lot-intake-requests — contracts whose LC reached
 // FOREX_ALLOCATED and should now enter ECX lot intake workflow.

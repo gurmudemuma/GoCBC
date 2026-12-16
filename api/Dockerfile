@@ -1,9 +1,9 @@
 # Ethiopian Coffee Export Consortium Blockchain System (CECBS)
 # API Gateway Dockerfile
 
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 
-# Install build dependencies for native modules (bcrypt, etc.)
+# Install build dependencies for any native packages in the dependency tree.
 RUN apk add --no-cache \
     python3 \
     make \
@@ -20,15 +20,8 @@ WORKDIR /app
 COPY package*.json ./
 COPY tsconfig.json ./
 
-# Configure npm and install dependencies with aggressive retry logic
-# Use npm install instead of npm ci to be more tolerant of network issues
-RUN npm config set fetch-retry-mintimeout 20000 && \
-    npm config set fetch-retry-maxtimeout 120000 && \
-    npm config set fetch-timeout 300000 && \
-    npm config set maxsockets 1 && \
-    npm config set registry https://registry.npmjs.org/ && \
-    npm install --no-audit --no-fund --prefer-offline --no-optional 2>&1 | tee /tmp/npm-install.log || \
-    (echo "Retrying npm install..." && sleep 5 && npm install --no-audit --no-fund --prefer-offline --no-optional)
+# Use the lockfile so production images install the reviewed dependency graph.
+RUN npm ci --no-audit --no-fund
 
 # Copy source code
 COPY src ./src
@@ -38,14 +31,15 @@ COPY scripts ./scripts
 RUN npm run build
 
 # Prune dev dependencies
-RUN npm prune --omit=dev --no-audit --no-fund 2>/dev/null || echo "Prune completed with warnings"
+RUN npm prune --omit=dev --no-audit --no-fund
 
 # Production stage
-FROM node:20-alpine
+FROM node:24-alpine AS runtime
 
-# Install dumb-init for proper signal handling
-# Note: dumb-init may not be available in Alpine 3.21, use tini as alternative
-RUN apk add --no-cache tini || apk add --no-cache dumb-init
+ENV NODE_ENV=production
+
+# Install tini for proper signal handling.
+RUN apk add --no-cache tini
 
 # Set working directory
 WORKDIR /app

@@ -1,4 +1,6 @@
 /** @type {import('next').NextConfig} */
+const path = require('path');
+
 const configuredApiUrl = process.env.INTERNAL_API_URL
   || process.env.CECBS_API_URL
   || process.env.NEXT_PUBLIC_API_URL
@@ -14,16 +16,13 @@ const nextConfig = {
   experimental: {
     cpus: 1,
   },
+  turbopack: {
+    root: path.resolve(__dirname),
+  },
   reactStrictMode: false,
-  swcMinify: true,
   // No typescript.ignoreBuildErrors: tsc --noEmit is clean (0 errors as of
   // the W1 UI-fixes round), so the build must fail honestly on type errors
   // instead of shipping them silently.
-  eslint: {
-    // Warning: This allows production builds to successfully complete even if
-    // your project has ESLint errors.
-    ignoreDuringBuilds: true,
-  },
   async rewrites() {
     return [
       {

@@ -394,68 +394,29 @@ export class PostDeliveryWorkflowService {
 
       let payment = null as any;
       let resolvedPaymentID = paymentID;
-      const candidatePaymentIds = new Set<string>([paymentID]);
+      const byContract = await this.fabricService.getPaymentsByContract(shipmentContractID);
+      if (!byContract.success) {
+        logger.warn(`Post-delivery contract payment lookup failed for ${shipmentContractID}: ${byContract.error || 'unknown query error'}`);
+        return;
+      }
 
-      // Include mirrored IDs from Postgres in case this shipment uses a
-      // legacy non-canonical payment key that still points to the same
-      // ledger settlement record.
-      try {
-        const mirroredRows = await this.db.query(
-          `SELECT payment_id
-             FROM payments
-            WHERE shipment_id = $1
-               OR contract_id = $2
-            ORDER BY created_at DESC
-            LIMIT 20`,
-          [canonicalShipmentID, shipmentContractID]
+      const rows = Array.isArray(byContract.data) ? byContract.data : [];
+      const usable = rows.filter((row: any) => {
+        const pid = String(row?.paymentId || row?.PaymentID || '').trim();
+        return pid !== '' && isStrictMatch(row, pid);
+      });
+      if (usable.length > 0) {
+        // Prefer an explicit shipment link over a legacy canonical-key match.
+        const exact = usable.find((row: any) =>
+          String(row?.shipmentId || row?.ShipmentID || '').trim().toUpperCase() === canonicalShipmentID.toUpperCase()
         );
-        for (const row of mirroredRows.rows || []) {
-          const id = String(row?.payment_id || '').trim();
-          if (id) candidatePaymentIds.add(id);
-        }
-      } catch (mirrorLookupErr: any) {
-        logger.warn(`Post-delivery payment mirror lookup failed for ${canonicalShipmentID}: ${mirrorLookupErr?.message || mirrorLookupErr}`);
-      }
-
-      for (const candidateId of candidatePaymentIds) {
-        const read = await this.fabricService.queryChaincode('ReadPayment', [candidateId]);
-        if (read.success && read.data) {
-          const row = read.data as any;
-          if (isStrictMatch(row, candidateId)) {
-            payment = row;
-            resolvedPaymentID = candidateId;
-            break;
-          }
-        }
-      }
-
-      // Fallback to contract-level ledger query to recover non-canonical
-      // payment IDs that are still linked to this shipment workflow.
-      if (!payment) {
-        try {
-          const byContract = await this.fabricService.getPaymentsByContract(shipmentContractID);
-          const rows = Array.isArray(byContract?.data) ? byContract.data : [];
-          const usable = rows.filter((row: any) => {
-            const pid = String(row?.paymentId || row?.PaymentID || '').trim();
-            if (!pid) return false;
-            return isStrictMatch(row, pid);
-          });
-          if (usable.length > 0) {
-            // Prefer explicit shipment link over inferred ones.
-            const exact = usable.find((row: any) =>
-              String(row?.shipmentId || row?.ShipmentID || '').trim().toUpperCase() === canonicalShipmentID.toUpperCase()
-            );
-            const chosen = exact || usable[0];
-            payment = chosen;
-            resolvedPaymentID = String(chosen?.paymentId || chosen?.PaymentID || paymentID).trim() || paymentID;
-          }
-        } catch (contractLookupErr: any) {
-          logger.warn(`Post-delivery contract payment lookup failed for ${shipmentContractID}: ${contractLookupErr?.message || contractLookupErr}`);
-        }
+        const chosen = exact || usable[0];
+        payment = chosen;
+        resolvedPaymentID = String(chosen?.paymentId || chosen?.PaymentID || paymentID).trim() || paymentID;
       }
 
       if (!payment) {
-        logger.warn(`Post-delivery ledger reconciliation could not resolve a strict payment match for shipment ${canonicalShipmentID} (expected ${paymentID})`);
+        logger.debug(`Post-delivery ledger has no matching payment yet for shipment ${canonicalShipmentID}`);
         return;
       }
 

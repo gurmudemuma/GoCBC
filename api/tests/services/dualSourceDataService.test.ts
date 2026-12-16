@@ -1,3 +1,9 @@
+jest.mock('../../src/services/databaseService', () => ({
+  DatabaseService: {
+    getInstance: jest.fn(() => ({ all: jest.fn() })),
+  },
+}));
+
 import { DualSourceDataService } from '../../src/services/dualSourceDataService';
 
 describe('DualSourceDataService ledger authority', () => {

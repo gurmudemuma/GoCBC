@@ -1018,6 +1018,37 @@ upload_lc_approval_documents() {
 }
 upload_lc_approval_documents
 
+wait_for_lc_issuance_ready() {
+  local lc_id="$1"
+  local token="$2"
+  local checklist=""
+  local attempt=0
+
+  print_step "Waiting for ECTA document signatures before LC $lc_id issuance..."
+  while [ "$attempt" -lt 30 ]; do
+    checklist=$(curl -sS -H "Authorization: Bearer $token" \
+      "$API_BASE/banking/lc/$lc_id/document-checklist?stage=ISSUANCE" || true)
+    if echo "$checklist" | jq -e '.success == true and .data.validation.canIssue == true' > /dev/null 2>&1; then
+      print_success "LC $lc_id is ready for issuance"
+      return 0
+    fi
+
+    attempt=$((attempt + 1))
+    if [ $((attempt % 5)) -eq 0 ]; then
+      local pending
+      pending=$(echo "$checklist" | jq -r \
+        '(.data.validation.reason // "") as $reason | if $reason != "" then $reason else ((.data.validation.missingRequirements // []) | join("; ")) end' \
+        2>/dev/null || true)
+      echo "  Still waiting ($attempt/30): ${pending:-LC readiness not yet confirmed}"
+    fi
+    sleep 2
+  done
+
+  print_error "LC $lc_id did not become ready for issuance within 60 seconds"
+  echo "$checklist" | jq '.' 2>/dev/null || echo "$checklist"
+  return 1
+}
+
 # ============================================================================
 # STAGE 4: LC LIFECYCLE WITH AMENDMENTS & DISCREPANCIES
 # ============================================================================
@@ -1048,6 +1079,7 @@ else
 fi
 
 print_step "3. Issuing LC (auto-creates FOREX_${LC_NUMBER}_REQUEST)..."
+wait_for_lc_issuance_ready "$LC_NUMBER" "$BANK_TOKEN" || exit 1
 LC_ISSUANCE=$(curl -s -X POST "$API_BASE/banking/lc/$LC_NUMBER/issue" \
   -H "Authorization: Bearer $BANK_TOKEN" \
   -H "Content-Type: application/json" \
@@ -1121,6 +1153,7 @@ if [ "$LC2_STATUS" = "REQUESTED" ]; then
     LC2_APPROVE=$(curl -s -X POST "$API_BASE/banking/lc/$LC_AMEND_TARGET/approve" \
       -H "Authorization: Bearer $BANK_CHECKER_TOKEN" -H "Content-Type: application/json" -d '{"comments":"Secondary LC for amendment test"}')
     require_api_success "Secondary LC approved" "$LC2_APPROVE"
+    wait_for_lc_issuance_ready "$LC_AMEND_TARGET" "$BANK_TOKEN" || exit 1
     LC2_ISSUE=$(curl -s -X POST "$API_BASE/banking/lc/$LC_AMEND_TARGET/issue" \
       -H "Authorization: Bearer $BANK_TOKEN" -H "Content-Type: application/json" \
       -d '{"issuanceDate":"2026-11-04","terms":"E2E secondary LC — no forex allocation on this LC"}')

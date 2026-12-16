@@ -481,15 +481,14 @@ const BanksPortal: React.FC = () => {
     ).trim().toUpperCase();
     return { payingBank, payingBankBIC, receivingBank, receivingBankBIC };
   };
-  // Standby LC issuance (Issue 6, 2026-11-14): POST /banking/lc/standby/issue
-  // was API-only. The form lives on the Payment Methods tab (the All LCs
-  // tab, tab 10, was removed in the 2026-11-18 merge); the chaincode
-  // (IssueStandbyLC) only accepts an APPROVED or COMPLETED contract, so the
-  // contract picker offers the already-loaded APPROVED contracts.
+  // Standby LC workflow: maker request, checker approval, then approver issue.
   const [standbyDialogOpen, setStandbyDialogOpen] = useState(false);
   const [issuingStandby, setIssuingStandby] = useState(false);
   const [standbyError, setStandbyError] = useState('');
-  const [standbyResult, setStandbyResult] = useState<{ standbyLCId: string; standbyLCNumber: string; txId: string } | null>(null);
+  const [standbyResult, setStandbyResult] = useState<{ standbyLCId: string; standbyLCNumber: string; status: string; txId: string } | null>(null);
+  const [standbyQueue, setStandbyQueue] = useState<any[]>([]);
+  const [standbyQueueLoading, setStandbyQueueLoading] = useState(false);
+  const [standbyActionId, setStandbyActionId] = useState('');
   const [standbyForm, setStandbyForm] = useState({
     standbyLCNumber: '',
     contractId: '',
@@ -770,6 +769,8 @@ const BanksPortal: React.FC = () => {
   // Get current user role from auth context (already imported at top)
   const userRole = user?.role || '';
   const normalizedUserRole = normalizeRole(userRole);
+  const canReviewStandbyLC = ['BANK_CHECKER', 'BANK_ADMIN', 'BANK_APPROVER', 'ADMIN'].includes(String(userRole).toUpperCase());
+  const canRequestStandbyLC = ['BANK_MAKER', 'ADMIN'].includes(String(userRole).toUpperCase());
 
   // NEW: Hierarchical Tab Structure with Parent/Child Navigation
   const getHierarchicalTabStructure = () => {
@@ -793,7 +794,7 @@ const BanksPortal: React.FC = () => {
             id: 'payment-methods', 
             label: 'Payment Methods', 
             icon: React.createElement(Payment),
-            roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN', 'BANK_MAKER'], // Maker initiates LCs
+            roles: ['BANKS', 'BANK_APPROVER', 'BANK_ADMIN', 'ADMIN', 'BANK_MAKER', 'BANK_CHECKER'], // Makers initiate; checkers review standby LCs
             tabIndex: 0
           },
           { 
@@ -2088,15 +2089,50 @@ const BanksPortal: React.FC = () => {
     }
   };
 
-  // Issue Standby LC — POST /banking/lc/standby/issue (BANKS). Verified
-  // live 2026-11-14: 201 with a real ledger txId (SBLC-1794647078469,
-  // tx 6d946161…). The chaincode writes the ledger document FIRST and
-  // the API mirrors it to Postgres only after the chain write succeeds,
-  // so a failure here leaves no orphan row. Required fields are exactly
-  // the route's validators (banking.ts): standbyLCNumber, contractId,
-  // amount, currency, expiryDate, type (PERFORMANCE / ADVANCE_PAYMENT /
-  // BID_BOND / FINANCIAL), purpose, beneficiary, applicant; terms,
-  // issuingBank and advisingBank are optional.
+  const loadPendingStandbyLCs = async () => {
+    setStandbyQueueLoading(true);
+    try {
+      const response = await apiFetch('/banking/lc/standby/pending');
+      const result = await response.json();
+      if (!response.ok || !result.success || !Array.isArray(result.data)) {
+        throw new globalThis.Error(result.error?.message || 'Could not load standby LC approval queue');
+      }
+      setStandbyQueue(result.data);
+    } catch (error: any) {
+      showError('Standby LC Queue Unavailable', error.message || 'Could not load the ledger approval queue');
+    } finally {
+      setStandbyQueueLoading(false);
+    }
+  };
+
+  const handleStandbyLCAction = async (standbyLCId: string, action: 'approve' | 'issue') => {
+    setStandbyActionId(standbyLCId);
+    try {
+      const response = await apiFetch(`/banking/lc/standby/${encodeURIComponent(standbyLCId)}/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new globalThis.Error(result.error?.message || `Standby LC ${action} failed`);
+      }
+      showSuccess(
+        action === 'approve' ? 'Standby LC Approved' : 'Standby LC Issued',
+        `${standbyLCId} ${action === 'approve' ? 'approved' : 'issued'} successfully`,
+        undefined,
+        extractTxId(result),
+      );
+      await loadPendingStandbyLCs();
+      loadBankingData();
+    } catch (error: any) {
+      showError('Standby LC Action Failed', error.message || `Could not ${action} standby LC`);
+    } finally {
+      setStandbyActionId('');
+    }
+  };
+
+  // The maker submits a request; it is not issued until separate checker
+  // approval and approver issuance transactions complete on the ledger.
   const handleIssueStandbyLC = async () => {
     const token = localStorage.getItem('authToken');
     if (!token && !user) {
@@ -2107,7 +2143,7 @@ const BanksPortal: React.FC = () => {
     setIssuingStandby(true);
     setStandbyError('');
     try {
-      const response = await apiFetch('/banking/lc/standby/issue', {
+      const response = await apiFetch('/banking/lc/standby/request', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -2131,29 +2167,30 @@ const BanksPortal: React.FC = () => {
 
       const result = await response.json();
 
-      if (result.success) {
+      if (response.ok && result.success) {
         const txId = extractTxId(result);
         setStandbyResult({
           standbyLCId: result.data?.standbyLCId || '',
           standbyLCNumber: standbyForm.standbyLCNumber.trim(),
+          status: result.data?.status || 'REQUESTED',
           txId: txId || '',
         });
         showSuccess(
-          'Standby Letter of Credit Issued',
-          `Standby LC ${standbyForm.standbyLCNumber.trim()} issued successfully`,
-          'The standby LC is now ISSUED on the ledger.',
+          'Standby LC Request Submitted',
+          `Standby LC ${standbyForm.standbyLCNumber.trim()} is awaiting checker approval`,
+          'It cannot be issued until a different checker approves it and an approver finalizes issuance.',
           txId,
         );
         loadBankingData();
       } else {
         const errorMsg = result.error?.message || 'Unknown error';
         setStandbyError(errorMsg);
-        showError('Standby LC Issue Failed', errorMsg, 'Please try again or contact support');
+        showError('Standby LC Request Failed', errorMsg, 'Please try again or contact support');
       }
     } catch (error: any) {
-      console.error('Error issuing standby LC:', error);
+      console.error('Error requesting standby LC:', error);
       setStandbyError(error.message);
-      showError('Network Error', 'Failed to issue standby LC', error.message);
+      showError('Network Error', 'Failed to request standby LC', error.message);
     } finally {
       setIssuingStandby(false);
     }
@@ -4858,7 +4895,7 @@ const BanksPortal: React.FC = () => {
                   return lc && lc.status === 'REQUESTED';
                 }).length : 0})
               </PrimaryButton>
-              <PrimaryButton 
+              {(canRequestStandbyLC || canReviewStandbyLC) && <PrimaryButton
                 brand="BANKS"
                 onClick={() => {
                   // Reset standby form and open dialog
@@ -4877,10 +4914,11 @@ const BanksPortal: React.FC = () => {
                     advisingBank: '',
                   });
                   setStandbyDialogOpen(true);
+                  if (canReviewStandbyLC) void loadPendingStandbyLCs();
                 }}
               >
-                Issue Standby LC
-              </PrimaryButton>
+                {canRequestStandbyLC ? 'Request Standby LC' : 'Review Standby LC Queue'}
+              </PrimaryButton>}
             </Box>
           )}
 
@@ -6288,33 +6326,30 @@ const BanksPortal: React.FC = () => {
         
       </PortalDialog>
 
-      {/* Issue Standby LC Dialog — Issue 6 (2026-11-14): standby-LC issuance
-          was API-only (POST /banking/lc/standby/issue). Fields are exactly
-          the route's validators; the contract must be APPROVED or COMPLETED
-          on the ledger (chaincode IssueStandbyLC enforces it). */}
-      <PortalDialog brand="BANKS" open={standbyDialogOpen} onClose={() => setStandbyDialogOpen(false)} maxWidth="md" title="Issue Standby Letter of Credit" actions={<>
+      {/* Standby LC maker/checker/approver workflow. */}
+      <PortalDialog brand="BANKS" open={standbyDialogOpen} onClose={() => setStandbyDialogOpen(false)} maxWidth="md" title="Standby Letter of Credit" actions={<>
         <GhostButton brand="BANKS" onClick={() => setStandbyDialogOpen(false)}>Cancel</GhostButton>
-        <PrimaryButton brand="BANKS"
+        {canRequestStandbyLC && <PrimaryButton brand="BANKS"
           variant="contained"
           onClick={handleIssueStandbyLC}
           loading={issuingStandby}
-          loadingLabel="Issuing…"
+          loadingLabel="Submitting…"
           ledgerWrite
           disabled={issuingStandby || !standbyForm.standbyLCNumber.trim() || !standbyForm.contractId || !(Number(standbyForm.amount) > 0) || !standbyForm.currency.trim() || !standbyForm.expiryDate || !standbyForm.type || !standbyForm.purpose.trim() || !standbyForm.beneficiary.trim() || !standbyForm.applicant.trim()}
         >
-          Issue Standby LC
-        </PrimaryButton>
+          Submit Request
+        </PrimaryButton>}
       </>}>
         <Box sx={{ pt: 2 }}>
           <Alert severity="info" sx={{ mb: 3 }}>
             <Typography variant="body2">
-              <strong>Standby LC (UCP 600 / ISP98):</strong> a bank guarantee — performance, advance payment, bid bond or financial — issued against an ECTA-approved contract. The guarantee is written to the ledger first; the issue is confirmed only when the ledger transaction succeeds.
+              <strong>Standby LC (UCP 600 / ISP98):</strong> a maker submits the guarantee request; a distinct checker approves it; then a distinct approver issues it on the ledger.
             </Typography>
           </Alert>
           {standbyResult && (
             <Alert severity="success" sx={{ mb: 3 }}>
               <Typography variant="body2">
-                <strong>Issued:</strong> {standbyResult.standbyLCNumber} ({standbyResult.standbyLCId}) — status ISSUED.
+                <strong>Request submitted:</strong> {standbyResult.standbyLCNumber} ({standbyResult.standbyLCId}) — status {standbyResult.status}.
               </Typography>
               <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
                 <strong>Ledger txId:</strong> {standbyResult.txId}
@@ -6324,11 +6359,45 @@ const BanksPortal: React.FC = () => {
           {standbyError && (
             <Alert severity="error" sx={{ mb: 3 }}>
               <Typography variant="body2">
-                <strong>Issue failed:</strong> {standbyError}
+                <strong>Request failed:</strong> {standbyError}
               </Typography>
             </Alert>
           )}
-          <Grid container spacing={2}>
+          {canReviewStandbyLC && (
+            <Box sx={{ mb: 3 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+                <Typography variant="h6">Approval queue</Typography>
+                <GhostButton brand="BANKS" onClick={() => void loadPendingStandbyLCs()} disabled={standbyQueueLoading}>
+                  Refresh
+                </GhostButton>
+              </Box>
+              {standbyQueueLoading ? <CircularProgress size={22} /> : standbyQueue.length === 0 ? (
+                <Alert severity="info">No standby LC requests are awaiting approval or issuance.</Alert>
+              ) : standbyQueue.map((item: any) => {
+                const standbyLCId = item.standbyLcId || item.standbyLCId || item.StandbyLCID || '';
+                const status = String(item.status || item.Status || '').toUpperCase();
+                return (
+                  <Box key={standbyLCId} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, p: 1.5, mb: 1, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
+                    <Box>
+                      <Typography variant="body2"><strong>{item.standbyLcNumber || item.standbyLCNumber || standbyLCId}</strong> — {status}</Typography>
+                      <Typography variant="caption">{item.contractId || item.ContractID} · {item.amount} {item.currency}</Typography>
+                    </Box>
+                    {status === 'REQUESTED' && ['BANK_CHECKER', 'BANK_ADMIN', 'ADMIN'].includes(String(userRole).toUpperCase()) && (
+                      <PrimaryButton brand="BANKS" onClick={() => void handleStandbyLCAction(standbyLCId, 'approve')} loading={standbyActionId === standbyLCId} loadingLabel="Approving…" ledgerWrite>
+                        Approve
+                      </PrimaryButton>
+                    )}
+                    {status === 'APPROVED' && ['BANK_APPROVER', 'ADMIN'].includes(String(userRole).toUpperCase()) && (
+                      <PrimaryButton brand="BANKS" onClick={() => void handleStandbyLCAction(standbyLCId, 'issue')} loading={standbyActionId === standbyLCId} loadingLabel="Issuing…" ledgerWrite>
+                        Issue
+                      </PrimaryButton>
+                    )}
+                  </Box>
+                );
+              })}
+            </Box>
+          )}
+          {canRequestStandbyLC && <Grid container spacing={2}>
             <Grid item xs={12} md={6}>
               <PortalField
                 label="Standby LC Number *"
@@ -6482,7 +6551,7 @@ const BanksPortal: React.FC = () => {
                 helperText="Optional — defaults to the contract's exporter bank."
               />
             </Grid>
-          </Grid>
+          </Grid>}
         </Box>
       </PortalDialog>
 
@@ -6492,8 +6561,8 @@ const BanksPortal: React.FC = () => {
             <CircularProgress size={20} sx={{ ml: 2, verticalAlign: 'middle' }} />
           )}</>} icon={<Description />} actions={<>
           <GhostButton brand="BANKS" onClick={handleCloseDialog}>Close</GhostButton>
-          {/* REQUESTED status: Show Approve and Reject buttons */}
-          {selectedLC && selectedLC.status === 'REQUESTED' && (
+          {/* New LCs and amendments both require checker approval. */}
+          {selectedLC && ['REQUESTED', 'AMENDED'].includes(String(selectedLC.status || '').toUpperCase()) && (
             <>
               <PrimaryButton brand="BANKS"
                 startIcon={<CheckCircle />}
@@ -6501,8 +6570,9 @@ const BanksPortal: React.FC = () => {
                 ledgerWrite
                 onClick={() => handleApproveLC(selectedLC.lcId, selectedLC.exporterId)}
               >
-                Approve LC
+                {String(selectedLC.status || '').toUpperCase() === 'AMENDED' ? 'Approve Amendment' : 'Approve LC'}
               </PrimaryButton>
+              {String(selectedLC.status || '').toUpperCase() === 'REQUESTED' && (
               <DangerButton brand="BANKS"
                 startIcon={<Cancel />}
                 loadingLabel="Rejecting…"
@@ -6511,6 +6581,7 @@ const BanksPortal: React.FC = () => {
               >
                 Reject LC
               </DangerButton>
+              )}
             </>
           )}
           {/* APPROVED status: Show Issue button */}
@@ -7044,7 +7115,7 @@ const BanksPortal: React.FC = () => {
                 )}
 
                 {/* Exporter Historical Trend - Show before approval */}
-                {selectedLC.status === 'REQUESTED' && selectedLC.exporterId && (
+                {['REQUESTED', 'AMENDED'].includes(String(selectedLC.status || '').toUpperCase()) && selectedLC.exporterId && (
                   <Grid item xs={12}>
                     <Divider sx={{ my: 2 }} />
                     <ExporterHistoricalTrend

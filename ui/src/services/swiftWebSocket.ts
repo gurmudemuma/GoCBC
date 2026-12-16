@@ -1,6 +1,8 @@
 // WebSocket Service for Real-time SWIFT Message Updates
 // Provides real-time notifications when SWIFT messages are created, updated, or settled
 
+import { API_BASE_URL } from '@/config/api.config';
+
 type SWIFTEventType = 
   | 'MESSAGE_CREATED'
   | 'MESSAGE_SENT'
@@ -42,11 +44,10 @@ class SWIFTWebSocketService {
       return;
     }
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    
-    // Use environment variable if available, otherwise construct from hostname
-    const wsUrl = process.env.NEXT_PUBLIC_SWIFT_WS_URL || 
-                  `${protocol}//${window.location.hostname}:${process.env.NEXT_PUBLIC_SWIFT_WS_PORT || '3001'}/ws/swift`;
+    const apiUrl = new URL(API_BASE_URL, window.location.origin);
+    const protocol = apiUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = process.env.NEXT_PUBLIC_SWIFT_WS_URL ||
+      `${protocol}//${apiUrl.host}/ws/swift`;
 
     try {
       this.ws = new WebSocket(wsUrl);

@@ -14,9 +14,9 @@ This page describes **implemented** end-to-end paths validated by `test/e2e/COMP
 ## 2. Sales contract and LC birth
 
 1. **Register contract** — `POST /contracts` (exporter or ECTA).
-2. **ECTA approve** — `POST /contracts/:id/approve` creates on-ledger **LC handoff** `LC-<contractId>`.
+2. **ECTA approve** — `POST /contracts/:id/approve` commits approval and creates on-ledger **LC handoff** `LC-<contractId>`. Approval retries reconcile the PostgreSQL projection and retry signing documents added after the initial approval.
 3. **Contract correction** — ECTA `POST /contracts/:id/reject` with structured feedback; exporter submits **new** contract with `supersedesContractID`.
-4. **LC documents** — Upload UCP set to `entityType=CONTRACT` before bank LC approve.
+4. **LC documents** — Upload the UCP set to `entityType=CONTRACT` before bank LC approval. LC issuance remains blocked until every active required contract document has ECTA detached-signature evidence and a committed Fabric signature transaction.
 
 ## 3. Banking and forex
 

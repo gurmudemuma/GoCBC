@@ -80,6 +80,7 @@ export function validateEnvironment(): EnvironmentConfig {
   const jwtExpiry = getJwtExpiry();
 
   const isProduction = nodeEnv === 'production' || deploymentProfile === 'production';
+  const requiresProductionTopology = isProduction || deploymentProfile === 'dev-mirror';
   const strictWorkflowMode = isStrictWorkflowMode();
   const localSimulationsRequested = process.env.CECBS_LOCAL_TEST_SIMULATIONS_ENABLED === 'true';
   const localTestSimulationsEnabled = isLocalTestSimulationMode();
@@ -96,7 +97,7 @@ export function validateEnvironment(): EnvironmentConfig {
   const minConsentersRaw = process.env.FABRIC_MIN_ORDERER_CONSENTERS;
   const fabricMinOrdererConsenters = minConsentersRaw
     ? parseInt(minConsentersRaw, 10)
-    : isProduction ? 3 : 1;
+    : requiresProductionTopology ? 3 : 1;
   if (!Number.isInteger(fabricMinOrdererConsenters) || fabricMinOrdererConsenters < 1) {
     throw new Error(
       'FABRIC_MIN_ORDERER_CONSENTERS must be a positive integer.'
@@ -107,8 +108,16 @@ export function validateEnvironment(): EnvironmentConfig {
       'Production requires FABRIC_MIN_ORDERER_CONSENTERS to be at least 3.'
     );
   }
+  if (deploymentProfile === 'dev-mirror' && fabricMinOrdererConsenters < 3) {
+    throw new Error(
+      'dev-mirror requires FABRIC_MIN_ORDERER_CONSENTERS to be at least 3.'
+    );
+  }
   if (isProduction && process.env.FABRIC_REQUIRE_USER_IDENTITIES !== 'true') {
     throw new Error('FABRIC_REQUIRE_USER_IDENTITIES=true is mandatory in production.');
+  }
+  if (deploymentProfile === 'dev-mirror' && process.env.FABRIC_REQUIRE_USER_IDENTITIES !== 'true') {
+    throw new Error('dev-mirror requires FABRIC_REQUIRE_USER_IDENTITIES=true.');
   }
   if (isProduction && process.env.FABRIC_DEV_LOCAL_MSP_IDENTITIES === 'true') {
     throw new Error('FABRIC_DEV_LOCAL_MSP_IDENTITIES must not be enabled in production.');
@@ -165,6 +174,36 @@ export function validateEnvironment(): EnvironmentConfig {
     }
     if (['localhost', '127.0.0.1', '::1', '[::1]'].includes(databaseHost)) {
       throw new Error('Production DATABASE_URL must not point to localhost.');
+    }
+    const database = new URL(databaseUrl);
+    if (!database.username || !database.password) {
+      throw new Error('Production DATABASE_URL must include a database username and password.');
+    }
+    if (database.searchParams.get('sslmode') !== 'verify-full') {
+      throw new Error('Production DATABASE_URL must require PostgreSQL TLS with sslmode=verify-full.');
+    }
+
+    const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean);
+    if (allowedOrigins.length === 0) {
+      throw new Error('Production ALLOWED_ORIGINS must explicitly list the HTTPS application origins.');
+    }
+    for (const origin of allowedOrigins) {
+      let parsedOrigin: URL;
+      try {
+        parsedOrigin = new URL(origin);
+      } catch {
+        throw new Error(`Production ALLOWED_ORIGINS contains an invalid origin: ${origin}`);
+      }
+      if (
+        parsedOrigin.protocol !== 'https:' ||
+        parsedOrigin.origin !== origin ||
+        ['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsedOrigin.hostname.toLowerCase())
+      ) {
+        throw new Error('Production ALLOWED_ORIGINS must contain only explicit HTTPS origins without localhost.');
+      }
     }
   }
 

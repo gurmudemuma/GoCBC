@@ -1535,7 +1535,8 @@ router.post('/:contractID/approve',
         });
       }
 
-      // ✅ DOCUMENT VERIFICATION: Ensure required documents are present and signed
+      // Required contract document types must be present in production.
+      // ECTA signatures are recorded after approval and are enforced before LC issuance.
       const { DatabaseService } = await import('../services/databaseService');
       const db = DatabaseService.getInstance();
       
@@ -1543,7 +1544,7 @@ router.post('/:contractID/approve',
       const uploadedDocs = await db.all(
         `SELECT document_type, verification_status, status 
          FROM documents 
-         WHERE entity_id = $1 AND entity_type = 'CONTRACT' AND status = 'active'`,
+         WHERE entity_id = $1 AND entity_type = 'CONTRACT' AND status IN ('active', 'approved')`,
         [contractID]
       );
       
@@ -1599,7 +1600,8 @@ router.post('/:contractID/approve',
       ).toUpperCase();
       
       // Validate status transition
-      const isValid = statusManager.validateTransition('CONTRACT', currentStatus, 'APPROVED');
+      const alreadyApproved = currentStatus === 'APPROVED';
+      const isValid = alreadyApproved || statusManager.validateTransition('CONTRACT', currentStatus, 'APPROVED');
       if (!isValid) {
         return res.status(400).json({
           success: false,
@@ -1615,17 +1617,18 @@ router.post('/:contractID/approve',
       // Use ContractService for approval
       // Map ADMIN users to use ECTAMSP for blockchain operations (ADMIN org doesn't exist on chain)
       const approverOrg = (userRole === 'ADMIN') ? 'ECTAMSP' : (user.org || 'ECTAMSP');
-      
-      const result = await contractService.approveContract({
-        contractID,
-        approvedBy: user.username,
-        approverOrg
-      });
+      const result = alreadyApproved
+        ? await contractService.reconcileApprovedContract({
+          contractID,
+          approvedBy: user.username,
+        })
+        : await contractService.approveContract({
+          contractID,
+          approvedBy: user.username,
+          approverOrg,
+        });
 
       if (result.success) {
-        // Update status with cascading effects
-        await statusManager.updateEntityStatus('CONTRACT', contractID, currentStatus, 'APPROVED');
-
         // E2E leg 1 (F13): the 5-min contract cache is only invalidated
         // on create — an approved contract kept reading REGISTERED
         // until the cache expired. Invalidate on every status-changing
@@ -1842,7 +1845,7 @@ router.post('/:contractID/approve',
         const contractDocuments = await db.all(
           `SELECT document_id, file_path, file_hash, mime_type, file_name, document_type
            FROM documents
-           WHERE UPPER(entity_type) = 'CONTRACT' AND entity_id = $1 AND status = 'active'
+           WHERE UPPER(entity_type) = 'CONTRACT' AND entity_id = $1 AND status IN ('active', 'approved')
            ORDER BY document_id`,
           [contractID]
         );
@@ -1861,8 +1864,11 @@ router.post('/:contractID/approve',
                 const priorSignature = await db.get(
                   `SELECT signature_id FROM document_signatures
                    WHERE document_id = $1 AND signer_org = $2 AND signature_type = 'APPROVE'
-                     AND signer_id = $3 LIMIT 1`,
-                  [doc.document_id, signerOrg, signerUsername]
+                     AND detached_signature_created = TRUE
+                     AND blockchain_tx_id IS NOT NULL
+                     AND COALESCE(document_hash_signed, '') <> ''
+                   LIMIT 1`,
+                  [doc.document_id, signerOrg]
                 );
                 if (priorSignature) {
                   documentSigning.alreadySigned += 1;
@@ -1935,20 +1941,24 @@ router.post('/:contractID/approve',
         // CONTRACT/APPROVE via auditService.log() — ledger first, same
         // ApproveSalesContract txId. One approval, one audit row.
         logger.info(`[${user?.org}] ✅ Sales contract approved by ECTA for export compliance: ${contractID}`);
-        // In-app notification (persisted feed + live WS broadcast).
-        await notificationService.emitWorkflowEvent({
-          type: 'contract_approved',
-          title: `Contract ${contractID} approved`,
-          message: `Contract ${contractID} has been approved by ECTA. The bank can now issue a Letter of Credit.`,
-          entityType: 'contract', entityId: contractID, severity: 'success',
-          roles: ['BANKS'],
-          actionUrl: '/portals/exporter?tab=contracts',
-          actionUrls: { BANKS: '/portals/banks?tab=contracts' },
-        });
+        if (!result.alreadyApproved) {
+          // In-app notification (persisted feed + live WS broadcast).
+          await notificationService.emitWorkflowEvent({
+            type: 'contract_approved',
+            title: `Contract ${contractID} approved`,
+            message: `Contract ${contractID} has been approved by ECTA. The bank can now review the Letter of Credit request.`,
+            entityType: 'contract', entityId: contractID, severity: 'success',
+            roles: ['BANKS'],
+            actionUrl: '/portals/exporter?tab=contracts',
+            actionUrls: { BANKS: '/portals/banks?tab=contracts' },
+          });
+        }
         res.json({
           success: true,
           contractID: result.contractID,
           txId: result.txId,
+          alreadyApproved: Boolean(result.alreadyApproved),
+          databaseSyncPending: Boolean(result.databaseSyncPending),
           lcHandoff,
           documentSigning: {
             status: 'IN_PROGRESS',

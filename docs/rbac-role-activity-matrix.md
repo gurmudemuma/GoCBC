@@ -100,4 +100,6 @@ This provides role-level and user-level non-repudiation for approvals, rejection
 ## Implementation notes
 
 - Legacy aliases (`BANK OFFICER`, `FOREX OFFICER`, `NBE OFFICER`, `*_ADMIN`) are retained for compatibility in permission maps and user role validation, but strict endpoint guards now prioritize segregated operational roles.
+- LC and standby-LC issuance require `BANK_APPROVER`; broad `BANKS` and `BANK_ADMIN` roles do not grant issuance access. Existing accounts with those roles need an explicit role review and reassignment where appropriate. The system-wide `ADMIN` role retains its documented break-glass bypass.
+- LC issuance requires a recorded checker identity and a different Fabric identity for issuance. The former bank-originated one-step `/api/v1/banking/lc/issue` route and the `CreateAndIssueLC` chaincode entrypoint are disabled; all LCs must follow the checker-approved workflow.
 - Test bootstrap has been aligned to provision segregated workflow users by default.

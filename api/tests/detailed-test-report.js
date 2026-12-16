@@ -179,8 +179,8 @@ const forexRoute = readFile('../src/routes/forex.ts');
 const contractsRoute = readFile('../src/routes/contracts.ts');
 const qualityRoute = readFile('../src/routes/quality.ts');
 
-test('Routes', 'Banking calls lcService.issueLC', () => {
-  return bankingRoute.includes('lcService.issueLC');
+test('Routes', 'Banking requires checker approval before LC issuance', () => {
+  return bankingRoute.includes('LC_CHECKER_APPROVAL_REQUIRED');
 });
 test('Routes', 'Forex calls forexService.allocateForex', () => {
   return forexRoute.includes('forexService.allocateForex');

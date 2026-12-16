@@ -41,6 +41,43 @@ Organizations:
         - orderer-ha-2.cecbs.et:7050
         - orderer-ha-3.cecbs.et:7050
 
+  - &OrdererOrgMainHA
+      Name: OrdererOrg
+      ID: OrdererMSP
+      MSPDir: organizations/ordererOrganizations/cecbs.et/msp
+      Policies:
+        Readers:
+          Type: Signature
+          Rule: "OR('OrdererMSP.member')"
+        Writers:
+          Type: Signature
+          Rule: "OR('OrdererMSP.member')"
+        Admins:
+          Type: Signature
+          Rule: "OR('OrdererMSP.admin')"
+      OrdererEndpoints:
+        - orderer.cecbs.et:7050
+        - orderer-main-ha-1.cecbs.et:7050
+        - orderer-main-ha-2.cecbs.et:7050
+
+  - &OrdererOrgMainHAFirst
+      Name: OrdererOrg
+      ID: OrdererMSP
+      MSPDir: organizations/ordererOrganizations/cecbs.et/msp
+      Policies:
+        Readers:
+          Type: Signature
+          Rule: "OR('OrdererMSP.member')"
+        Writers:
+          Type: Signature
+          Rule: "OR('OrdererMSP.member')"
+        Admins:
+          Type: Signature
+          Rule: "OR('OrdererMSP.admin')"
+      OrdererEndpoints:
+        - orderer.cecbs.et:7050
+        - orderer-main-ha-1.cecbs.et:7050
+
 
   - &ECTA
       Name: ECTAMSP
@@ -308,6 +345,75 @@ Profiles:
       <<: *OrdererDefaults
       Organizations:
         - *OrdererOrg
+      Capabilities: *OrdererCapabilities
+    Application:
+      <<: *ApplicationDefaults
+      Organizations:
+        - *ECTA
+        - *ECX
+        - *Banks
+        - *NBE
+        - *Customs
+        - *Shipping
+
+  # In-place migration targets only: add one consenter per update, preserving
+  # the existing channel config outside its Orderer group.
+  CoffeeChannelTwoOrderer:
+    <<: *ChannelDefaults
+    Consortium: CoffeeConsortium
+    Orderer:
+      <<: *OrdererDefaults
+      Addresses:
+        - orderer.cecbs.et:7050
+        - orderer-main-ha-1.cecbs.et:7050
+      EtcdRaft:
+        Consenters:
+          - Host: orderer.cecbs.et
+            Port: 7050
+            ClientTLSCert: organizations/ordererOrganizations/cecbs.et/orderers/orderer.cecbs.et/tls/server.crt
+            ServerTLSCert: organizations/ordererOrganizations/cecbs.et/orderers/orderer.cecbs.et/tls/server.crt
+          - Host: orderer-main-ha-1.cecbs.et
+            Port: 7050
+            ClientTLSCert: ha-local/main/crypto/orderer-main-ha-1/tls/server.crt
+            ServerTLSCert: ha-local/main/crypto/orderer-main-ha-1/tls/server.crt
+      Organizations:
+        - *OrdererOrgMainHAFirst
+      Capabilities: *OrdererCapabilities
+    Application:
+      <<: *ApplicationDefaults
+      Organizations:
+        - *ECTA
+        - *ECX
+        - *Banks
+        - *NBE
+        - *Customs
+        - *Shipping
+
+  CoffeeChannelThreeOrderer:
+    <<: *ChannelDefaults
+    Consortium: CoffeeConsortium
+    Orderer:
+      <<: *OrdererDefaults
+      Addresses:
+        - orderer.cecbs.et:7050
+        - orderer-main-ha-1.cecbs.et:7050
+        - orderer-main-ha-2.cecbs.et:7050
+      EtcdRaft:
+        Consenters:
+          - Host: orderer.cecbs.et
+            Port: 7050
+            ClientTLSCert: organizations/ordererOrganizations/cecbs.et/orderers/orderer.cecbs.et/tls/server.crt
+            ServerTLSCert: organizations/ordererOrganizations/cecbs.et/orderers/orderer.cecbs.et/tls/server.crt
+          - Host: orderer-main-ha-1.cecbs.et
+            Port: 7050
+            ClientTLSCert: ha-local/main/crypto/orderer-main-ha-1/tls/server.crt
+            ServerTLSCert: ha-local/main/crypto/orderer-main-ha-1/tls/server.crt
+          - Host: orderer-main-ha-2.cecbs.et
+            Port: 7050
+            ClientTLSCert: ha-local/main/crypto/orderer-main-ha-2/tls/server.crt
+            ServerTLSCert: ha-local/main/crypto/orderer-main-ha-2/tls/server.crt
+      Organizations:
+        - *OrdererOrgMainHA
       Capabilities: *OrdererCapabilities
     Application:
       <<: *ApplicationDefaults

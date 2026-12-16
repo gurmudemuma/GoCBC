@@ -3,7 +3,6 @@
 
 import express, { Request, Response } from 'express';
 import { FabricService, isRealPaymentRow } from '../services/fabricService';
-import { LCService } from '../services/lcService';
 import { ForexService } from '../services/forexService';
 import { BlockchainSignatureService } from '../services/blockchainSignatureService';
 import { DatabaseService } from '../services/databaseService';
@@ -41,7 +40,6 @@ const bankAccountValidator = (bankField: string) => (value: unknown, { req }: an
 
 const router = express.Router();
 const fabricService = FabricService.getInstance();
-const lcService = LCService.getInstance();
 const forexService = ForexService.getInstance();
 const signatureService = BlockchainSignatureService.getInstance();
 const dbService = DatabaseService.getInstance();
@@ -839,7 +837,7 @@ router.post('/lc/:lcID/approve',
             entityType: 'LC',
             entityId: lcID,
             action: 'APPROVE',
-            oldValue: 'REQUESTED',
+            oldValue: String(lc.status || 'REQUESTED').toUpperCase(),
             newValue: 'APPROVED',
             blockchainTxId: result.txId || undefined,
             metadata: { issuingBank, advisingBank, beneficiary, blockchainTxId: result.txId || null },
@@ -1187,219 +1185,25 @@ router.post('/forex/:forexID/reject',
  * @swagger
  * /api/v1/banking/lc/issue:
  *   post:
- *     summary: Issue Letter of Credit (direct with body data)
+ *     summary: Disabled; LC checker approval is required before issuance
  *     tags: [Banking]
  */
 router.post('/lc/issue',
   authMiddleware,
   requireRole(['BANK_APPROVER']),
-  requireServiceCharge(async (req) => {
-    const lcId = String(req.body.lcID || req.body.lcId || '');
-    let payerId = String(req.body.exporterID || req.body.exporterId || '');
-    if (!payerId && lcId) {
-      const lc = await dbService.get('SELECT exporter_id FROM letters_of_credit WHERE lc_id = $1', [lcId]);
-      payerId = lc?.exporter_id || '';
-    }
-    return { serviceCode: 'BANK_LC_ISSUANCE', referenceId: lcId, payerId };
-  }),
-  async (req: Request, res: Response) => {
-    try {
-      const user = (req as any).user;
-      const {
-        lcId, lcID,
-        lcNumber,
-        contractId, contractID,
-        exporterId, exporterID,
-        issuingBank,
-        advisingBank,
-        beneficiary,
-        applicant,
-        amount,
-        currency,
-        expiryDate,
-        latestShipmentDate,
-        portOfLoading,
-        portOfDischarge,
-        paymentTerms,
-        partialShipment,
-        transhipment,
-        lcType,
-        bankName,
-        shippingTerms
-      } = req.body;
-
-      // Support both camelCase and uppercase ID variants
-      const _lcId = lcId || lcID;
-      const _contractId = contractId || contractID;
-      const _exporterId = exporterId || exporterID;
-      
-      // Validate required fields
-      if (!_lcId) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            code: 'VALIDATION_ERROR',
-            message: 'LC ID is required'
-          },
-          timestamp: new Date().toISOString()
-        });
-      }
-      
-      if (!amount || isNaN(Number(amount))) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            code: 'VALIDATION_ERROR',
-            message: 'Valid amount is required'
-          },
-          timestamp: new Date().toISOString()
-        });
-      }
-
-      logger.info('[BANKING] Issuing LC with auto-forex trigger:', { lcId: _lcId, contractId: _contractId, exporterId: _exporterId, amount, currency });
-
-      // Use LCService which automatically triggers forex allocation
-      const result = await lcService.issueLC({
-        lcID: _lcId,
-        lcNumber: lcNumber || _lcId,
-        contractID: _contractId || '',
-        exporterID: _exporterId || '',
-        issuingBank: issuingBank || '',
-        advisingBank: advisingBank || '',
-        beneficiary: beneficiary || _exporterId || '',
-        applicant: applicant || 'Buyer',
-        amount: Number(amount),
-        currency: currency || 'USD',
-        expiryDate: expiryDate || '',
-        latestShipmentDate: latestShipmentDate || expiryDate || '',
-        portOfLoading: portOfLoading || '',
-        portOfDischarge: portOfDischarge || '',
-        paymentTerms: paymentTerms || 'Sight LC',
-        partialShipment: partialShipment || false,
-        transhipment: transhipment || false,
-        userId: user.username,
-        userOrg: user.org || 'BanksMSP'
-      });
-
-      logger.info(`✅ [BANKING] LC issued successfully: ${_lcId}, Forex auto-triggered: ${result.forexAutoCreated}`);
-      
-      // Forex auto-creation handled by LCService - check if successful
-      // F1: on an AMENDED re-issue the forex request is REUSED (it already
-      // exists from the first issue) — no new REQUEST happened in this
-      // call, so no new signature row is recorded against the issue tx.
-      try {
-        if (result.forexAutoCreated && result.forexID && !result.forexReused) {
-          const forexId = result.forexID;
-          logger.info(`✅ Forex request auto-created on blockchain: ${forexId} for LC ${_lcId}`);
-          
-          // Record blockchain signature
-          try {
-            const user = (req as any).user;
-            await signatureService.recordSignature({
-              entityType: 'FOREX_ALLOCATION',
-              entityId: forexId,
-              actionType: 'REQUEST',
-              signerUsername: user?.username || 'bank',
-              signerOrg: user?.org || 'BanksMSP',
-              signerRole: user?.role || 'BANKS',
-              blockchainTxId: result.blockchainTxId || '',
-              blockchainTimestamp: new Date(),
-              chaincodeName: 'coffee',
-              chaincodeFunction: 'RequestForex',
-              transactionArgs: [forexId, _contractId || '', _exporterId || '', Number(amount).toString(), currency || 'USD'],
-              metadata: {
-                lcId: _lcId,
-                contractId: _contractId,
-                exporterId: _exporterId,
-                amount: Number(amount),
-                currency: currency || 'USD',
-                autoCreated: true,
-                createdBy: 'LC_ISSUANCE',
-                status: 'REQUESTED'  // Mark as REQUESTED when created
-              }
-            });
-          } catch (sigError) {
-            logger.warn('Failed to record forex signature:', sigError);
-          }
-        } else {
-          logger.warn(`⚠️ Forex auto-request failed for LC ${_lcId}`);
-        }
-      } catch (forexErr: any) {
-        logger.warn(`⚠️ Forex auto-request error for LC ${_lcId}:`, forexErr);
-        // Non-fatal — LC issuance already succeeded
-      }
-
-      // In-app notification (persisted feed + live WS broadcast).
-      await notificationService.emitWorkflowEvent({
-        type: 'lc_issued',
-        title: `Letter of Credit ${_lcId} issued`,
-        message: `Letter of Credit ${_lcId} has been issued for contract ${_contractId || ''} (${currency || 'USD'} ${Number(amount || 0).toLocaleString()}).`,
-        entityType: 'lc', entityId: _lcId, severity: 'success',
-        roles: ['BANKS'], exporterId: _exporterId, lcId: _lcId,
-        actionUrl: '/portals/exporter?tab=contracts',
-        actionUrls: { BANKS: '/portals/banks?tab=contracts' },
-      });
-
-      // LEG 1 (F6b): fail honestly when the auto-forex request did not
-      // happen. The old code returned 201 success:true with
-      // forexAutoCreated:false and a 'LC issued successfully' message,
-      // so the bank never knew the forex leg was missing. The LC IS
-      // issued (status + tx id are returned), but the caller must retry
-      // the forex leg (POST /forex/request or /lc/:id/allocate-forex)
-      // instead of assuming it exists.
-      if (!result.forexAutoCreated) {
-        return res.status(502).json({
-          success: false,
-          error: {
-            code: 'FOREX_AUTO_CREATE_FAILED',
-            message: `LC ${_lcId} was issued, but the automatic forex request could not be created. Request forex manually for this LC.`,
-          },
-          data: {
-            lcID: _lcId,
-            status: 'ISSUED',
-            blockchainTxId: result.blockchainTxId,
-            forexAutoCreated: false,
-          },
-          timestamp: new Date().toISOString(),
-        });
-      }
-      res.status(201).json({
-        success: true,
-        data: {
-          lcID: _lcId,
-          status: 'ISSUED',
-          blockchainTxId: result.blockchainTxId,
-          forexAutoCreated: result.forexAutoCreated,
-          forexID: result.forexID,
-          // F1: re-issue of an AMENDED LC reuses the first issue's forex
-          // request instead of failing on the duplicate (no 502).
-          forexReused: !!result.forexReused,
-          reissued: !!result.reissued,
-        },
-        message: result.forexAutoCreated
-          ? (result.forexReused
-              ? `LC re-issued and existing forex request ${result.forexID} reused`
-              : `LC issued and forex request ${result.forexID} automatically created`)
-          : 'LC issued successfully',
-        timestamp: new Date().toISOString()
-      });
-    } catch (error: any) {
-      logger.error('[BANKING] Error issuing LC:', error);
-      res.status(500).json({
-        success: false,
-        error: {
-          code: 'LC_ISSUE_FAILED',
-          message: error.message || 'Failed to issue LC'
-        },
-        timestamp: new Date().toISOString()
-      });
-    }
-  }
+  (_req: Request, res: Response) => res.status(409).json({
+    success: false,
+    error: {
+      code: 'LC_CHECKER_APPROVAL_REQUIRED',
+      message: 'Direct LC creation and issuance is disabled. The LC must be requested and approved by a checker before issuance.',
+    },
+    timestamp: new Date().toISOString(),
+  })
 );
 
 /**
- * POST /api/v1/banking/lc/standby/issue
- * Issue Standby Letter of Credit (SBLC) - UCP 600 / ISP98
+ * POST /api/v1/banking/lc/standby/request
+ * Request a Standby Letter of Credit (SBLC) - UCP 600 / ISP98
  * Used for performance guarantees, advance payment guarantees, bid bonds
  *
  * REGISTRATION ORDER IS LOAD-BEARING: this route MUST stay above
@@ -1410,15 +1214,15 @@ router.post('/lc/issue',
  * demanded `terms`, and with `terms` supplied the regular handler
  * failed on-chain with "LC standby does not exist".
  *
- * LEDGER-FIRST (seq 12): IssueStandbyLC now exists in the chaincode
- * and is called BEFORE the PG insert. A chaincode failure returns 500
+ * LEDGER-FIRST: RequestStandbyLC records a pending request on the ledger
+ * before the PG mirror insert. A chaincode failure returns 500
  * with no PG row — the old code swallowed the chaincode error ("using
  * database only") and returned a PG-only 201 for an LC that did not
  * exist on the ledger. The PG mirror stores the chain tx id.
  */
-router.post('/lc/standby/issue',
+router.post('/lc/standby/request',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
+  requireRole(['BANK_MAKER']),
   [
     body('standbyLCNumber').notEmpty().withMessage('Standby LC number is required'),
     body('contractId').notEmpty().withMessage('Contract ID is required'),
@@ -1449,7 +1253,7 @@ router.post('/lc/standby/issue',
       } = req.body;
       const user = (req as any).user;
 
-      logger.info(`[BANKING] Issuing Standby LC: ${standbyLCNumber}`);
+      logger.info(`[BANKING] Requesting Standby LC: ${standbyLCNumber}`);
 
       const standbyId = `SBLC-${Date.now()}`;
 
@@ -1471,10 +1275,10 @@ router.post('/lc/standby/issue',
         });
       }
 
-      // Ledger first, signed as BanksMSP (the chaincode enforces the
-      // bank-MSP gate; the API pins the org the same way IssueLC does).
+      // The bank maker records a request. Checker approval and issuance
+      // are separate transactions signed by distinct Fabric identities.
       await fabricService.connectAsOrg('BanksMSP');
-      const chainResult = await fabricService.invokeChaincode('IssueStandbyLC', [
+      const chainResult = await fabricService.invokeChaincode('RequestStandbyLC', [
         standbyId,
         standbyLCNumber,
         contractId,
@@ -1491,25 +1295,26 @@ router.post('/lc/standby/issue',
       ], 'BanksMSP');
 
       if (!chainResult.success) {
-        logger.error(`[BANKING] Standby LC chaincode issue failed for ${standbyLCNumber}: ${chainResult.error}`);
+        logger.error(`[BANKING] Standby LC chaincode request failed for ${standbyLCNumber}: ${chainResult.error}`);
         return res.status(500).json({
           success: false,
           error: {
-            code: 'STANDBY_LC_FAILED',
-            message: chainResult.error || 'Failed to issue standby LC on the ledger'
+            code: 'STANDBY_LC_REQUEST_FAILED',
+            message: chainResult.error || 'Failed to request standby LC on the ledger'
           },
           timestamp: new Date().toISOString()
         });
       }
 
-      // Mirror to Postgres only after the ledger write succeeded.
+      // Mirror to Postgres only after the ledger request succeeded.
       await dbService.run(`
         INSERT INTO standby_letters_of_credit (
           standby_lc_id, standby_lc_number, contract_id, amount, currency,
           expiry_date, type, purpose, beneficiary, applicant, terms,
           issuing_bank, advising_bank, issued_by, issue_date,
-          status, blockchain_tx_id, created_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, CURRENT_TIMESTAMP)
+          requested_by, requested_by_msp, status, blockchain_tx_id, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+          NULL, NULL, $14, $15, 'REQUESTED', $16, CURRENT_TIMESTAMP)
       `, [
         standbyId,
         standbyLCNumber,
@@ -1524,27 +1329,26 @@ router.post('/lc/standby/issue',
         terms || 'Payable on first written demand with beneficiary statement',
         issuingBank || user.organization,
         advisingBank || '',
-        user.username,
-        new Date().toISOString(),
-        'ISSUED',
+        user.username || user.sub,
+        'BanksMSP',
         chainResult.txId || null
       ]);
 
-      logger.info(`✅ [BANKING] Standby LC issued: ${standbyId} (tx ${chainResult.txId})`);
+      logger.info(`✅ [BANKING] Standby LC request created: ${standbyId} (tx ${chainResult.txId})`);
       // Audit: this chain move never wrote an audit_trail row — the
       // audited lcService/forexService methods are never called here.
       // Best-effort — a failed audit write must not fail the move.
       await logAuditBestEffort(req, {
         entityType: 'LC',
         entityId: standbyId,
-        action: 'ISSUE_STANDBY_LC',
-        newValue: 'ISSUED',
+        action: 'REQUEST_STANDBY_LC',
+        newValue: 'REQUESTED',
         blockchainTxId: chainResult.txId || undefined,
         metadata: { standbyLCNumber, blockchainTxId: chainResult.txId || null },
-      }, `standby lc ${standbyId} issue`);
+      }, `standby lc ${standbyId} request`);
 
 
-      res.status(201).json({
+      res.status(202).json({
         success: true,
         data: {
           standbyLCId: standbyId,
@@ -1554,22 +1358,165 @@ router.post('/lc/standby/issue',
           currency,
           beneficiary,
           applicant,
-          status: 'ISSUED',
-          issueDate: new Date().toISOString(),
+          status: 'REQUESTED',
+          requestedBy: user.username || user.sub,
           expiryDate,
           blockchainTxId: chainResult.txId
         },
         txId: chainResult.txId,
-        message: 'Standby Letter of Credit issued successfully',
+        message: 'Standby Letter of Credit request submitted for checker approval',
         timestamp: new Date().toISOString()
       });
 
     } catch (error: any) {
-      logger.error('[BANKING] Error issuing standby LC:', error);
+      logger.error('[BANKING] Error requesting standby LC:', error);
       res.status(500).json({
         success: false,
-        error: { code: 'STANDBY_LC_FAILED', message: error.message || 'Failed to issue standby LC' },
+        error: { code: 'STANDBY_LC_REQUEST_FAILED', message: error.message || 'Failed to request standby LC' },
         timestamp: new Date().toISOString()
+      });
+    }
+  }
+);
+
+router.post('/lc/standby/issue', authMiddleware, (_req: Request, res: Response) =>
+  res.status(409).json({
+    success: false,
+    error: {
+      code: 'STANDBY_LC_CHECKER_APPROVAL_REQUIRED',
+      message: 'One-step standby LC issuance is disabled. Submit a request, obtain checker approval, then issue it.',
+    },
+    timestamp: new Date().toISOString(),
+  })
+);
+
+router.get('/lc/standby/pending',
+  authMiddleware,
+  requireRole(['BANK_CHECKER', 'BANK_ADMIN', 'BANK_APPROVER']),
+  async (_req: Request, res: Response) => {
+    try {
+      const result = await fabricService.queryAllStandbyLCs();
+      if (!result.success || !Array.isArray(result.data)) {
+        return res.status(502).json({
+          success: false,
+          error: {
+            code: 'STANDBY_LC_LEDGER_UNAVAILABLE',
+            message: result.error || 'Could not load standby LC approval queue from the ledger',
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const pending = result.data.filter((standby: any) =>
+        ['REQUESTED', 'APPROVED'].includes(String(standby.status || standby.Status || '').toUpperCase())
+      );
+      return res.json({ success: true, data: pending, timestamp: new Date().toISOString() });
+    } catch (error: any) {
+      logger.error('[BANKING] Could not load standby LC approval queue:', error);
+      return res.status(502).json({
+        success: false,
+        error: { code: 'STANDBY_LC_LEDGER_UNAVAILABLE', message: 'Could not load standby LC approval queue from the ledger' },
+        timestamp: new Date().toISOString(),
+      });
+    }
+  }
+);
+
+router.post('/lc/standby/:standbyId/approve',
+  authMiddleware,
+  requireRole(['BANK_CHECKER', 'BANK_ADMIN']),
+  param('standbyId').notEmpty().withMessage('Standby LC ID is required'),
+  validateRequest,
+  async (req: Request, res: Response) => {
+    try {
+      const { standbyId } = req.params;
+      const user = (req as any).user;
+      await fabricService.connectAsOrg('BanksMSP');
+      const result = await fabricService.invokeChaincode('ApproveStandbyLC', [standbyId], 'BanksMSP');
+      if (!result.success) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'STANDBY_LC_APPROVAL_FAILED', message: result.error || 'Standby LC checker approval failed' },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      await dbService.run(
+        `UPDATE standby_letters_of_credit
+         SET status = 'APPROVED', approved_by = $1, approved_by_msp = $2,
+             blockchain_tx_id = $3, updated_at = CURRENT_TIMESTAMP
+         WHERE standby_lc_id = $4 AND status = 'REQUESTED'`,
+        [user.username || user.sub, 'BanksMSP', result.txId || null, standbyId]
+      );
+      await logAuditBestEffort(req, {
+        entityType: 'STANDBY_LC',
+        entityId: standbyId,
+        action: 'APPROVE_STANDBY_LC',
+        oldValue: 'REQUESTED',
+        newValue: 'APPROVED',
+        blockchainTxId: result.txId || undefined,
+      }, `standby lc ${standbyId} checker approval`);
+      return res.json({
+        success: true,
+        data: { standbyLCId: standbyId, status: 'APPROVED', blockchainTxId: result.txId },
+        txId: result.txId,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error: any) {
+      logger.error('[BANKING] Standby LC approval failed:', error);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'STANDBY_LC_APPROVAL_FAILED', message: error.message || 'Standby LC checker approval failed' },
+        timestamp: new Date().toISOString(),
+      });
+    }
+  }
+);
+
+router.post('/lc/standby/:standbyId/issue',
+  authMiddleware,
+  requireRole(['BANK_APPROVER']),
+  param('standbyId').notEmpty().withMessage('Standby LC ID is required'),
+  validateRequest,
+  async (req: Request, res: Response) => {
+    try {
+      const { standbyId } = req.params;
+      const user = (req as any).user;
+      await fabricService.connectAsOrg('BanksMSP');
+      const result = await fabricService.invokeChaincode('FinalizeStandbyLC', [standbyId], 'BanksMSP');
+      if (!result.success) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'STANDBY_LC_ISSUE_FAILED', message: result.error || 'Standby LC issuance failed' },
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const issueDate = new Date().toISOString();
+      await dbService.run(
+        `UPDATE standby_letters_of_credit
+         SET status = 'ISSUED', issued_by = $1, issued_by_msp = $2,
+             issue_date = $3, blockchain_tx_id = $4, updated_at = CURRENT_TIMESTAMP
+         WHERE standby_lc_id = $5 AND status = 'APPROVED'`,
+        [user.username || user.sub, 'BanksMSP', issueDate, result.txId || null, standbyId]
+      );
+      await logAuditBestEffort(req, {
+        entityType: 'STANDBY_LC',
+        entityId: standbyId,
+        action: 'ISSUE_STANDBY_LC',
+        oldValue: 'APPROVED',
+        newValue: 'ISSUED',
+        blockchainTxId: result.txId || undefined,
+      }, `standby lc ${standbyId} issue`);
+      return res.json({
+        success: true,
+        data: { standbyLCId: standbyId, status: 'ISSUED', issueDate, blockchainTxId: result.txId },
+        txId: result.txId,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error: any) {
+      logger.error('[BANKING] Standby LC issuance failed:', error);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'STANDBY_LC_ISSUE_FAILED', message: error.message || 'Standby LC issuance failed' },
+        timestamp: new Date().toISOString(),
       });
     }
   }
@@ -1634,7 +1581,9 @@ router.get('/lc/standby/:standbyId',
  */
 router.post('/lc/:lcID/issue',
   authMiddleware,
-  requireRole(['BANKS', 'BANK_ADMIN', 'BANK_APPROVER']),
+  // Keep the high-risk issuance route aligned with the approver-only
+  // policy; broad legacy bank roles must not bypass maker/checker controls.
+  requireRole(['BANK_APPROVER']),
   [
     param('lcID').notEmpty().withMessage('LC ID is required'),
     body('terms').notEmpty().withMessage('LC terms are required'),
@@ -1667,28 +1616,45 @@ router.post('/lc/:lcID/issue',
         });
       }
 
-      // F1 (2026-11-19): an AMENDED LC can be re-issued. The ledger is the
-      // source of truth for the pre-issue status (PG can lag it); if the
-      // ledger says AMENDED, heal PG first so the validation below — which
-      // reads PG — sees the same state. IssueLC itself only accepts
-      // APPROVED, so a re-issue goes through UpdateLCStatus (AMENDED ->
-      // ISSUED is a legal transition, banking.go:1081) which preserves the
-      // LC's documents, amendments and amendment count on the ledger.
-      // CreateAndIssueLC would overwrite all three with empty values.
-      let preIssueStatus = String(lc.status || '').toUpperCase();
+      // The ledger is authoritative. An AMENDED LC must return through the
+      // checker approval route, which transitions it to APPROVED and records
+      // a fresh checker identity before IssueLC can proceed.
+      let ledgerLC: any;
       try {
         const ledgerLc = await fabricService.getLC(lcID);
-        if (ledgerLc?.success && ledgerLc.data) {
-          preIssueStatus = String(
-            (ledgerLc.data as any).status || (ledgerLc.data as any).Status || preIssueStatus
-          ).toUpperCase();
+        if (!ledgerLc?.success || !ledgerLc.data) {
+          return res.status(502).json({
+            success: false,
+            error: {
+              code: 'LC_LEDGER_STATUS_UNAVAILABLE',
+              message: ledgerLc?.error || 'Could not verify LC ledger status; issuance is blocked.',
+            },
+            timestamp: new Date().toISOString(),
+          });
         }
+        ledgerLC = ledgerLc.data;
       } catch (ledgerErr: any) {
-        logger.warn(`[LC ISSUE] Ledger read failed for ${lcID}, using PG status ${preIssueStatus}:`, ledgerErr?.message);
+        logger.error(`[LC ISSUE] Ledger read failed for ${lcID}; issuance is blocked:`, ledgerErr?.message);
+        return res.status(502).json({
+          success: false,
+          error: {
+            code: 'LC_LEDGER_STATUS_UNAVAILABLE',
+            message: 'Could not verify LC ledger status; issuance is blocked.',
+          },
+          timestamp: new Date().toISOString(),
+        });
       }
-      const isReissue = preIssueStatus === 'AMENDED';
-      if (isReissue && String(lc.status || '').toUpperCase() !== 'AMENDED') {
-        await autoHealLCStatus(lcID, 'AMENDED');
+      const preIssueStatus = String(ledgerLC.status || ledgerLC.Status || '').toUpperCase();
+      const isReissue = Number(ledgerLC.amendmentCount || ledgerLC.AmendmentCount || 0) > 0;
+      if (preIssueStatus === 'AMENDED') {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'LC_AMENDMENT_CHECKER_APPROVAL_REQUIRED',
+            message: 'This amended LC must be approved by a checker before it can be re-issued.',
+          },
+          timestamp: new Date().toISOString(),
+        });
       }
 
       // Check if all requirements for issuance are met
@@ -1696,7 +1662,7 @@ router.post('/lc/:lcID/issue',
         lcID,
         lc.contract_id,
         lc.exporter_id,
-        isReissue ? ['APPROVED', 'AMENDED'] : ['APPROVED']
+        ['APPROVED']
       );
       
       if (!issuanceValidation.canIssue) {
@@ -1726,14 +1692,10 @@ router.post('/lc/:lcID/issue',
       await fabricService.connectAsOrg('BanksMSP');
       logger.info(`[LC ISSUE] Connected as BanksMSP for issuing LC ${lcID}`);
 
-      // F1: AMENDED re-issue uses UpdateLCStatus (preserves documents /
-      // amendments); a first issue uses IssueLC (APPROVED -> ISSUED).
-      const result = isReissue
-        ? await fabricService.invokeChaincode('UpdateLCStatus', [lcID, 'ISSUED'], 'BanksMSP')
-        : await fabricService.issueLC(lcID, terms, 'BanksMSP');
+      const result = await fabricService.issueLC(lcID, terms, 'BanksMSP');
 
       if (result.success) {
-        logger.info(`[${user?.org}] ✅ LC issued successfully: ${lcID}${isReissue ? ' (AMENDED re-issue)' : ''}`);
+        logger.info(`[${user?.org}] ✅ LC issued successfully: ${lcID}`);
 
         // Auto-create a forex allocation request after LC issuance.
         // LEG 1 (F6b): the outcome is tracked and reported honestly.
@@ -2158,8 +2120,8 @@ router.post('/lc/:lcID/allocate-forex',
       const lc = lcResult.data;
 
       // Resolve the REAL on-chain forex request for this LC — never invent
-      // one. LC issue auto-creates it (lcService.triggerForexAutoRequest)
-      // and requestForex mirrors it into forex_allocations with lc_id set.
+      // one. The standard LC issue route creates it and requestForex mirrors
+      // it into forex_allocations with lc_id set.
       // Resolution order:
       //   1. explicit forexID / forexId / forexAllocationId in the body
       //      (test/scripts/test-forex-only.sh already sends forexAllocationId)

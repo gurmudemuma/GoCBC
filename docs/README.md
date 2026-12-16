@@ -25,7 +25,10 @@ This folder is the **canonical project documentation**. Historical status report
 
 ```bash
 ./start-all.sh
-bash .cursor/verify-system-ready.sh
+# Confirm the API and UI respond:
+curl -fsS http://localhost:3001/health
+curl -fsS http://localhost:3000/
+# Run only against an isolated local/test environment:
 bash test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh
 ```
 

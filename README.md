@@ -2,7 +2,14 @@
 
 Multi-organization platform for **exporter onboarding**, **sales contracts**, **letters of credit**, **shipments**, **customs**, **shipping**, **forex**, **SWIFT**, and **payment settlement** on Hyperledger Fabric, with a Next.js portal suite and a TypeScript API.
 
-## 🎯 Latest Updates - December 3, 2026
+## Latest Updates — December 14, 2026
+
+### Workflow reliability
+
+- Contract approval retries reconcile a ledger-approved contract when the PostgreSQL status projection is stale.
+- LC issuance waits for ECTA document-signature evidence and a committed Fabric signature transaction for each active required contract document.
+- ECX lot listings fall back between Fabric and PostgreSQL, report the source, and return an explicit service error when both sources are unavailable.
+- Local development uses strict `dev-mirror` workflow and per-user identity gates. The one-time, data-preserving `coffeechannel` Raft migration is documented in [deployment.md](./docs/deployment.md); the local orderers do not model independent production failure domains.
 
 ### HttpOnly Cookie Authentication & Security Enhancements
 
@@ -15,7 +22,7 @@ Multi-organization platform for **exporter onboarding**, **sales contracts**, **
 
 **Key Documentation:**
 - 📄 [Cookie Auth Implementation Guide](./docs/COOKIE-AUTH-IMPLEMENTATION.md) - Full configuration guide
-- 📄 [Implementation Summary](./COOKIE-AUTH-IMPLEMENTATION-SUMMARY.md) - Quick reference
+- 📄 [Implementation Summary](./docs/COOKIE-AUTH-IMPLEMENTATION-SUMMARY.md) - Quick reference
 - 📄 [Validation & Security](./docs/VALIDATION-SECURITY-ENHANCEMENTS.md) - Input validation guide
 
 **Testing:**
@@ -45,10 +52,15 @@ Multi-organization platform for **exporter onboarding**, **sales contracts**, **
 ## Quick start
 
 ```bash
-./start-all.sh
-bash .cursor/verify-system-ready.sh
+node scripts/run-script.js start-all.sh --mode dev
+curl -fsS http://localhost:3001/health
+curl -fsS http://localhost:3000/
+# Run only against an isolated local/test environment:
 bash test/e2e/COMPLETE-E2E-TEST-ALL-WORKFLOWS.sh
 ```
+
+The startup dispatcher supports Linux/macOS Bash and Windows Git Bash/WSL2.
+For PowerShell or other startup options, see [docs/deployment.md](./docs/deployment.md).
 
 - API: `http://localhost:3001` — base `/api/v1`, Swagger `/api-docs`
 - UI: `http://localhost:3000`
@@ -69,4 +81,8 @@ docs/          Project documentation (this is the only doc tree to maintain)
 
 ## System status
 
-Production readiness depends on your deployment environment. For **behavioral** truth, use the canonical E2E script above (export through payment **SETTLED**). All maintained documentation lives under `docs/` only.
+This repository provides a local/demo workflow, not proof of production readiness
+or live external-provider connectivity. The canonical E2E creates persistent
+database and ledger records; run it only against an isolated test environment.
+See [docs/testing.md](./docs/testing.md) and [docs/deployment.md](./docs/deployment.md)
+for test scope and production integration requirements.

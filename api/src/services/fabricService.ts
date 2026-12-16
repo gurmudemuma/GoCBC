@@ -11,7 +11,9 @@ import {
   getFabricCertificateTrustStatus,
   hasCompatibleFabricSigningKeyUsage,
 } from '../utils/fabricCertificateTrust';
+import { getDeploymentProfile } from '../utils/runtimeProfile';
 import { openSecureFabricWallet } from '../utils/fabricWalletStorage';
+import { matchesFabricConsenter } from '../utils/fabricOrdererEndpoint';
 import { DatabaseService } from './databaseService';
 
 // fabric-network depends on fabric-protos; use the same protocol definitions to
@@ -126,19 +128,20 @@ const MAX_GATEWAY_POOL_ENTRIES = 24;
  * row. The one field that separates the sets is lcId: verified live
  * 2026-11-19, all 205 PAYMENT_* ledger docs carry a non-empty lcId and
  * paymentId, while 0/20 repatriation docs carry lcId and every
- * non-payment doc has an empty paymentId. (Same discriminator the
- * QueryAllPayments seq-26 fix documents in payment.go:1367.)
+ * non-payment doc has an empty paymentId. Repatriation documents also have
+ * their own repatriationId field.
  *
  * This is the API-side guard; the chaincode source fix is to narrow
  * QueryPaymentsByExporter's selector the way QueryAllPayments was
- * narrowed at seq 26. Until that deploys, every payments-by-exporter
- * consumer must go through queryPayments() below.
+ * narrowed at seq 26. Keep all API payment-query wrappers filtered until
+ * equivalent selectors are committed in chaincode.
  */
 export function isRealPaymentRow(row: any): boolean {
   if (!row || typeof row !== 'object') return false;
   const paymentId = String(row.paymentId ?? row.PaymentID ?? '').trim();
   const lcId = String(row.lcId ?? row.LcId ?? row.LCID ?? '').trim();
-  return paymentId !== '' && lcId !== '';
+  const repatriationId = String(row.repatriationId ?? row.RepatriationID ?? '').trim();
+  return paymentId !== '' && lcId !== '' && repatriationId === '';
 }
 
 export class FabricService {
@@ -735,13 +738,41 @@ export class FabricService {
       }
       configured.push({ name: `orderer${index}`, url, tlsCaPath, serverName });
     }
-    if (configured.length > 0) return configured;
+    if (configured.length > 0) {
+      if (getDeploymentProfile() === 'dev-mirror' && configured.length < 3) {
+        throw new Error('dev-mirror requires at least three configured Fabric orderers.');
+      }
+      return configured;
+    }
 
-    // Backward-compatible single-orderer profile for local development only.
     const defaultTlsCaPath = path.join(
       __dirname, '..', '..', '..', 'blockchain', 'organizations',
       'ordererOrganizations', 'cecbs.et', 'orderers', 'orderer.cecbs.et', 'tls', 'ca.crt'
     );
+    if (getDeploymentProfile() === 'dev-mirror') {
+      return [
+        {
+          name: 'orderer1',
+          url: 'grpcs://localhost:7050',
+          tlsCaPath: defaultTlsCaPath,
+          serverName: 'orderer.cecbs.et',
+        },
+        {
+          name: 'orderer2',
+          url: 'grpcs://localhost:17050',
+          tlsCaPath: defaultTlsCaPath,
+          serverName: 'orderer-main-ha-1.cecbs.et',
+        },
+        {
+          name: 'orderer3',
+          url: 'grpcs://localhost:27050',
+          tlsCaPath: defaultTlsCaPath,
+          serverName: 'orderer-main-ha-2.cecbs.et',
+        },
+      ];
+    }
+
+    // Backward-compatible single-orderer profile for non-mirror local development.
     return [{
       name: 'orderer.cecbs.et',
       url: process.env.FABRIC_ORDERER_URL || 'grpcs://localhost:7050',
@@ -1672,7 +1703,11 @@ export class FabricService {
   }
 
   public async getPaymentsByContract(contractId: string): Promise<ChaincodeResponse> {
-    return this.queryChaincode('QueryPaymentsByContract', [contractId]);
+    const result = await this.queryChaincode('QueryPaymentsByContract', [contractId]);
+    if (result.success && Array.isArray(result.data)) {
+      result.data = result.data.filter(isRealPaymentRow);
+    }
+    return result;
   }
 
   public async submitPaymentDocuments(
@@ -1849,20 +1884,9 @@ export class FabricService {
       const consensus = await this.getConsensusInfo();
       const configuredOrderers = this.getOrdererEndpoints();
       const orderers = await Promise.all(consensus.consenters.map(async (consenter) => {
-        const endpoint = configuredOrderers.find((candidate) => {
-          try {
-            const url = new URL(candidate.url);
-            const port = Number(url.port || (url.protocol === 'grpcs:' ? 443 : 80));
-            const committedAddress = `${consenter.host.toLowerCase().replace(/\.$/, '')}:${consenter.port}`;
-            const endpointAddress = `${url.hostname.toLowerCase().replace(/\.$/, '')}:${port}`;
-            const serverNameAddress = candidate.serverName
-              ? `${candidate.serverName.toLowerCase().replace(/\.$/, '')}:${port}`
-              : null;
-            return endpointAddress === committedAddress || serverNameAddress === committedAddress;
-          } catch (_) {
-            return false;
-          }
-        });
+        const endpoint = configuredOrderers.find((candidate) =>
+          matchesFabricConsenter(candidate, consenter)
+        );
 
         if (!endpoint) {
           return {
@@ -1958,20 +1982,9 @@ export class FabricService {
       const readEntry = await this.getReadEntry();
       const channel = readEntry?.network.getChannel() as any;
       const consenters = await Promise.all(info.consenters.map(async (consenter) => {
-        const consenterAddress = `${consenter.host.toLowerCase().replace(/\.$/, '')}:${consenter.port}`;
-        const endpoint = endpoints.find((candidate) => {
-          try {
-            const url = new URL(candidate.url);
-            const port = Number(url.port || (url.protocol === 'grpcs:' ? 443 : 80));
-            const urlAddress = `${url.hostname.toLowerCase().replace(/\.$/, '')}:${port}`;
-            const serverNameAddress = candidate.serverName
-              ? `${candidate.serverName.toLowerCase().replace(/\.$/, '')}:${port}`
-              : null;
-            return urlAddress === consenterAddress || serverNameAddress === consenterAddress;
-          } catch (_) {
-            return false;
-          }
-        });
+        const endpoint = endpoints.find((candidate) =>
+          matchesFabricConsenter(candidate, consenter)
+        );
         let reachable = false;
         if (endpoint && channel) {
           try {

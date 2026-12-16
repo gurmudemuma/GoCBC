@@ -88,7 +88,7 @@ const methodCalls = [
   { route: 'src/routes/payments.ts', method: 'paymentService.recordPayment' },
   { route: 'src/routes/contracts.ts', method: 'contractService.registerContract' },
   { route: 'src/routes/contracts.ts', method: 'contractService.approveContract' },
-  { route: 'src/routes/banking.ts', method: 'lcService.issueLC' },
+  { route: 'src/routes/banking.ts', method: 'LC_CHECKER_APPROVAL_REQUIRED' },
   { route: 'src/routes/forex.ts', method: 'forexService.allocateForex' },
   { route: 'src/routes/shipments.ts', method: 'shipmentService.createQualityInspectionTask' },
   { route: 'src/routes/quality.ts', method: 'shipmentService.triggerCustomsDeclaration' },

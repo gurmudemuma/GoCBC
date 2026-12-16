@@ -82,9 +82,10 @@ type LCAmendment struct {
 	AmendmentNo   int       `json:"amendmentNo"`
 	AmendmentDate time.Time `json:"amendmentDate"`
 	Changes       string    `json:"changes"`     // Description of changes
-	Status        string    `json:"status"`      // PENDING, ACCEPTED, REJECTED
-	RequestedBy   string    `json:"requestedBy"` // Buyer or Seller
-	ApprovedBy    string    `json:"approvedBy"`  // Bank officer
+	Status        string    `json:"status"`      // PENDING, APPROVED, REJECTED
+	RequestedBy   string    `json:"requestedBy"` // Fabric identity of the maker
+	ApprovedBy    string    `json:"approvedBy"`  // Fabric identity of the checker
+	ApprovedByMSP string    `json:"approvedByMsp,omitempty" metadata:",optional"`
 }
 
 // LC Discrepancy structure
@@ -416,7 +417,7 @@ func (c *CoffeeContract) ApproveLC(ctx contractapi.TransactionContextInterface,
 	// ✅ CAPTURE MSP IDENTITY of approver
 	approverID, err := ctx.GetClientIdentity().GetID()
 	if err != nil {
-		approverID = approverMSP // Fallback to MSP if cert not available
+		return fmt.Errorf("ApproveLC: failed to get approver identity: %w", err)
 	}
 
 	fmt.Printf("ApproveLC: LC being approved by %s (MSP: %s)\n", approverID, approverMSP)
@@ -436,9 +437,26 @@ func (c *CoffeeContract) ApproveLC(ctx contractapi.TransactionContextInterface,
 		return fmt.Errorf("failed to unmarshal LC: %v", err)
 	}
 
-	// Validate status
-	if lc.Status != "REQUESTED" {
+	previousStatus := lc.Status
+	isAmendmentApproval := previousStatus == "AMENDED"
+	if previousStatus != "REQUESTED" && !isAmendmentApproval {
 		return fmt.Errorf("LC cannot be approved, current status: %s", lc.Status)
+	}
+	if isAmendmentApproval {
+		if len(lc.Amendments) == 0 {
+			return fmt.Errorf("ApproveLC: amended LC has no amendment to approve")
+		}
+		amendment := &lc.Amendments[len(lc.Amendments)-1]
+		if amendment.Status != "PENDING" &&
+			!(amendment.Status == "ACCEPTED" && amendment.RequestedBy == amendment.ApprovedBy) {
+			return fmt.Errorf("ApproveLC: latest amendment is not pending checker approval")
+		}
+		if amendment.RequestedBy == approverID {
+			return fmt.Errorf("ApproveLC: amendment maker and checker must be different Fabric identities")
+		}
+		amendment.Status = "APPROVED"
+		amendment.ApprovedBy = approverID
+		amendment.ApprovedByMSP = approverMSP
 	}
 
 	// AUTO-MAP: Fetch exporter data for beneficiary name if not provided
@@ -494,7 +512,7 @@ func (c *CoffeeContract) ApproveLC(ctx contractapi.TransactionContextInterface,
 
 	// ✅ CREATE CRYPTOGRAPHIC AUDIT TRAIL
 	changes := []FieldChange{
-		{FieldName: "status", OldValue: "REQUESTED", NewValue: "APPROVED", DataType: "string"},
+		{FieldName: "status", OldValue: previousStatus, NewValue: "APPROVED", DataType: "string"},
 		{FieldName: "beneficiary", OldValue: "", NewValue: mappedBeneficiary, DataType: "string"},
 		{FieldName: "approvalDate", OldValue: "", NewValue: txTime.Format(time.RFC3339), DataType: "date"},
 	}
@@ -508,8 +526,14 @@ func (c *CoffeeContract) ApproveLC(ctx contractapi.TransactionContextInterface,
 		ComplianceNote: "LC approved by bank. Bank must manually allocate forex in the Forex Allocations tab under the active NBE ledger policy.",
 	}
 
-	err = c.CreateAuditLog(ctx, "APPROVE", "LC", lcID, "REQUESTED", "APPROVED", changes,
-		"Letter of Credit approved by bank. Forex allocation pending in Forex Allocations tab.", compliance)
+	action := "APPROVE"
+	auditReason := "Letter of Credit approved by bank. Forex allocation pending in Forex Allocations tab."
+	if isAmendmentApproval {
+		action = "APPROVE_AMENDMENT"
+		auditReason = "Letter of Credit amendment approved by an independent bank checker."
+	}
+	err = c.CreateAuditLog(ctx, action, "LC", lcID, previousStatus, "APPROVED", changes,
+		auditReason, compliance)
 	if err != nil {
 		return fmt.Errorf("ApproveLC: failed to create audit log: %w", err)
 	}
@@ -612,7 +636,7 @@ func (c *CoffeeContract) IssueLC(ctx contractapi.TransactionContextInterface,
 
 	issuerID, err := ctx.GetClientIdentity().GetID()
 	if err != nil {
-		issuerID = issuerMSP // Fallback to MSP if cert not available
+		return fmt.Errorf("IssueLC: failed to get issuer identity: %w", err)
 	}
 
 	fmt.Printf("IssueLC: LC being issued by %s (MSP: %s)\n", issuerID, issuerMSP)
@@ -633,6 +657,12 @@ func (c *CoffeeContract) IssueLC(ctx contractapi.TransactionContextInterface,
 
 	if lc.Status != "APPROVED" {
 		return fmt.Errorf("LC cannot be issued, current status: %s", lc.Status)
+	}
+	if lc.ApprovedBy == "" {
+		return fmt.Errorf("IssueLC: LC %s has no recorded approver identity; approve it before issuance", lcID)
+	}
+	if lc.ApprovedBy == issuerID {
+		return fmt.Errorf("IssueLC: approver and issuer must be different Fabric identities")
 	}
 
 	// Get transaction timestamp
@@ -688,10 +718,8 @@ func (c *CoffeeContract) IssueLC(ctx contractapi.TransactionContextInterface,
 
 // StandbyLetterOfCredit is a bank guarantee issued under UCP 600 /
 // ISP98 (performance guarantee, advance-payment guarantee, bid bond,
-// financial standby). Unlike a documentary LC it is created and issued
-// in a single bank step against an already-approved contract, and it
-// lives under its own STANDBYLC_ key so it can never collide with a
-// documentary LC (LC_<id>) or be read back as one.
+// financial standby). It follows a request/checker/issuer workflow and
+// lives under its own STANDBYLC_ key.
 type StandbyLetterOfCredit struct {
 	StandbyLCID     string    `json:"standbyLcId"`
 	StandbyLCNumber string    `json:"standbyLcNumber"`
@@ -706,11 +734,15 @@ type StandbyLetterOfCredit struct {
 	Type            string    `json:"type"` // PERFORMANCE, ADVANCE_PAYMENT, BID_BOND, FINANCIAL
 	Purpose         string    `json:"purpose"`
 	Terms           string    `json:"terms"`
-	Status          string    `json:"status"` // ISSUED (created issued; claim/expiry handled by later functions)
+	Status          string    `json:"status"` // REQUESTED, APPROVED, ISSUED
 	ExpiryDate      string    `json:"expiryDate"`
 	IssueDate       string    `json:"issueDate"`
 	IssuedBy        string    `json:"issuedBy"`    // X.509 certificate of issuer
 	IssuedByMSP     string    `json:"issuedByMsp"` // MSP ID of issuer
+	RequestedBy     string    `json:"requestedBy,omitempty" metadata:",optional"`
+	RequestedByMSP  string    `json:"requestedByMsp,omitempty" metadata:",optional"`
+	ApprovedBy      string    `json:"approvedBy,omitempty" metadata:",optional"`
+	ApprovedByMSP   string    `json:"approvedByMsp,omitempty" metadata:",optional"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 }
@@ -719,7 +751,7 @@ var validStandbyLCTypes = map[string]bool{
 	"PERFORMANCE": true, "ADVANCE_PAYMENT": true, "BID_BOND": true, "FINANCIAL": true,
 }
 
-// IssueStandbyLC - Bank issues a Standby Letter of Credit in one step.
+// RequestStandbyLC - Bank maker requests a Standby Letter of Credit.
 // SEQ 12 (smoothness round): this function did not exist before — the
 // API's POST /banking/lc/standby/issue called it, the call failed on
 // every peer ("LC standby does not exist" was the regular IssueLC path
@@ -734,25 +766,24 @@ var validStandbyLCTypes = map[string]bool{
 // currency, expiryDate, type, purpose, beneficiary, applicant, terms,
 // issuingBank, advisingBank. The last three are optional (empty means
 // the API default terms / the contract's banks).
-func (c *CoffeeContract) IssueStandbyLC(ctx contractapi.TransactionContextInterface,
+func (c *CoffeeContract) RequestStandbyLC(ctx contractapi.TransactionContextInterface,
 	standbyLCID, standbyLCNumber, contractID, amountStr, currency, expiryDate,
 	standbyType, purpose, beneficiary, applicant, terms, issuingBankArg, advisingBankArg string) error {
 
-	// ✅ CAPTURE MSP IDENTITY of issuer — only a bank may issue a guarantee
-	issuerMSP, err := ctx.GetClientIdentity().GetMSPID()
+	requesterMSP, err := ctx.GetClientIdentity().GetMSPID()
 	if err != nil {
-		return fmt.Errorf("IssueStandbyLC: failed to get issuer MSP ID: %w", err)
+		return fmt.Errorf("RequestStandbyLC: failed to get requester MSP ID: %w", err)
 	}
-	if !isBankMSP(issuerMSP) {
-		return fmt.Errorf("IssueStandbyLC: unauthorized - only bank members can issue standby LCs, got: %s", issuerMSP)
+	if !isBankMSP(requesterMSP) {
+		return fmt.Errorf("RequestStandbyLC: unauthorized - only bank members can request standby LCs, got: %s", requesterMSP)
 	}
 
-	issuerID, err := ctx.GetClientIdentity().GetID()
+	requesterID, err := ctx.GetClientIdentity().GetID()
 	if err != nil {
-		issuerID = issuerMSP // Fallback to MSP if cert not available
+		return fmt.Errorf("RequestStandbyLC: failed to get requester identity: %w", err)
 	}
 
-	fmt.Printf("IssueStandbyLC: standby LC %s (%s) being issued by %s (MSP: %s)\n", standbyLCID, standbyLCNumber, issuerID, issuerMSP)
+	fmt.Printf("RequestStandbyLC: standby LC %s (%s) requested by %s (MSP: %s)\n", standbyLCID, standbyLCNumber, requesterID, requesterMSP)
 
 	if err := ValidateID(standbyLCID, "standbyLCID"); err != nil {
 		return fmt.Errorf("IssueStandbyLC: %w", err)
@@ -800,6 +831,36 @@ func (c *CoffeeContract) IssueStandbyLC(ctx contractapi.TransactionContextInterf
 	}
 	if existingJSON != nil {
 		return fmt.Errorf("IssueStandbyLC: standby LC %s already exists", standbyLCID)
+	}
+
+	// Check legacy records and reserve the number. Concurrent requests for
+	// the same number conflict on this indexed key during Fabric MVCC
+	// validation, while the range scan covers records created before indexing.
+	numberIndexKey := "STANDBYLCNUM_" + standbyLCNumber
+	existingNumber, err := ctx.GetStub().GetState(numberIndexKey)
+	if err != nil {
+		return fmt.Errorf("RequestStandbyLC: failed to check standby LC number: %w", err)
+	}
+	if existingNumber != nil {
+		return fmt.Errorf("RequestStandbyLC: standby LC number %s already exists", standbyLCNumber)
+	}
+	iterator, err := ctx.GetStub().GetStateByRange("STANDBYLC_", "STANDBYLC_\uffff")
+	if err != nil {
+		return fmt.Errorf("RequestStandbyLC: failed to scan standby LCs: %w", err)
+	}
+	defer iterator.Close()
+	for iterator.HasNext() {
+		entry, err := iterator.Next()
+		if err != nil {
+			return fmt.Errorf("RequestStandbyLC: failed to read standby LC while checking its number: %w", err)
+		}
+		var existing StandbyLetterOfCredit
+		if err := json.Unmarshal(entry.Value, &existing); err != nil {
+			return fmt.Errorf("RequestStandbyLC: invalid standby LC ledger record %s: %w", entry.Key, err)
+		}
+		if existing.StandbyLCNumber == standbyLCNumber {
+			return fmt.Errorf("RequestStandbyLC: standby LC number %s already exists", standbyLCNumber)
+		}
 	}
 
 	// The contract must exist and be APPROVED or COMPLETED. A standby
@@ -851,11 +912,13 @@ func (c *CoffeeContract) IssueStandbyLC(ctx contractapi.TransactionContextInterf
 		Type:            standbyType,
 		Purpose:         purpose,
 		Terms:           terms,
-		Status:          "ISSUED",
+		Status:          "REQUESTED",
 		ExpiryDate:      expiryDate,
-		IssueDate:       txTime.Format(time.RFC3339),
-		IssuedBy:        issuerID,
-		IssuedByMSP:     issuerMSP,
+		IssueDate:       "",
+		IssuedBy:        "",
+		IssuedByMSP:     "",
+		RequestedBy:     requesterID,
+		RequestedByMSP:  requesterMSP,
 		CreatedAt:       txTime,
 		UpdatedAt:       txTime,
 	}
@@ -867,6 +930,9 @@ func (c *CoffeeContract) IssueStandbyLC(ctx contractapi.TransactionContextInterf
 	if err := ctx.GetStub().PutState("STANDBYLC_"+standbyLCID, standbyJSON); err != nil {
 		return fmt.Errorf("IssueStandbyLC: failed to save standby LC: %w", err)
 	}
+	if err := ctx.GetStub().PutState(numberIndexKey, []byte(standbyLCID)); err != nil {
+		return fmt.Errorf("RequestStandbyLC: failed to reserve standby LC number: %w", err)
+	}
 
 	changes := []FieldChange{
 		{FieldName: "standbyLcId", OldValue: "", NewValue: standbyLCID, DataType: "string"},
@@ -874,7 +940,7 @@ func (c *CoffeeContract) IssueStandbyLC(ctx contractapi.TransactionContextInterf
 		{FieldName: "contractId", OldValue: "", NewValue: contractID, DataType: "string"},
 		{FieldName: "amount", OldValue: "", NewValue: fmt.Sprintf("%.2f", amount), DataType: "number"},
 		{FieldName: "type", OldValue: "", NewValue: standbyType, DataType: "string"},
-		{FieldName: "status", OldValue: "", NewValue: "ISSUED", DataType: "string"},
+		{FieldName: "status", OldValue: "", NewValue: "REQUESTED", DataType: "string"},
 	}
 	compliance := ComplianceMetadata{
 		ECTACompliance: true,
@@ -882,14 +948,160 @@ func (c *CoffeeContract) IssueStandbyLC(ctx contractapi.TransactionContextInterf
 		UCP600Check:    true, // Standby LC follows UCP 600 / ISP98
 		EUDRCompliance: true,
 		ICOCompliance:  true,
-		ComplianceNote: "Standby Letter of Credit issued by bank as performance guarantee",
+		ComplianceNote: "Standby Letter of Credit requested by bank maker and awaiting independent checker approval",
 	}
-	if err := c.CreateAuditLog(ctx, "ISSUE", "STANDBY_LC", standbyLCID, "", "ISSUED", changes,
-		"Standby Letter of Credit issued by bank", compliance); err != nil {
-		return fmt.Errorf("IssueStandbyLC: failed to create audit log: %w", err)
+	if err := c.CreateAuditLog(ctx, "REQUEST", "STANDBY_LC", standbyLCID, "", "REQUESTED", changes,
+		"Standby Letter of Credit requested by bank maker", compliance); err != nil {
+		return fmt.Errorf("RequestStandbyLC: failed to create audit log: %w", err)
 	}
 
-	fmt.Printf("=== IssueStandbyLC completed: standby LC %s (%s) issued with status ISSUED ===\n", standbyLCID, standbyLCNumber)
+	fmt.Printf("=== RequestStandbyLC completed: standby LC %s (%s) awaits checker approval ===\n", standbyLCID, standbyLCNumber)
+	return nil
+}
+
+// IssueStandbyLC is retained for compatibility but cannot bypass checker
+// approval and distinct-signer issuance.
+func (c *CoffeeContract) IssueStandbyLC(ctx contractapi.TransactionContextInterface,
+	standbyLCID, standbyLCNumber, contractID, amountStr, currency, expiryDate,
+	standbyType, purpose, beneficiary, applicant, terms, issuingBankArg, advisingBankArg string) error {
+	return fmt.Errorf("IssueStandbyLC is disabled; use RequestStandbyLC, ApproveStandbyLC, and FinalizeStandbyLC")
+}
+
+func (c *CoffeeContract) ApproveStandbyLC(ctx contractapi.TransactionContextInterface, standbyLCID string) error {
+	approverMSP, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("ApproveStandbyLC: failed to get approver MSP ID: %w", err)
+	}
+	if !isBankMSP(approverMSP) {
+		return fmt.Errorf("ApproveStandbyLC: only bank members may approve standby LCs, got: %s", approverMSP)
+	}
+	approverID, err := ctx.GetClientIdentity().GetID()
+	if err != nil {
+		return fmt.Errorf("ApproveStandbyLC: failed to get approver identity: %w", err)
+	}
+
+	key := "STANDBYLC_" + standbyLCID
+	standbyJSON, err := ctx.GetStub().GetState(key)
+	if err != nil {
+		return fmt.Errorf("ApproveStandbyLC: failed to read standby LC: %w", err)
+	}
+	if standbyJSON == nil {
+		return fmt.Errorf("ApproveStandbyLC: standby LC %s does not exist", standbyLCID)
+	}
+
+	var standbyLC StandbyLetterOfCredit
+	if err := json.Unmarshal(standbyJSON, &standbyLC); err != nil {
+		return fmt.Errorf("ApproveStandbyLC: failed to unmarshal standby LC: %w", err)
+	}
+	if standbyLC.Status != "REQUESTED" {
+		return fmt.Errorf("ApproveStandbyLC: standby LC must be REQUESTED, current status: %s", standbyLC.Status)
+	}
+	if standbyLC.RequestedBy == "" {
+		return fmt.Errorf("ApproveStandbyLC: standby LC has no recorded maker identity")
+	}
+	if standbyLC.RequestedBy == approverID {
+		return fmt.Errorf("ApproveStandbyLC: maker and checker must be different Fabric identities")
+	}
+
+	txTime, err := ledgerTransactionTime(ctx)
+	if err != nil {
+		return fmt.Errorf("ApproveStandbyLC: failed to read Fabric transaction timestamp: %w", err)
+	}
+	standbyLC.Status = "APPROVED"
+	standbyLC.ApprovedBy = approverID
+	standbyLC.ApprovedByMSP = approverMSP
+	standbyLC.UpdatedAt = txTime
+	updatedJSON, err := json.Marshal(standbyLC)
+	if err != nil {
+		return fmt.Errorf("ApproveStandbyLC: failed to marshal standby LC: %w", err)
+	}
+	if err := ctx.GetStub().PutState(key, updatedJSON); err != nil {
+		return fmt.Errorf("ApproveStandbyLC: failed to save standby LC: %w", err)
+	}
+
+	changes := []FieldChange{
+		{FieldName: "status", OldValue: "REQUESTED", NewValue: "APPROVED", DataType: "string"},
+		{FieldName: "approvedBy", OldValue: "", NewValue: approverID, DataType: "string"},
+	}
+	compliance := ComplianceMetadata{
+		NBECompliance:  true,
+		UCP600Check:    true,
+		ComplianceNote: "Standby Letter of Credit request approved by a checker independent of its maker.",
+	}
+	if err := c.CreateAuditLog(ctx, "APPROVE", "STANDBY_LC", standbyLCID, "REQUESTED", "APPROVED",
+		changes, "Standby Letter of Credit approved by an independent bank checker", compliance); err != nil {
+		return fmt.Errorf("ApproveStandbyLC: failed to create audit log: %w", err)
+	}
+	return nil
+}
+
+func (c *CoffeeContract) FinalizeStandbyLC(ctx contractapi.TransactionContextInterface, standbyLCID string) error {
+	issuerMSP, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil {
+		return fmt.Errorf("FinalizeStandbyLC: failed to get issuer MSP ID: %w", err)
+	}
+	if !isBankMSP(issuerMSP) {
+		return fmt.Errorf("FinalizeStandbyLC: only bank members may issue standby LCs, got: %s", issuerMSP)
+	}
+	issuerID, err := ctx.GetClientIdentity().GetID()
+	if err != nil {
+		return fmt.Errorf("FinalizeStandbyLC: failed to get issuer identity: %w", err)
+	}
+
+	key := "STANDBYLC_" + standbyLCID
+	standbyJSON, err := ctx.GetStub().GetState(key)
+	if err != nil {
+		return fmt.Errorf("FinalizeStandbyLC: failed to read standby LC: %w", err)
+	}
+	if standbyJSON == nil {
+		return fmt.Errorf("FinalizeStandbyLC: standby LC %s does not exist", standbyLCID)
+	}
+
+	var standbyLC StandbyLetterOfCredit
+	if err := json.Unmarshal(standbyJSON, &standbyLC); err != nil {
+		return fmt.Errorf("FinalizeStandbyLC: failed to unmarshal standby LC: %w", err)
+	}
+	if standbyLC.Status != "APPROVED" {
+		return fmt.Errorf("FinalizeStandbyLC: standby LC must be APPROVED, current status: %s", standbyLC.Status)
+	}
+	if standbyLC.ApprovedBy == "" {
+		return fmt.Errorf("FinalizeStandbyLC: standby LC has no recorded checker identity")
+	}
+	if standbyLC.ApprovedBy == issuerID {
+		return fmt.Errorf("FinalizeStandbyLC: checker and issuer must be different Fabric identities")
+	}
+
+	txTime, err := ledgerTransactionTime(ctx)
+	if err != nil {
+		return fmt.Errorf("FinalizeStandbyLC: failed to read Fabric transaction timestamp: %w", err)
+	}
+	standbyLC.Status = "ISSUED"
+	standbyLC.IssueDate = txTime.Format(time.RFC3339)
+	standbyLC.IssuedBy = issuerID
+	standbyLC.IssuedByMSP = issuerMSP
+	standbyLC.UpdatedAt = txTime
+	updatedJSON, err := json.Marshal(standbyLC)
+	if err != nil {
+		return fmt.Errorf("FinalizeStandbyLC: failed to marshal standby LC: %w", err)
+	}
+	if err := ctx.GetStub().PutState(key, updatedJSON); err != nil {
+		return fmt.Errorf("FinalizeStandbyLC: failed to save standby LC: %w", err)
+	}
+
+	changes := []FieldChange{
+		{FieldName: "status", OldValue: "APPROVED", NewValue: "ISSUED", DataType: "string"},
+		{FieldName: "issueDate", OldValue: "", NewValue: standbyLC.IssueDate, DataType: "date"},
+		{FieldName: "issuedBy", OldValue: "", NewValue: issuerID, DataType: "string"},
+	}
+	compliance := ComplianceMetadata{
+		NBECompliance:  true,
+		UCP600Check:    true,
+		ComplianceNote: "Standby Letter of Credit issued by an approver independent of its checker.",
+	}
+	if err := c.CreateAuditLog(ctx, "ISSUE", "STANDBY_LC", standbyLCID, "APPROVED", "ISSUED",
+		changes, "Standby Letter of Credit issued by an independent bank approver", compliance); err != nil {
+		return fmt.Errorf("FinalizeStandbyLC: failed to create audit log: %w", err)
+	}
 	return nil
 }
 
@@ -948,103 +1160,13 @@ func (c *CoffeeContract) QueryAllStandbyLCs(ctx contractapi.TransactionContextIn
 	return standbyLCs, nil
 }
 
-// CreateAndIssueLC - Bank creates and issues LC in one step (bypasses request/approve workflow)
-// This is used when the bank receives an LC from an issuing bank and needs to register it directly
+// CreateAndIssueLC is retained for compatibility but disabled because every
+// LC must pass through checker approval before issuance.
 func (c *CoffeeContract) CreateAndIssueLC(ctx contractapi.TransactionContextInterface,
 	lcID, contractID, exporterID, issuingBank, advisingBank, beneficiary, applicant,
 	amountStr, currency, expiryDate, latestShipmentDate, portOfLoading, portOfDischarge,
 	paymentTerms, partialShipmentStr, transhipmentStr string) error {
-
-	// Verify caller is a bank
-	issuerMSP, err := ctx.GetClientIdentity().GetMSPID()
-	if err != nil {
-		return fmt.Errorf("CreateAndIssueLC: failed to get issuer MSP ID: %w", err)
-	}
-	if !isBankMSP(issuerMSP) {
-		return fmt.Errorf("CreateAndIssueLC: unauthorized - only bank members can create LCs, got: %s", issuerMSP)
-	}
-
-	issuerID, err := ctx.GetClientIdentity().GetID()
-	if err != nil {
-		issuerID = issuerMSP
-	}
-
-	fmt.Printf("CreateAndIssueLC: Creating LC %s by %s (MSP: %s)\n", lcID, issuerID, issuerMSP)
-
-	// Parse amount
-	amount, err := strconv.ParseFloat(amountStr, 64)
-	if err != nil {
-		return fmt.Errorf("CreateAndIssueLC: invalid amount: %w", err)
-	}
-
-	// Get transaction timestamp
-	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
-	if err != nil {
-		return fmt.Errorf("failed to get tx timestamp: %v", err)
-	}
-	txTime := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC()
-
-	// Create LC with ISSUED status directly
-	lc := LetterOfCredit{
-		LCID:                lcID,
-		ContractID:          contractID,
-		ExporterID:          exporterID,
-		IssuingBank:         issuingBank,
-		AdvisingBank:        advisingBank,
-		Beneficiary:         beneficiary,
-		Amount:              amount,
-		Currency:            currency,
-		Status:              "ISSUED",
-		ExpiryDate:          expiryDate,
-		Terms:               paymentTerms,
-		IssueDate:           txTime.Format(time.RFC3339),
-		IssuedBy:            issuerID,
-		IssuedByMSP:         issuerMSP,
-		Documents:           []string{},
-		Amendments:          []LCAmendment{},
-		AmendmentCount:      0,
-		Discrepancies:       []LCDiscrepancy{},
-		DiscrepancyResolved: true,
-		NegotiationStatus:   "NOT_STARTED",
-		CreatedAt:           txTime,
-		UpdatedAt:           txTime,
-	}
-
-	lcJSON, err := json.Marshal(lc)
-	if err != nil {
-		return fmt.Errorf("failed to marshal LC: %v", err)
-	}
-
-	err = ctx.GetStub().PutState("LC_"+lcID, lcJSON)
-	if err != nil {
-		return err
-	}
-
-	// Create audit trail
-	changes := []FieldChange{
-		{FieldName: "lcId", OldValue: "", NewValue: lcID, DataType: "string"},
-		{FieldName: "contractId", OldValue: "", NewValue: contractID, DataType: "string"},
-		{FieldName: "amount", OldValue: "", NewValue: fmt.Sprintf("%.2f", amount), DataType: "number"},
-		{FieldName: "status", OldValue: "", NewValue: "ISSUED", DataType: "string"},
-	}
-
-	compliance := ComplianceMetadata{
-		ECTACompliance: true,
-		NBECompliance:  true,
-		UCP600Check:    true,
-		EUDRCompliance: true,
-		ICOCompliance:  true,
-		ComplianceNote: "LC created and issued by bank in single operation",
-	}
-
-	err = c.CreateAuditLog(ctx, "CREATE", "LC", lcID, "", "ISSUED", changes,
-		"Letter of Credit created and issued by bank", compliance)
-	if err != nil {
-		return fmt.Errorf("CreateAndIssueLC: failed to create audit log: %w", err)
-	}
-
-	fmt.Printf("=== CreateAndIssueLC completed: LC %s created with status ISSUED ===\n", lcID)
-	return nil
+	return fmt.Errorf("CreateAndIssueLC is disabled; create the LC through RequestLC, then require ApproveLC and IssueLC")
 }
 
 // ReadLC - Get Letter of Credit details
@@ -1081,14 +1203,10 @@ func (c *CoffeeContract) ReadLC(ctx contractapi.TransactionContextInterface,
 	return &lc, nil
 }
 
-// UpdateLCStatus - Update LC status
-// validLCTransitions is only for generic LC edits. Guarded lifecycle steps
-// (forex allocation, payment-document verification, payment release, and
-// settlement) are written by their dedicated methods after validating their
-// linked records; a generic status update must never impersonate those steps.
-var validLCTransitions = map[string]map[string]bool{
-	"AMENDED": {"ISSUED": true},
-}
+// UpdateLCStatus only supports status transitions that are not governed by a
+// dedicated lifecycle method. Amendment re-issuance must pass checker approval
+// and IssueLC's distinct-signer check.
+var validLCTransitions = map[string]map[string]bool{}
 
 func validateLCStatusTransition(currentStatus, newStatus string) error {
 	if !validLCTransitions[currentStatus][newStatus] {
@@ -1130,6 +1248,9 @@ func (c *CoffeeContract) UpdateLCStatus(ctx contractapi.TransactionContextInterf
 		return fmt.Errorf("failed to unmarshal LC: %v", err)
 	}
 	previousStatus := lc.Status
+	if previousStatus == "AMENDED" && newStatus == "ISSUED" {
+		return fmt.Errorf("UpdateLCStatus: amended LC must receive checker approval and use IssueLC")
+	}
 	if err := validateLCStatusTransition(previousStatus, newStatus); err != nil {
 		return fmt.Errorf("UpdateLCStatus: %w", err)
 	}
@@ -1270,24 +1391,20 @@ func (c *CoffeeContract) AmendLC(ctx contractapi.TransactionContextInterface,
 		lc.Terms = newTerms
 	}
 
-	// Create amendment record
+	// Amendments remain pending until an independent checker approves them.
 	amendment := LCAmendment{
 		AmendmentNo:   lc.AmendmentCount + 1,
 		AmendmentDate: txTime,
 		Changes:       changesDescription,
-		Status:        "ACCEPTED", // Auto-accepted in this implementation
+		Status:        "PENDING",
 		RequestedBy:   amendedBy,
-		ApprovedBy:    amendedBy,
 	}
 
 	// Add amendment to history
 	lc.Amendments = append(lc.Amendments, amendment)
 	lc.AmendmentCount = lc.AmendmentCount + 1
-	// The LC itself moves to AMENDED (status-transition audit §17 #5):
-	// the old code left it ISSUED, so the AMENDED state in the validator
-	// table was unreachable. UpdateLCStatus accepts AMENDED ->
-	// ISSUED/FOREX_ALLOCATED/UTILIZED/EXPIRED, so the amended LC can be
-	// re-issued or utilised from here.
+	// The amended LC returns to APPROVED only after an independent checker
+	// approves the latest amendment; issuance then uses IssueLC.
 	lc.Status = "AMENDED"
 	lc.UpdatedAt = txTime
 

@@ -503,20 +503,12 @@ logTest('Banking Route - LC Issuance');
 
 const bankingRoute = readFile('../src/routes/banking.ts');
 
-test('Routes', 'Banking imports LCService', () => {
-  return bankingRoute.includes('LCService');
-});
-
 test('Routes', 'Banking has LC issue endpoint', () => {
   return bankingRoute.includes('/lc/issue') || bankingRoute.includes('lc/issue');
 });
 
-test('Routes', 'Banking calls lcService.issueLC', () => {
-  return bankingRoute.includes('lcService.issueLC');
-});
-
-test('Routes', 'Banking passes lcData object', () => {
-  return bankingRoute.match(/issueLC\s*\(\s*\{[\s\S]*lcID/);
+test('Routes', 'Banking rejects one-step LC issuance', () => {
+  return bankingRoute.includes('LC_CHECKER_APPROVAL_REQUIRED');
 });
 
 test('Routes', 'Banking no duplicate responses', () => {

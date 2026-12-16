@@ -201,8 +201,9 @@ show_usage() {
     echo "Usage: $0 [OPTIONS]"
     echo ""
     echo "Options:"
-    echo "  --mode MODE           Startup mode: dev (default) or production"
-    echo "                        production is a strict local test profile, not a deployment"
+    echo "  --mode MODE           Startup mode: dev (default) or production build"
+    echo "                        Both use strict workflow parity on local services"
+    echo "                        production build is still not a production deployment"
     echo "  --skip-prerequisites   Skip prerequisite checks (not recommended)"
     echo "  --skip-build          Skip npm install steps"
     echo "  --skip-blockchain     Skip blockchain network startup"
@@ -213,34 +214,31 @@ show_usage() {
     echo "  --help, -h            Show this help message"
     echo ""
     echo "Examples:"
-    echo "  ./start-all.sh --mode dev         # Development profile (local payment mock enabled)"
-    echo "  ./start-all.sh --mode production  # Local dev-mirror profile (simulations enabled)"
-    echo "  ./start-all.sh                    # Defaults to development mode"
+    echo "  ./start-all.sh --mode dev         # Hot reload with production workflow gates"
+    echo "  ./start-all.sh --mode production  # Production build with local test providers"
+    echo "  ./start-all.sh                    # Defaults to the development mirror"
     echo "  ./start-all.sh --skip-build       # Skip npm install"
     echo "  ./start-all.sh --skip-blockchain  # Skip local Fabric setup"
 }
 
 configure_startup_mode() {
     export NODE_ENV="development"
+    export CECBS_DEPLOYMENT_PROFILE="dev-mirror"
+    export CECBS_LOCAL_TEST_SIMULATIONS_ENABLED="true"
+    export FABRIC_REQUIRED="true"
+    export FABRIC_REQUIRE_USER_IDENTITIES="true"
+    export FABRIC_DEV_LOCAL_MSP_IDENTITIES="true"
+    export FABRIC_MIN_ORDERER_CONSENTERS="3"
+    export SKIP_SERVICE_CHARGES="false"
+    export CBE_BIRR_MOCK_ENABLED="true"
+    export SWIFT_TRANSPORT_MODE="mock"
+    export SWIFT_MOCK_SEND_ENABLED="true"
+    export SWIFT_SIMULATION_ENABLED="true"
 
     if [ "$START_MODE" = "production" ]; then
-        export CECBS_DEPLOYMENT_PROFILE="dev-mirror"
-        export CECBS_LOCAL_TEST_SIMULATIONS_ENABLED="true"
-        export FABRIC_REQUIRED="true"
-        export SKIP_SERVICE_CHARGES="false"
-        export CBE_BIRR_MOCK_ENABLED="true"
-        export SWIFT_TRANSPORT_MODE="mock"
-        export SWIFT_MOCK_SEND_ENABLED="true"
-        export SWIFT_SIMULATION_ENABLED="true"
-        write_warning "Production mode here is a local test profile with simulated payment flows; it is not production deployment."
+        write_warning "Running the production build against local test services and simulated providers; this is not a production deployment."
     else
-        export CECBS_DEPLOYMENT_PROFILE="development"
-        export CECBS_LOCAL_TEST_SIMULATIONS_ENABLED="false"
-        export CBE_BIRR_MOCK_ENABLED="true"
-        export SWIFT_TRANSPORT_MODE="mock"
-        export SWIFT_MOCK_SEND_ENABLED="true"
-        export SWIFT_SIMULATION_ENABLED="true"
-        write_info "Development mode selected; CBE Birr and SWIFT simulations are enabled."
+        write_info "Development uses the dev-mirror profile: strict workflow gates with explicitly simulated local providers."
     fi
 }
 
@@ -407,12 +405,20 @@ is_api_ipfs_configured() {
     printf '%s' "$body" | grep -q '"ipfs"[[:space:]]*:[[:space:]]*true'
 }
 
+# Read listening PIDs through the repository's Windows/Linux/macOS helper.
+get_listening_pids() {
+    node -e 'const { getListeningPids } = require(process.argv[1]); console.log(getListeningPids(Number(process.argv[2])).join(" "));' \
+        "$PROJECT_ROOT/scripts/kill-port.js" "$1"
+}
+
 # Gracefully stop only the API process already verified by its /health route.
-# This is needed once to load newly generated IPFS settings into an old host
-# process; never force-kill it if it does not shut down cleanly.
+# This refreshes a stale Fabric gateway without terminating an unverified process.
 stop_host_api_for_reconfiguration() {
     local pids pid attempt
-    pids=$(lsof -ti:"$API_PORT" 2>/dev/null || true)
+    if ! pids=$(get_listening_pids "$API_PORT"); then
+        write_error "Could not identify the API listener PID"
+        return 1
+    fi
     if [ -z "$pids" ]; then
         write_error "API answered health checks, but its listener PID could not be identified"
         return 1
@@ -928,11 +934,20 @@ cleanup_ports() {
     # occupant is the healthy live service. Anything else on the port
     # (stale dev server, leftover process) is still killed.
     for port in "${CRITICAL_PORTS[@]}"; do
-        local pids=$(lsof -ti:$port 2>/dev/null || true)
+        local pids
+        if ! pids=$(get_listening_pids "$port"); then
+            write_error "Could not identify the listener PID on port $port"
+            return 1
+        fi
 
         if [ -z "$pids" ]; then
-            write_success "Port $port is already free"
-            ports_already_free=$((ports_already_free + 1))
+            if test_port "$port"; then
+                write_warning "Port $port accepts connections but no listener PID was found; leaving it untouched"
+                ports_left_running=$((ports_left_running + 1))
+            else
+                write_success "Port $port is already free"
+                ports_already_free=$((ports_already_free + 1))
+            fi
             continue
         fi
 
@@ -973,26 +988,14 @@ cleanup_ports() {
         write_step "  └─ Terminating processes on port $port..."
         echo "$pids" | xargs kill -9 2>/dev/null || true
 
-        # Also kill known API/UI dev processes (narrow patterns only, so
-        # unrelated node processes are not touched). These run ONLY on
-        # the kill path above — never when a healthy service was skipped.
-        pkill -9 -f "ts-node.*server.ts" 2>/dev/null || true
-        pkill -9 -f "node dist/server.js" 2>/dev/null || true
-        pkill -9 -f "next-server" 2>/dev/null || true
-
         # Verify port is now free
         sleep 1
-        if ! lsof -ti:$port &>/dev/null; then
+        if ! test_port "$port"; then
             write_success "  └─ Port $port is now FREE and ready for managed startup"
             ports_cleaned=$((ports_cleaned + 1))
         else
-            write_warning "  └─ Port $port may still be in use - trying force kill..."
-            sudo fuser -k ${port}/tcp 2>/dev/null || true
-            sleep 1
-            if ! lsof -ti:$port &>/dev/null; then
-                write_success "  └─ Port $port is now FREE"
-                ports_cleaned=$((ports_cleaned + 1))
-            fi
+            write_error "Port $port is still occupied after stopping its identified listener PID(s)"
+            return 1
         fi
     done
 
@@ -1019,7 +1022,8 @@ cleanup_ports() {
                     *.ui.pid)  is_ui_running && pid_is_live_service=true ;;
                 esac
                 if [ "$pid_is_live_service" = true ]; then
-                    write_info "PID file $pid_file points at the healthy live service (PID $old_pid) — leaving the process running, removing only the stale file"
+                    write_info "PID file $pid_file points at the healthy live service (PID $old_pid) — preserving the process and its PID file"
+                    continue
                 elif ps -p "$old_pid" &>/dev/null; then
                     write_step "Killing orphaned process (PID: $old_pid)..."
                     kill -9 "$old_pid" 2>/dev/null || true
@@ -1038,6 +1042,12 @@ cleanup_ports() {
 
 install_dependencies() {
     if [ "$SKIP_BUILD" = true ]; then
+        if [ "$START_MODE" = "production" ]; then
+            if [ ! -f "$API_DIR/dist/server.js" ] || [ ! -f "$UI_DIR/.next/BUILD_ID" ]; then
+                write_error "Production mode with --skip-build requires existing API dist/server.js and UI .next/BUILD_ID artifacts"
+                return 1
+            fi
+        fi
         write_info "Skipping dependency installation (--skip-build flag)"
         return 0
     fi
@@ -1062,6 +1072,10 @@ install_dependencies() {
         npm run build 2>&1 | tail -5
         if [ ${PIPESTATUS[0]} -eq 0 ]; then
             write_success "API built successfully"
+        elif [ "$START_MODE" = "production" ]; then
+            write_error "API production build failed"
+            cd "$PROJECT_ROOT"
+            return 1
         else
             write_warning "API build had issues (may be normal if already built)"
         fi
@@ -1076,6 +1090,16 @@ install_dependencies() {
         write_success "UI dependencies installed"
     else
         write_info "UI dependencies already installed (skipping)"
+    fi
+
+    if [ "$START_MODE" = "production" ]; then
+        write_step "Building UI production artifacts..."
+        if ! (cd "$UI_DIR" && npm run build); then
+            write_error "UI production build failed"
+            cd "$PROJECT_ROOT"
+            return 1
+        fi
+        write_success "UI production build completed"
     fi
     cd "$PROJECT_ROOT"
 }
@@ -1236,6 +1260,25 @@ start_blockchain_network() {
         sleep 15
         fi
     fi
+
+    local main_ha_crypto="$PROJECT_ROOT/blockchain/ha-local/main/crypto"
+    if [ -e "$main_ha_crypto" ]; then
+        for node in 1 2; do
+            if [ ! -s "$main_ha_crypto/orderer-main-ha-$node/tls/server.crt" ] || \
+                [ ! -s "$main_ha_crypto/orderer-main-ha-$node/tls/server.key" ]; then
+                write_error "Partial coffeechannel HA identities found; refusing to replace them"
+                return 1
+            fi
+        done
+        write_step "Starting coffeechannel Raft HA orderers..."
+        if ! $COMPOSE -p cecbs-main-ha -f "$PROJECT_ROOT/docker-compose-fabric-main-ha.yml" up -d; then
+            write_error "Could not start the coffeechannel HA orderers"
+            return 1
+        fi
+    else
+        write_warning "coffeechannel still needs its one-time three-orderer migration"
+        write_info "Run: bash scripts/migrate-coffeechannel-to-raft-ha.sh --dry-run, then --apply"
+    fi
     
     wait_for_port $POSTGRES_PORT "PostgreSQL" 45 || write_warning "PostgreSQL may not be ready"
     wait_for_port $ORDERER_PORT "Orderer" 60 || write_warning "Orderer may not be ready"
@@ -1277,14 +1320,19 @@ start_blockchain_network() {
     # `|| echo "0"` appended a SECOND 0, so PEER_COUNT became "0\n0"
     # and the -lt test below died with "integer expression expected".
     PEER_COUNT=$(docker ps 2>/dev/null | grep -c "peer0\." || true)
-    ORDERER_COUNT=$(docker ps 2>/dev/null | grep -c "orderer\." || true)
+    ORDERER_COUNT=$(docker ps --format '{{.Names}}' 2>/dev/null | awk '
+        $0 == "orderer.cecbs.et" ||
+        $0 == "orderer-main-ha-1.cecbs.et" ||
+        $0 == "orderer-main-ha-2.cecbs.et" { count++ }
+        END { print count + 0 }
+    ')
 
     echo ""
     write_info "Running containers:"
     echo "  • Peers: $PEER_COUNT/6"
-    echo "  • Orderer: $ORDERER_COUNT/1"
+    echo "  • Orderers: $ORDERER_COUNT/3"
 
-    if [ "$PEER_COUNT" -lt 6 ] || [ "$ORDERER_COUNT" -lt 1 ]; then
+    if [ "$PEER_COUNT" -lt 6 ] || [ "$ORDERER_COUNT" -lt 3 ]; then
         write_error "Not all required containers are running!"
         write_info "Check logs: $COMPOSE -f docker-compose-fabric.yml logs"
         exit 1
@@ -1904,6 +1952,33 @@ initialize_database() {
     fi
 }
 
+provision_local_fabric_identities() {
+    local deployment_profile
+    deployment_profile=$(cd "$API_DIR" && node -r dotenv/config -p 'String(process.env.CECBS_DEPLOYMENT_PROFILE || "development").trim().toLowerCase()')
+    if [ "$deployment_profile" != "dev-mirror" ] && [ "$deployment_profile" != "development-mirror" ]; then
+        return 0
+    fi
+
+    write_step "Provisioning local per-user Fabric identities..."
+    local local_identity_mode
+    local_identity_mode=$(cd "$API_DIR" && node -r dotenv/config -p 'process.env.FABRIC_DEV_LOCAL_MSP_IDENTITIES || "false"')
+    if [ "$local_identity_mode" != "true" ]; then
+        write_error "dev-mirror requires FABRIC_DEV_LOCAL_MSP_IDENTITIES=true for local identity provisioning"
+        return 1
+    fi
+    if [ ! -f "$API_DIR/dist/scripts/provisionLocalPortalIdentities.js" ]; then
+        if ! (cd "$API_DIR" && npm run build); then
+            write_error "API build failed; local Fabric identities could not be provisioned"
+            return 1
+        fi
+    fi
+    if ! (cd "$API_DIR" && node -r dotenv/config dist/scripts/provisionLocalPortalIdentities.js); then
+        write_error "Local Fabric identity provisioning failed"
+        return 1
+    fi
+    write_success "Local per-user Fabric identities are ready"
+}
+
 ################################################################################
 # PHASE 7: Start API Server
 ################################################################################
@@ -1925,15 +2000,48 @@ start_api_server() {
             return 0
         fi
         write_warning "API is healthy but its Fabric gateway is stale or not ready"
+        if docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^cecbs-api$'; then
+            write_step "Restarting Docker API to refresh its Fabric gateway..."
+            if ! docker restart cecbs-api >/dev/null 2>&1; then
+                write_error "Failed to restart Docker API container"
+                return 1
+            fi
+            for attempt in $(seq 1 30); do
+                existing_readiness=$(api_fabric_readiness_response)
+                if api_fabric_is_ready "$existing_readiness"; then
+                    write_success "Docker API is healthy and Fabric-ready on http://localhost:$API_PORT"
+                    API_STARTED=true
+                    API_RESPONDING=true
+                    if is_api_ipfs_configured; then API_IPFS_CONFIGURED=true; fi
+                    return 0
+                fi
+                sleep 2
+            done
+            write_error "Docker API did not become Fabric-ready after restart: $existing_readiness"
+            return 1
+        fi
+        write_step "Gracefully restarting the host API to reconnect its Fabric gateway..."
+        if ! stop_host_api_for_reconfiguration; then
+            write_error "The API is not Fabric-ready and could not be stopped safely"
+            return 1
+        fi
+        write_success "Host API stopped cleanly; starting it with the current dev-mirror configuration"
     fi
 
     local api_health
     api_health=$(api_health_response)
     if [ -n "$api_health" ]; then
-        write_warning "API is responding at http://${API_HOST}:${API_PORT}, but is not healthy yet: $api_health"
-        write_info "Preserving the host API process; startup will not terminate a responding service"
+        local refreshed_readiness
+        refreshed_readiness=$(api_fabric_readiness_response)
+        if api_fabric_is_ready "$refreshed_readiness"; then
+            write_success "API process reconnected to Fabric on http://${API_HOST}:${API_PORT}"
+            API_STARTED=true
+            API_RESPONDING=true
+            return 0
+        fi
+        write_error "API process returned after shutdown but is still not Fabric-ready: $refreshed_readiness"
         API_RESPONDING=true
-        return 0
+        return 1
     fi
 
     # If this is the Docker-managed API, give its current process time to
@@ -1976,7 +2084,11 @@ start_api_server() {
     write_step "Starting host API server..."
     (
         cd "$API_DIR" || exit 1
-        nohup npm run dev >> "$PROJECT_ROOT/logs/api.log" 2>&1 </dev/null &
+        if [ "$START_MODE" = "production" ]; then
+            nohup npm start >> "$PROJECT_ROOT/logs/api.log" 2>&1 </dev/null &
+        else
+            nohup npm run dev >> "$PROJECT_ROOT/logs/api.log" 2>&1 </dev/null &
+        fi
         echo $! > "$PROJECT_ROOT/.api.pid"
     )
 
@@ -2019,7 +2131,11 @@ start_ui_server() {
     write_step "Starting host UI server..."
     (
         cd "$UI_DIR" || exit 1
-        nohup npm run dev >> "$PROJECT_ROOT/logs/ui.log" 2>&1 </dev/null &
+        if [ "$START_MODE" = "production" ]; then
+            nohup env NODE_ENV=production npm start >> "$PROJECT_ROOT/logs/ui.log" 2>&1 </dev/null &
+        else
+            nohup npm run dev >> "$PROJECT_ROOT/logs/ui.log" 2>&1 </dev/null &
+        fi
         echo $! > "$PROJECT_ROOT/.ui.pid"
     )
 
@@ -2260,6 +2376,22 @@ initialize_nbe_data() {
         return 1
     fi
 
+    if [ -t 0 ]; then
+        if [ -z "${NBE_USERNAME:-}" ]; then
+            read -r -p "NBE account username: " NBE_USERNAME
+        fi
+        if [ -z "${NBE_PASSWORD:-}" ]; then
+            read -r -s -p "NBE account password: " NBE_PASSWORD
+            printf '\n'
+        fi
+    fi
+    if [ -z "${NBE_USERNAME:-}" ] || [ -z "${NBE_PASSWORD:-}" ]; then
+        NBE_STATUS="credentials-missing"
+        write_error "NBE_USERNAME and NBE_PASSWORD are required to apply NBE data; no default credentials are used."
+        return 1
+    fi
+    export NBE_USERNAME NBE_PASSWORD
+
     write_success "API is running and healthy - applying supplied current NBE data..."
 
     # Run the NBE initialization script
@@ -2466,6 +2598,7 @@ main() {
     create_channel
     initialize_chaincode
     initialize_database
+    provision_local_fabric_identities
     prepare_ipfs_and_api
     if ! start_api_server; then
         write_warning "API startup did not complete; see the API log and Phase 7 output."
@@ -2642,14 +2775,14 @@ show_manual_startup_instructions() {
     write_info "API/UI startup is managed automatically; a healthy existing API or UI is preserved."
     write_info "Manual commands are shown below for troubleshooting or restarting services."
     if [ "$START_MODE" = "production" ]; then
-        write_info "Strict local profile with simulated CBE Birr and SWIFT flows; simulated payments are not real provider transactions."
+        write_info "Production build against strict local mirror; simulated provider flows are not real transactions."
         write_info "API (build, then run with explicit local simulation opt-in):"
-        echo "  cd \"$API_DIR\" && npm run build && NODE_ENV=development CECBS_DEPLOYMENT_PROFILE=dev-mirror CECBS_LOCAL_TEST_SIMULATIONS_ENABLED=true FABRIC_REQUIRED=true SKIP_SERVICE_CHARGES=false CBE_BIRR_MOCK_ENABLED=true SWIFT_TRANSPORT_MODE=mock SWIFT_MOCK_SEND_ENABLED=true SWIFT_SIMULATION_ENABLED=true npm start"
+        echo "  cd \"$API_DIR\" && npm run build && NODE_ENV=development CECBS_DEPLOYMENT_PROFILE=dev-mirror CECBS_LOCAL_TEST_SIMULATIONS_ENABLED=true FABRIC_REQUIRED=true FABRIC_REQUIRE_USER_IDENTITIES=true FABRIC_DEV_LOCAL_MSP_IDENTITIES=true FABRIC_MIN_ORDERER_CONSENTERS=3 SKIP_SERVICE_CHARGES=false CBE_BIRR_MOCK_ENABLED=true SWIFT_TRANSPORT_MODE=mock SWIFT_MOCK_SEND_ENABLED=true SWIFT_SIMULATION_ENABLED=true npm start"
         write_info "UI (production build and server):"
         echo "  cd \"$UI_DIR\" && npm run build && npm start"
     else
-        write_info "Development profile: CBE Birr and SWIFT simulations are enabled."
-        write_info "API: cd \"$API_DIR\" && NODE_ENV=development CECBS_DEPLOYMENT_PROFILE=development CBE_BIRR_MOCK_ENABLED=true SWIFT_TRANSPORT_MODE=mock SWIFT_MOCK_SEND_ENABLED=true SWIFT_SIMULATION_ENABLED=true npm run dev"
+        write_info "Development uses the dev-mirror profile; local identity provisioning must complete first."
+        write_info "API: cd \"$API_DIR\" && NODE_ENV=development CECBS_DEPLOYMENT_PROFILE=dev-mirror CECBS_LOCAL_TEST_SIMULATIONS_ENABLED=true FABRIC_REQUIRED=true FABRIC_REQUIRE_USER_IDENTITIES=true FABRIC_DEV_LOCAL_MSP_IDENTITIES=true FABRIC_MIN_ORDERER_CONSENTERS=3 SKIP_SERVICE_CHARGES=false CBE_BIRR_MOCK_ENABLED=true SWIFT_TRANSPORT_MODE=mock SWIFT_MOCK_SEND_ENABLED=true SWIFT_SIMULATION_ENABLED=true npm run dev"
         write_info "UI:  cd \"$UI_DIR\" && npm run dev"
     fi
     if [ "$NGINX_CERT_STATUS" = "running" ]; then

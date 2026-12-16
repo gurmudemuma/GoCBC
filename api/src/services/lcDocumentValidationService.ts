@@ -160,6 +160,51 @@ export class LCDocumentValidationService {
         validationDetails.approvalDocuments = approvalCheck.validationDetails;
       }
 
+      // Contract approval records the ECTA signature asynchronously. Keep the
+      // bank from issuing the LC until every active required contract document
+      // has a detached signature and a committed Fabric signature transaction.
+      const requiredApprovalTypes = getRequiredDocuments('APPROVAL')
+        .filter((document) => document.required)
+        .map((document) => document.documentType);
+      const activeApprovalDocuments = await this.dbService.all(
+        `SELECT document_id, document_type
+         FROM documents
+         WHERE entity_type = 'CONTRACT'
+           AND entity_id = $1
+           AND status IN ('active', 'approved')
+           AND document_type = ANY($2::varchar[])`,
+        [contractId, requiredApprovalTypes]
+      );
+      const activeDocumentIds = activeApprovalDocuments.map((document: any) => document.document_id);
+      const committedEctaSignatures = activeDocumentIds.length > 0
+        ? await this.dbService.all(
+          `SELECT DISTINCT document_id
+           FROM document_signatures
+           WHERE document_id = ANY($1::varchar[])
+             AND signer_org = 'ECTAMSP'
+             AND signature_type = 'APPROVE'
+             AND detached_signature_created = TRUE
+             AND blockchain_tx_id IS NOT NULL
+             AND COALESCE(document_hash_signed, '') <> ''`,
+          [activeDocumentIds]
+        )
+        : [];
+      const signedDocumentIds = new Set(
+        committedEctaSignatures.map((signature: any) => String(signature.document_id))
+      );
+      const pendingEctaSignatures = activeApprovalDocuments
+        .filter((document: any) => !signedDocumentIds.has(String(document.document_id)))
+        .map((document: any) => String(document.document_id));
+      validationDetails.ectaDocumentSignatures = {
+        requiredDocumentIds: activeDocumentIds,
+        pendingDocumentIds: pendingEctaSignatures,
+      };
+      if (pendingEctaSignatures.length > 0) {
+        missingRequirements.push(
+          `ECTA approval signatures are pending for ${pendingEctaSignatures.length} contract document(s)`
+        );
+      }
+
       // 4. Check LC status
       const lc = await this.dbService.get(
         'SELECT status FROM letters_of_credit WHERE lc_id = $1',
@@ -175,10 +220,8 @@ export class LCDocumentValidationService {
         };
       }
 
-      // 4. Check LC status — APPROVED for a first issue; an AMENDED LC is
-      // also issuable (F1 re-issue: the caller passes ['APPROVED',
-      // 'AMENDED']). The default is unchanged, so the document-checklist
-      // endpoint that calls this without the argument keeps its old gate.
+      // 4. Check LC status. Amendments must pass checker approval first,
+      // which returns the ledger and database status to APPROVED.
       if (!allowedStatuses.includes(lc.status)) {
         return {
           canIssue: false,

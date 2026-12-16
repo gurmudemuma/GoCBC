@@ -125,6 +125,174 @@ func TestCreateShipmentOnlyPhantomLCRefuses(t *testing.T) {
 	}
 }
 
+func TestIssueLCRequiresDifferentApproverIdentity(t *testing.T) {
+	stub := newTestStub(t)
+	lcID := "LC-VERIFY-SEPARATE-APPROVAL"
+	seedState(t, stub, "LC_"+lcID, faLCJSON(lcID, "REQUESTED"))
+
+	setTestCreator(t, stub, "BanksMSP", "checker@banks.cecbs.et")
+	status, _, message := invokeMsg(t, stub, "ApproveLC", lcID, "CBE", "CBE", "Exporter FA")
+	if status != 200 {
+		t.Fatalf("ApproveLC: status %d, message %s", status, message)
+	}
+
+	status, _, message = invokeMsg(t, stub, "IssueLC", lcID, "UCP600")
+	if status == 200 || !strings.Contains(message, "different Fabric identities") {
+		t.Fatalf("IssueLC by the same identity: status %d, message %s", status, message)
+	}
+
+	setTestCreator(t, stub, "BanksMSP", "approver@banks.cecbs.et")
+	status, _, message = invokeMsg(t, stub, "IssueLC", lcID, "UCP600")
+	if status != 200 {
+		t.Fatalf("IssueLC by a different identity: status %d, message %s", status, message)
+	}
+}
+
+func TestIssueLCRequiresRecordedApproverIdentity(t *testing.T) {
+	stub := newTestStub(t)
+	lcID := "LC-VERIFY-MISSING-APPROVER"
+	seedState(t, stub, "LC_"+lcID, faLCJSON(lcID, "APPROVED"))
+	setTestCreator(t, stub, "BanksMSP", "approver@banks.cecbs.et")
+
+	status, _, message := invokeMsg(t, stub, "IssueLC", lcID, "UCP600")
+	if status == 200 || !strings.Contains(message, "no recorded approver identity") {
+		t.Fatalf("IssueLC without an approver identity: status %d, message %s", status, message)
+	}
+}
+
+func TestCreateAndIssueLCIsDisabled(t *testing.T) {
+	stub := newTestStub(t)
+	setTestCreator(t, stub, "BanksMSP")
+	lcID := "LC-VERIFY-DISABLED-DIRECT"
+
+	status, _, message := invokeMsg(t, stub, "CreateAndIssueLC",
+		lcID, "CONT-1", "EXP-1", "CBE", "CBE", "Exporter", "Buyer",
+		"10000", "USD", "2027-01-01", "2026-12-01", "Addis", "Djibouti",
+		"Sight", "false", "false")
+	if status == 200 || !strings.Contains(message, "is disabled") {
+		t.Fatalf("CreateAndIssueLC should be disabled: status %d, message %s", status, message)
+	}
+
+	status, payload := invoke(t, stub, "ReadLC", lcID)
+	if status == 200 {
+		t.Fatalf("disabled CreateAndIssueLC wrote an LC: %s", payload)
+	}
+}
+
+func TestAmendedLCRequiresCheckerThenDifferentIssuer(t *testing.T) {
+	stub := newTestStub(t)
+	lcID := "LC-VERIFY-AMEND-CHECKER"
+	seedState(t, stub, "LC_"+lcID, faLCJSON(lcID, "ISSUED"))
+
+	setTestCreator(t, stub, "BanksMSP", "maker@banks.cecbs.et")
+	status, _, message := invokeMsg(t, stub, "AmendLC",
+		lcID, "Update expiry", "", "2027-12-31", "", "maker")
+	if status != 200 {
+		t.Fatalf("AmendLC: status %d, message %s", status, message)
+	}
+
+	status, _, message = invokeMsg(t, stub, "UpdateLCStatus", lcID, "ISSUED")
+	if status == 200 || !strings.Contains(message, "checker approval") {
+		t.Fatalf("direct amended re-issue should fail: status %d, message %s", status, message)
+	}
+
+	status, _, message = invokeMsg(t, stub, "ApproveLC", lcID, "CBE", "CBE", "Exporter FA")
+	if status == 200 || !strings.Contains(message, "maker and checker must be different") {
+		t.Fatalf("amendment maker approved own amendment: status %d, message %s", status, message)
+	}
+
+	setTestCreator(t, stub, "BanksMSP", "checker@banks.cecbs.et")
+	status, _, message = invokeMsg(t, stub, "ApproveLC", lcID, "CBE", "CBE", "Exporter FA")
+	if status != 200 {
+		t.Fatalf("checker approval of amendment: status %d, message %s", status, message)
+	}
+
+	status, _, message = invokeMsg(t, stub, "IssueLC", lcID, "UCP600")
+	if status == 200 || !strings.Contains(message, "different Fabric identities") {
+		t.Fatalf("amendment checker issued the LC: status %d, message %s", status, message)
+	}
+
+	setTestCreator(t, stub, "BanksMSP", "issuer@banks.cecbs.et")
+	status, _, message = invokeMsg(t, stub, "IssueLC", lcID, "UCP600")
+	if status != 200 {
+		t.Fatalf("distinct approver issued amended LC: status %d, message %s", status, message)
+	}
+}
+
+func TestStandbyLCRequiresMakerCheckerAndIssuer(t *testing.T) {
+	stub := newTestStub(t)
+	contract := SalesContract{
+		ContractID:     "CONT-SBLC-VERIFY-1",
+		ExporterID:     "EXP-SBLC-VERIFY-1",
+		BuyerBank:      "Issuing Bank",
+		ExporterBank:   "Advising Bank",
+		ContractStatus: "APPROVED",
+	}
+	contractJSON, err := json.Marshal(contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedState(t, stub, "CONTRACT_"+contract.ContractID, string(contractJSON))
+
+	setTestCreator(t, stub, "BanksMSP", "maker@banks.cecbs.et")
+	args := []string{
+		"SBLC-VERIFY-1", "SBLC-NUM-VERIFY-1", contract.ContractID, "1000",
+		"USD", "2027-12-31", "PERFORMANCE", "Performance guarantee",
+		"Beneficiary", "Applicant", "Demand terms", "", "",
+	}
+	status, _, message := invokeMsg(t, stub, "RequestStandbyLC", args...)
+	if status != 200 {
+		t.Fatalf("RequestStandbyLC: status %d, message %s", status, message)
+	}
+	duplicateArgs := append([]string(nil), args...)
+	duplicateArgs[0] = "SBLC-VERIFY-2"
+	status, _, message = invokeMsg(t, stub, "RequestStandbyLC", duplicateArgs...)
+	if status == 200 || !strings.Contains(message, "standby LC number") {
+		t.Fatalf("duplicate standby LC number should fail: status %d, message %s", status, message)
+	}
+
+	status, _, message = invokeMsg(t, stub, "ApproveStandbyLC", "SBLC-VERIFY-1")
+	if status == 200 || !strings.Contains(message, "maker and checker must be different") {
+		t.Fatalf("maker approved own standby LC: status %d, message %s", status, message)
+	}
+	status, _, message = invokeMsg(t, stub, "FinalizeStandbyLC", "SBLC-VERIFY-1")
+	if status == 200 || !strings.Contains(message, "must be APPROVED") {
+		t.Fatalf("unapproved standby LC was issued: status %d, message %s", status, message)
+	}
+
+	setTestCreator(t, stub, "BanksMSP", "checker@banks.cecbs.et")
+	status, _, message = invokeMsg(t, stub, "ApproveStandbyLC", "SBLC-VERIFY-1")
+	if status != 200 {
+		t.Fatalf("ApproveStandbyLC: status %d, message %s", status, message)
+	}
+	status, _, message = invokeMsg(t, stub, "FinalizeStandbyLC", "SBLC-VERIFY-1")
+	if status == 200 || !strings.Contains(message, "checker and issuer must be different") {
+		t.Fatalf("checker issued standby LC: status %d, message %s", status, message)
+	}
+
+	setTestCreator(t, stub, "BanksMSP", "issuer@banks.cecbs.et")
+	status, _, message = invokeMsg(t, stub, "FinalizeStandbyLC", "SBLC-VERIFY-1")
+	if status != 200 {
+		t.Fatalf("FinalizeStandbyLC with distinct issuer: status %d, message %s", status, message)
+	}
+	status, payload := invoke(t, stub, "GetStandbyLC", "SBLC-VERIFY-1")
+	if status != 200 || !strings.Contains(payload, `"status":"ISSUED"`) {
+		t.Fatalf("final standby LC state: status %d, payload %s", status, payload)
+	}
+}
+
+func TestLegacyIssueStandbyLCIsDisabled(t *testing.T) {
+	stub := newTestStub(t)
+	setTestCreator(t, stub, "BanksMSP", "issuer@banks.cecbs.et")
+	status, _, message := invokeMsg(t, stub, "IssueStandbyLC",
+		"SBLC-LEGACY-1", "SBLC-NUM-LEGACY-1", "CONT-1", "1000",
+		"USD", "2027-12-31", "PERFORMANCE", "purpose", "beneficiary",
+		"applicant", "terms", "", "")
+	if status == 200 || !strings.Contains(message, "is disabled") {
+		t.Fatalf("legacy one-step IssueStandbyLC should fail: status %d, message %s", status, message)
+	}
+}
+
 // faForexJSON is an ALLOCATED allocation stored at the real ledger key
 // FOREX_FOREX_<lcID>_REQUEST, with fixed legacy test-fixture rates (57.25/40).
 const faForexJSON = `{

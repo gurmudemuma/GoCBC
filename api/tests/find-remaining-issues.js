@@ -189,10 +189,10 @@ console.log('\n🛣️  Checking route integration...');
 
 const bankingRoute = checkFile('../src/routes/banking.ts');
 if (bankingRoute) {
-  if (!bankingRoute.includes('lcService.issueLC')) {
-    issues.critical.push('Banking route does not call lcService.issueLC');
+  if (!bankingRoute.includes('LC_CHECKER_APPROVAL_REQUIRED')) {
+    issues.critical.push('Banking route does not reject one-step LC issuance');
   } else {
-    console.log('  ✅ Banking route calls lcService.issueLC');
+    console.log('  ✅ One-step LC issuance is rejected; checker approval is required');
   }
 }
 

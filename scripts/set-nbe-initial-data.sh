@@ -27,8 +27,8 @@
 set -euo pipefail
 
 API_BASE="${API_BASE:-http://${API_HOST:-localhost}:${API_PORT:-3001}/api/v1}"
-NBE_USERNAME="${NBE_USERNAME:-nbe_admin}"
-NBE_PASSWORD="${NBE_PASSWORD:-password123}"
+NBE_USERNAME="${NBE_USERNAME:-}"
+NBE_PASSWORD="${NBE_PASSWORD:-}"
 
 # Current approved rates supplied by the operator; do not replace them with
 # a stale example or a single indicative rate treated as both buy and sell.
@@ -193,6 +193,20 @@ policy_matches_target() {
 
 echo ""
 echo "🔐 Logging in as NBE Admin..."
+
+if { [ -z "$NBE_USERNAME" ] || [ -z "$NBE_PASSWORD" ]; } && [ ! -t 0 ]; then
+  die "Set NBE_USERNAME and NBE_PASSWORD for non-interactive runs; no built-in credentials are used."
+fi
+if [ -z "$NBE_USERNAME" ]; then
+  read -r -p "NBE username: " NBE_USERNAME || die "Could not read NBE username."
+fi
+if [ -z "$NBE_PASSWORD" ]; then
+  read -r -s -p "NBE password: " NBE_PASSWORD || die "Could not read NBE password."
+  printf '\n'
+fi
+if [ -z "$NBE_USERNAME" ] || [ -z "$NBE_PASSWORD" ]; then
+  die "NBE username and password are required; no login was attempted."
+fi
 
 # Login supports both legacy bearer-token mode and HttpOnly cookie mode.
 login_body="$(mktemp)" || die "could not create temp file"

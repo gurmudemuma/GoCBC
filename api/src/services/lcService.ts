@@ -227,54 +227,30 @@ export class LCService {
       // Connect as BanksMSP to issue the LC
       await this.fabricService.connectAsOrg('BanksMSP');
 
-      // F1 (2026-11-19): re-issuing an AMENDED LC must NOT go through
-      // CreateAndIssueLC — it overwrites the LC fresh (Documents [],
-      // Amendments [], AmendmentCount 0), so the amendment history and
-      // any attached documents are wiped from current state. The
-      // AMENDED -> ISSUED edge exists in the chaincode status table
-      // (banking.go:1081) via UpdateLCStatus, which only flips the
-      // status and preserves the whole LC struct. Detect the pre-issue
-      // ledger state first; a missing LC (fresh create) or a failed
-      // read falls through to the create path as before.
-      let isReissue = false;
+      // Re-issued amendments must first pass the checker -> approver chain.
+      // The ledger read is required; a database-only status is not enough.
+      let ledgerLC: any;
       try {
         const existing = await this.fabricService.getLC(lcData.lcID);
-        if (existing?.success && existing.data) {
-          const preStatus = String(
-            (existing.data as any).status || (existing.data as any).Status || ''
-          ).toUpperCase();
-          isReissue = preStatus === 'AMENDED';
-          if (isReissue) {
-            logger.info(`[LCService] LC ${lcData.lcID} is AMENDED — re-issuing via UpdateLCStatus (preserves documents/amendments)`);
-          }
+        if (!existing?.success || !existing.data) {
+          throw new Error(existing?.error || 'LC ledger record was not found');
         }
+        ledgerLC = existing.data;
       } catch (readErr: any) {
-        logger.warn(`[LCService] Could not read pre-issue LC ${lcData.lcID} (fresh create assumed):`, readErr?.message);
+        logger.error(`[LCService] Could not verify checker approval for LC ${lcData.lcID}:`, readErr?.message);
+        throw new Error(`Could not verify LC ledger status; issuance is blocked: ${readErr?.message || 'ledger read failed'}`);
       }
 
-      // Create and issue LC in one step using CreateAndIssueLC
-      // This is a bank-initiated LC that bypasses the request/approve workflow.
-      // F1: an AMENDED LC is re-issued via UpdateLCStatus instead (see above).
-      const result = isReissue
-        ? await this.fabricService.invokeChaincode('UpdateLCStatus', [lcData.lcID, 'ISSUED'], 'BanksMSP')
-        : await this.fabricService.invokeChaincode('CreateAndIssueLC', [
-        lcData.lcID,
-        lcData.contractID,
-        lcData.exporterID,
-        lcData.issuingBank,
-        lcData.advisingBank,
-        lcData.beneficiary,
-        lcData.applicant,
-        lcData.amount.toString(),
-        lcData.currency,
-        lcData.expiryDate,
-        lcData.latestShipmentDate || lcData.expiryDate,
-        lcData.portOfLoading || '',
-        lcData.portOfDischarge || '',
-        lcData.paymentTerms || 'Sight LC',
-        lcData.partialShipment ? 'true' : 'false',
-        lcData.transhipment ? 'true' : 'false',
-      ]);
+      const ledgerStatus = String(ledgerLC.status || ledgerLC.Status || '').toUpperCase();
+      if (ledgerStatus === 'AMENDED') {
+        throw new Error('Amended LC must be checker-approved before it can be re-issued');
+      }
+      if (ledgerStatus !== 'APPROVED') {
+        throw new Error('LC must be checker-approved before issuance');
+      }
+      const isReissue = Number(ledgerLC.amendmentCount || ledgerLC.AmendmentCount || 0) > 0;
+
+      const result = await this.fabricService.issueLC(lcData.lcID, lcData.paymentTerms, 'BanksMSP');
 
       if (!result.success) {
         throw new Error(result.error || 'Failed to create and issue LC on blockchain');
@@ -322,10 +298,8 @@ export class LCService {
       );
 
       // 🔥 WORKFLOW TRIGGER: Auto-request forex allocation
-      // The forex ID returned here MUST be the ID of the forex request that
-      // was actually created (see triggerForexAutoRequest) — callers (the
-      // /banking/lc/issue route, the E2E scripts) approve/allocate that ID.
-      // A freshly generated ID here would point at a forex that does not exist.
+      // The forex ID returned here MUST be the ID of the request that was
+      // actually created; a freshly generated ID would point at nothing.
       logger.info(`🔥 [LCService] LC issued - triggering forex auto-request for ${lcData.lcID}`);
       const forexOutcome = await this.triggerForexAutoRequest(lcData.lcID, lc || { contract_id: lcData.contractID, exporter_id: lcData.exporterID, amount: lcData.amount, currency: lcData.currency });
       const forexId = forexOutcome.forexId;

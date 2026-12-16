@@ -38,15 +38,19 @@ import (
 // GetMSPID work on the MockStub. IdBytes must be a real PEM X.509
 // certificate: cid.init() parses it (a bare string takes the Idemix
 // path, fails, and leaves a nil ClientIdentity that panics in GetID).
-func setTestCreator(t *testing.T, stub *shimtest.MockStub, mspID string) {
+func setTestCreator(t *testing.T, stub *shimtest.MockStub, mspID string, commonNames ...string) {
 	t.Helper()
+	commonName := "Admin@" + strings.ToLower(mspID) + ".cecbs.et"
+	if len(commonNames) > 0 {
+		commonName = commonNames[0]
+	}
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "Admin@" + strings.ToLower(mspID) + ".cecbs.et"},
+		Subject:      pkix.Name{CommonName: commonName},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,

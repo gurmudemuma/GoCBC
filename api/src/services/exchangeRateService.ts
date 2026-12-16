@@ -2,7 +2,6 @@
 // Exchange Rate Service - Dynamic NBE Official Rates
 
 import { FabricService } from './fabricService';
-import { DatabaseService } from './databaseService';
 import { logger } from '../utils/logger';
 
 export interface ExchangeRate {
@@ -40,21 +39,9 @@ function isActiveRate(rate: any): boolean {
 export class ExchangeRateService {
   private static instance: ExchangeRateService;
   private fabricService: FabricService;
-  private db: DatabaseService;
-  
-  // Current NBE official rates (October 2026)
-  // Source: NBE official bulletin and market rates
-  private readonly DEFAULT_RATES = {
-    USD: { buying: 159.50, selling: 162.50, mid: 161.00 },
-    EUR: { buying: 172.00, selling: 175.00, mid: 173.50 },
-    GBP: { buying: 197.00, selling: 201.00, mid: 199.00 },
-    JPY: { buying: 1.08, selling: 1.12, mid: 1.10 },
-    CNY: { buying: 22.50, selling: 23.00, mid: 22.75 },
-  };
 
   private constructor() {
     this.fabricService = FabricService.getInstance();
-    this.db = DatabaseService.getInstance();
   }
 
   public static getInstance(): ExchangeRateService {
@@ -160,30 +147,6 @@ export class ExchangeRateService {
     } catch (error: any) {
       logger.error('[EXCHANGE] Error setting rate:', error);
       return { success: false, error: error.message };
-    }
-  }
-
-  /**
-   * Initialize default rates in blockchain (first-time setup)
-   */
-  async initializeDefaultRates(setBy: string = 'NBE System'): Promise<void> {
-    try {
-      logger.info('[EXCHANGE] Initializing default NBE rates...');
-      
-      const currencies = ['USD', 'EUR', 'GBP', 'JPY', 'CNY'];
-      
-      for (const currency of currencies) {
-        const rates = this.DEFAULT_RATES[currency as keyof typeof this.DEFAULT_RATES];
-        if (rates) {
-          await this.setRate(currency, rates.buying, rates.selling, setBy, 'SYSTEM');
-          logger.info(`✅ Initialized ${currency} rate: ${rates.mid} ETB`);
-        }
-      }
-      
-      logger.info('✅ All default rates initialized');
-    } catch (error: any) {
-      logger.error('[EXCHANGE] Error initializing rates:', error);
-      throw error;
     }
   }
 

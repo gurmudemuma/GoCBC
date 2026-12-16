@@ -17,7 +17,8 @@ describe('production environment validation', () => {
     process.env.FABRIC_DEV_LOCAL_MSP_IDENTITIES = 'false';
     process.env.KEY_PASSPHRASE = 'production-test-passphrase-that-is-long-enough';
     process.env.DOCUMENT_ENCRYPTION_KEY = 'a'.repeat(64);
-    process.env.DATABASE_URL = 'postgresql://test:test@db.example.test:5432/cecbs';
+    process.env.DATABASE_URL = 'postgresql://test:test@db.example.test:5432/cecbs?sslmode=verify-full';
+    process.env.ALLOWED_ORIGINS = 'https://app.example.test';
     delete process.env.FABRIC_MIN_ORDERER_CONSENTERS;
   });
 
@@ -76,6 +77,8 @@ describe('production environment validation', () => {
     process.env.SWIFT_TRANSPORT_MODE = 'mock';
     process.env.SWIFT_MOCK_SEND_ENABLED = 'true';
     process.env.SWIFT_SIMULATION_ENABLED = 'true';
+    process.env.FABRIC_MIN_ORDERER_CONSENTERS = '3';
+    process.env.FABRIC_REQUIRE_USER_IDENTITIES = 'true';
 
     expect(validateEnvironment().deploymentProfile).toBe('dev-mirror');
     expect(isLocalTestSimulationMode()).toBe(true);
@@ -86,6 +89,35 @@ describe('production environment validation', () => {
       configured: true,
       missingSettings: [],
     });
+  });
+
+  it('requires a three-consenter minimum in dev-mirror mode', () => {
+    process.env.NODE_ENV = 'development';
+    process.env.CECBS_DEPLOYMENT_PROFILE = 'dev-mirror';
+    process.env.FABRIC_MIN_ORDERER_CONSENTERS = '1';
+
+    expect(() => validateEnvironment()).toThrow(
+      'dev-mirror requires FABRIC_MIN_ORDERER_CONSENTERS to be at least 3.'
+    );
+  });
+
+  it('defaults dev-mirror to a three-consenter minimum', () => {
+    process.env.NODE_ENV = 'development';
+    process.env.CECBS_DEPLOYMENT_PROFILE = 'dev-mirror';
+    process.env.FABRIC_REQUIRE_USER_IDENTITIES = 'true';
+    delete process.env.FABRIC_MIN_ORDERER_CONSENTERS;
+
+    expect(validateEnvironment().fabricMinOrdererConsenters).toBe(3);
+  });
+
+  it('requires per-user Fabric identities in dev-mirror mode', () => {
+    process.env.NODE_ENV = 'development';
+    process.env.CECBS_DEPLOYMENT_PROFILE = 'dev-mirror';
+    process.env.FABRIC_REQUIRE_USER_IDENTITIES = 'false';
+
+    expect(() => validateEnvironment()).toThrow(
+      'dev-mirror requires FABRIC_REQUIRE_USER_IDENTITIES=true.'
+    );
   });
 
   it('rejects local simulation opt-in in production', () => {
@@ -124,6 +156,25 @@ describe('production environment validation', () => {
     process.env.DATABASE_URL = 'mysql://test:test@db.example.test:3306/cecbs';
     expect(() => validateEnvironment()).toThrow(
       'Production DATABASE_URL must be a valid PostgreSQL connection URL.'
+    );
+  });
+
+  it('requires verified TLS for the production PostgreSQL connection', () => {
+    process.env.DATABASE_URL = 'postgresql://test:test@db.example.test:5432/cecbs';
+    expect(() => validateEnvironment()).toThrow(
+      'Production DATABASE_URL must require PostgreSQL TLS with sslmode=verify-full.'
+    );
+  });
+
+  it('requires explicit public HTTPS origins in production', () => {
+    delete process.env.ALLOWED_ORIGINS;
+    expect(() => validateEnvironment()).toThrow(
+      'Production ALLOWED_ORIGINS must explicitly list the HTTPS application origins.'
+    );
+
+    process.env.ALLOWED_ORIGINS = 'http://app.example.test';
+    expect(() => validateEnvironment()).toThrow(
+      'Production ALLOWED_ORIGINS must contain only explicit HTTPS origins without localhost.'
     );
   });
 });

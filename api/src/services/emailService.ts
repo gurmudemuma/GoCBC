@@ -1,7 +1,7 @@
 // Ethiopian Coffee Export Consortium Blockchain System (CECBS)
 // Email Notification Service
 
-import nodemailer from 'nodemailer';
+import nodemailer, { Transporter } from 'nodemailer';
 import { logger } from '../utils/logger';
 
 interface EmailOptions {
@@ -46,7 +46,7 @@ interface ResubmissionNotificationData {
 
 export class EmailService {
   private static instance: EmailService;
-  private transporter: nodemailer.Transporter | null = null;
+  private transporter: Transporter | null = null;
   private isConfigured = false;
   private connectionState: 'unconfigured' | 'connecting' | 'ready' | 'error' = 'unconfigured';
 

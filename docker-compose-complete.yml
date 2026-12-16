@@ -1,7 +1,6 @@
-# Ethiopian Coffee Export Consortium Blockchain System (CECBS)
-# Complete System Docker Compose Configuration
-
-version: '3.8'
+# Legacy single-host integration stack; this is not a production consortium
+# deployment. Production must use independently operated consortium peers,
+# orderers, CAs, and secret-managed credentials as described in docs/deployment.md.
 
 networks:
   cecbs:
@@ -22,12 +21,10 @@ services:
     environment:
       POSTGRES_DB: cecbs
       POSTGRES_USER: cecbs_user
-      POSTGRES_PASSWORD: cecbs_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the deployment environment}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./api/scripts/init-db.sql:/docker-entrypoint-initdb.d/init.sql
-    ports:
-      - "5432:5432"
     networks:
       - cecbs
     healthcheck:
@@ -42,12 +39,10 @@ services:
     container_name: cecbs-mongodb
     environment:
       MONGO_INITDB_ROOT_USERNAME: admin
-      MONGO_INITDB_ROOT_PASSWORD: admin_password
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGODB_PASSWORD:?Set MONGODB_PASSWORD in the deployment environment}
       MONGO_INITDB_DATABASE: cecbs
     volumes:
       - mongodb_data:/data/db
-    ports:
-      - "27017:27017"
     networks:
       - cecbs
     healthcheck:
@@ -63,8 +58,6 @@ services:
     command: redis-server --appendonly yes
     volumes:
       - redis_data:/data
-    ports:
-      - "6379:6379"
     networks:
       - cecbs
     healthcheck:
@@ -86,11 +79,24 @@ services:
       DB_PORT: 5432
       DB_NAME: cecbs
       DB_USER: cecbs_user
-      DB_PASSWORD: cecbs_password
-      MONGODB_URI: mongodb://admin:admin_password@mongodb:27017/cecbs?authSource=admin
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the deployment environment}
+      DATABASE_URL: "${DATABASE_URL:?Set a PostgreSQL URL with sslmode=verify-full}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:?Set the browser-facing HTTPS application origins}"
+      MONGODB_URI: "${MONGODB_URI:?Set MONGODB_URI using the deployment-managed MongoDB credentials}"
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      JWT_SECRET: ${JWT_SECRET:-cecbs-production-secret-key}
+      JWT_SECRET: "${JWT_SECRET:?Set a fresh JWT_SECRET in the deployment secret manager}"
+      CECBS_DEPLOYMENT_PROFILE: production
+      FABRIC_REQUIRED: "true"
+      FABRIC_MIN_ORDERER_CONSENTERS: "${FABRIC_MIN_ORDERER_CONSENTERS:?Set the required production consenter count}"
+      FABRIC_REQUIRE_USER_IDENTITIES: "true"
+      FABRIC_DEV_LOCAL_MSP_IDENTITIES: "false"
+      KEY_PASSPHRASE: "${KEY_PASSPHRASE:?Set a fresh KEY_PASSPHRASE in the deployment secret manager}"
+      DOCUMENT_ENCRYPTION_KEY: "${DOCUMENT_ENCRYPTION_KEY:?Set DOCUMENT_ENCRYPTION_KEY in the deployment secret manager}"
+      SKIP_SERVICE_CHARGES: "false"
+      CBE_BIRR_MOCK_ENABLED: "false"
+      SWIFT_MOCK_SEND_ENABLED: "false"
+      SWIFT_SIMULATION_ENABLED: "false"
       FABRIC_WALLET_PATH: /app/wallet
       FABRIC_CCP_PATH: /app/fabric/connection-ecta.json
       FABRIC_CHANNEL_NAME: coffeechannel
@@ -100,9 +106,6 @@ services:
       - ./api/wallet:/app/wallet
       - ./api/logs:/app/logs
       - ./api/uploads:/app/uploads
-    ports:
-      - "3001:3001"
-      - "3002:3002"
     depends_on:
       postgres:
         condition: service_healthy
@@ -125,13 +128,12 @@ services:
     build:
       context: ./ui
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: "${NEXT_PUBLIC_API_BASE_URL:?Set the browser-reachable public API URL}"
     container_name: cecbs-ui
     environment:
-      NEXT_PUBLIC_API_BASE_URL: http://api:3001/api/v1
-      NEXT_PUBLIC_WS_URL: ws://api:3002
+      NEXT_PUBLIC_API_BASE_URL: "${NEXT_PUBLIC_API_BASE_URL:?Set the browser-reachable public API URL}"
       NODE_ENV: production
-    ports:
-      - "3000:3000"
     depends_on:
       - api
     networks:
@@ -173,7 +175,7 @@ services:
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     networks:
       - cecbs
     restart: unless-stopped
@@ -188,14 +190,14 @@ services:
     image: grafana/grafana:latest
     container_name: cecbs-grafana
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:?Set GRAFANA_USER in the deployment environment}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Set GRAFANA_PASSWORD in the deployment environment}
       GF_INSTALL_PLUGINS: grafana-clock-panel
     volumes:
       - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources:ro
     ports:
-      - "3003:3000"
+      - "127.0.0.1:3003:3000"
     depends_on:
       - prometheus
     networks:
@@ -213,7 +215,7 @@ services:
     volumes:
       - ./elk/elasticsearch/data:/usr/share/elasticsearch/data
     ports:
-      - "9200:9200"
+      - "127.0.0.1:9200:9200"
     networks:
       - cecbs
     restart: unless-stopped
@@ -226,8 +228,8 @@ services:
       - ./elk/logstash/pipeline:/usr/share/logstash/pipeline:ro
       - ./api/logs:/logs:ro
     ports:
-      - "5000:5000"
-      - "9600:9600"
+      - "127.0.0.1:5000:5000"
+      - "127.0.0.1:9600:9600"
     depends_on:
       - elasticsearch
     networks:
@@ -241,7 +243,7 @@ services:
     environment:
       ELASTICSEARCH_HOSTS: http://elasticsearch:9200
     ports:
-      - "5601:5601"
+      - "127.0.0.1:5601:5601"
     depends_on:
       - elasticsearch
     networks:

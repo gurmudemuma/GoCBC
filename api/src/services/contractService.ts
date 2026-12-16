@@ -294,34 +294,50 @@ export class ContractService {
       ], approvalData.approverOrg);
 
       if (!result.success) {
+        try {
+          const recovered = await this.reconcileApprovedContract({
+            contractID: approvalData.contractID,
+            approvedBy: approvalData.approvedBy,
+          });
+          logger.info(
+            `[ContractService] Reconciled previously committed approval after a retry for ${approvalData.contractID}`
+          );
+          return recovered;
+        } catch (reconciliationError) {
+          logger.warn(
+            `[ContractService] Failed to reconcile approval after a rejected retry for ${approvalData.contractID}:`,
+            reconciliationError
+          );
+        }
         throwChaincodeError(result.error || '', 'Failed to approve contract on blockchain');
       }
 
-      // 4. Update status (this will cascade to related entities)
-      await statusManager.updateEntityStatus('CONTRACT', approvalData.contractID, contract.status, 'APPROVED');
-
-      // 5. Update PostgreSQL
-      await this.dbService.run(
-        `UPDATE contracts 
-         SET status = $1, approved_by = $2, approved_at = NOW(), blockchain_tx_id = $3
-         WHERE contract_id = $4`,
-        ['APPROVED', approvalData.approvedBy, result.txId, approvalData.contractID]
+      // Fabric is authoritative. A failed PostgreSQL mirror must not turn a
+      // committed approval into an apparent failure that cannot be retried.
+      const databaseSyncPending = await this.syncApprovedContractProjection(
+        approvalData.contractID,
+        approvalData.approvedBy,
+        result.txId || null
       );
 
-      // 6. Auto-log audit
-      await this.auditService.log({
-        entityType: 'CONTRACT',
-        entityId: approvalData.contractID,
-        action: 'APPROVE',
-        performedBy: approvalData.approvedBy,
-        organization: approvalData.approverOrg,
-        performedByOrg: approvalData.approverOrg,
-        oldValue: contract.status,
-        newValue: 'APPROVED',
-        reason: approvalData.reason || 'Contract approved',
-        metadata: { exporterID: contract.exporter_id, amount: contract.total_value },
-        blockchainTxId: result.txId,
-      });
+      // Audit persistence is also secondary to the committed ledger move.
+      try {
+        await this.auditService.log({
+          entityType: 'CONTRACT',
+          entityId: approvalData.contractID,
+          action: 'APPROVE',
+          performedBy: approvalData.approvedBy,
+          organization: approvalData.approverOrg,
+          performedByOrg: approvalData.approverOrg,
+          oldValue: contract.status,
+          newValue: 'APPROVED',
+          reason: approvalData.reason || 'Contract approved',
+          metadata: { exporterID: contract.exporter_id, amount: contract.total_value },
+          blockchainTxId: result.txId,
+        });
+      } catch (auditError) {
+        logger.error(`[ContractService] Approval committed on Fabric but audit persistence failed for ${approvalData.contractID}:`, auditError);
+      }
 
       // 7. LC creation lives in exactly ONE place: the LC handoff in the
       // POST /contracts/:contractID/approve route handler (contracts.ts),
@@ -335,10 +351,89 @@ export class ContractService {
       // one LC.
 
       logger.info(`✅ [ContractService] Contract approved: ${approvalData.contractID}`);
-      return { success: true, contractID: approvalData.contractID, txId: result.txId };
+      return {
+        success: true,
+        contractID: approvalData.contractID,
+        txId: result.txId,
+        alreadyApproved: false,
+        databaseSyncPending,
+      };
     } catch (error: any) {
       logger.error(`❌ [ContractService] Approve failed: ${error.message}`);
       throw error;
+    }
+  }
+
+  /**
+   * Retry the PostgreSQL projection after Fabric has already committed approval.
+   * This also makes repeating the approval request safe after a lost response.
+   */
+  async reconcileApprovedContract(approvalData: {
+    contractID: string;
+    approvedBy: string;
+  }) {
+    const ledgerContract = await this.fabricService.getSalesContract(approvalData.contractID);
+    if (!ledgerContract.success || !ledgerContract.data) {
+      throwWithStatus('Could not verify the contract approval on Fabric.', 503, 'FABRIC_UNAVAILABLE');
+    }
+
+    const ledgerStatus = String(
+      ledgerContract.data.contractStatus ||
+      ledgerContract.data.ContractStatus ||
+      ledgerContract.data.status ||
+      ledgerContract.data.Status ||
+      ''
+    ).toUpperCase();
+    if (ledgerStatus !== 'APPROVED') {
+      throwWithStatus(
+        `Cannot reconcile approval: Fabric contract status is ${ledgerStatus || 'unknown'}.`,
+        409,
+        'CONTRACT_NOT_APPROVED_ON_LEDGER'
+      );
+    }
+
+    const contract = await this.dbService.get(
+      'SELECT blockchain_tx_id FROM contracts WHERE contract_id = $1',
+      [approvalData.contractID]
+    );
+    if (!contract) {
+      throwWithStatus('PostgreSQL contract projection is missing.', 503, 'CONTRACT_PROJECTION_MISSING');
+    }
+
+    const databaseSyncPending = await this.syncApprovedContractProjection(
+      approvalData.contractID,
+      approvalData.approvedBy,
+      contract.blockchain_tx_id || null
+    );
+
+    return {
+      success: true,
+      contractID: approvalData.contractID,
+      txId: contract.blockchain_tx_id || null,
+      alreadyApproved: true,
+      databaseSyncPending,
+    };
+  }
+
+  private async syncApprovedContractProjection(
+    contractID: string,
+    approvedBy: string,
+    txId: string | null
+  ): Promise<boolean> {
+    try {
+      await this.dbService.run(
+        `UPDATE contracts
+         SET status = 'APPROVED',
+             approved_by = COALESCE(approved_by, $1),
+             approved_at = COALESCE(approved_at, NOW()),
+             blockchain_tx_id = COALESCE($2, blockchain_tx_id)
+         WHERE contract_id = $3`,
+        [approvedBy, txId, contractID]
+      );
+      return false;
+    } catch (error) {
+      logger.error(`[ContractService] Fabric approval is committed but PostgreSQL sync failed for ${contractID}:`, error);
+      return true;
     }
   }
 

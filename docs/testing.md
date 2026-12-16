@@ -57,7 +57,9 @@ Ad-hoc Node/shell checks (portal buttons, SWIFT build, customs JS). Use when deb
 
 ## API tests
 
-`api/tests/` — Node workflow scripts invoked manually or from CI where configured.
+The API Jest suite contains focused unit and route tests; it does not simulate the full business workflow. Run it from `api/` with `npm test -- --runInBand`. The canonical Bash E2E above is the workflow test and must use an isolated test environment.
+
+The former one-step `POST /banking/lc/issue` endpoint now returns `409` because it bypassed checker approval. LC success-path tests must use the request, checker-approval, and `/banking/lc/:lcID/issue` stages; older ad-hoc scripts that post directly to `/banking/lc/issue` are no longer valid success-path tests.
 
 ## What “green” means
 

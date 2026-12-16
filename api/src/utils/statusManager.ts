@@ -95,7 +95,7 @@ export const StatusTransitions = {
     APPROVED: ['ISSUED', 'EXPIRED'],
     ISSUED: ['FOREX_ALLOCATED', 'AMENDED', 'EXPIRED'],
     FOREX_ALLOCATED: ['UTILIZED', 'EXPIRED'], // Set only by VerifyPaymentDocuments for a submitted payment.
-    AMENDED: ['ISSUED', 'EXPIRED'],
+    AMENDED: ['APPROVED', 'EXPIRED'],
     UTILIZED: ['PAYMENT_RELEASED', 'EXPIRED'],
     PAYMENT_RELEASED: ['SETTLED'],                                 // set by final settlement
     SETTLED: [],
