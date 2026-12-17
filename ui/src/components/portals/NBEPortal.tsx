@@ -42,6 +42,7 @@ import { GridColDef } from '@mui/x-data-grid';
 import api, { formatDate, formatCurrency } from '@/utils/api';
 import { couchDBService } from '@/services/couchdbService';
 import { PortalShell, PortalTabBar, PortalTabPanel, PortalKpiCard, PortalCard, PrimaryButton, SecondaryButton, GhostButton, PortalDialog, PortalField, PortalDataGrid, StatusChip, getPortalBrand } from '@/components/shared/portal';
+import type { StatusType } from '@/components/shared/portal';
 import { extractTxId, shortTxId } from '@/utils/txId';
 import { bankAccountHelperText, validateBankAccount } from '@/utils/fieldValidation';
 import { SalesContract } from '@/types';
@@ -2317,7 +2318,7 @@ const NBEPortal: React.FC = () => {
                 width: 140,
                 renderCell: (params) => Number(params.value || 0).toFixed(4),
               },
-              { field: 'status', headerName: 'Status', width: 120, renderCell: (params) => <StatusChip status={String(params.value || '')} /> },
+              { field: 'status', headerName: 'Status', width: 120, renderCell: (params) => <StatusChip status={String(params.value || '') as StatusType} /> },
               {
                 field: 'effectiveDate',
                 headerName: 'Effective Date',

@@ -101,6 +101,7 @@ SWIFT_MESSAGE_ID=""
 ECTA_TOKEN=""
 BANK_TOKEN=""
 BANK_CHECKER_TOKEN=""
+BANK_APPROVER_TOKEN=""
 NBE_TOKEN=""
 ADMIN_TOKEN=""
 CUSTOMS_TOKEN=""
@@ -141,20 +142,23 @@ print_data() {
 }
 
 sync_local_fabric_identities() {
-    if [ "${FABRIC_DEV_LOCAL_MSP_IDENTITIES:-}" != "true" ]; then
+    local identity_mode="${FABRIC_DEV_LOCAL_MSP_IDENTITIES:-}"
+    if [ -z "$identity_mode" ] && command -v node >/dev/null 2>&1; then
+        identity_mode=$(cd "$REPO_ROOT/api" && node -r dotenv/config -p \
+          'process.env.FABRIC_DEV_LOCAL_MSP_IDENTITIES || ""' 2>/dev/null) || identity_mode=""
+    fi
+    if [ "$identity_mode" != "true" ]; then
         return 0
     fi
     if ! command -v npx >/dev/null 2>&1; then
-        print_data "Skipping local Fabric identity sync (npx not found)"
-        return 0
+        print_error "Cannot sync local Fabric identities because npx is not available"
     fi
     print_step "Syncing local Fabric identities for newly created users..."
     (
       cd "$REPO_ROOT/api" && \
       npx ts-node -r dotenv/config src/scripts/provisionLocalPortalIdentities.ts dotenv_config_path=.env >/dev/null
     ) || {
-      print_data "Local Fabric identity sync failed; continuing"
-      return 0
+      print_error "Local Fabric identity sync failed"
     }
     print_success "Local Fabric identities synchronized"
 }
@@ -373,6 +377,41 @@ else
       echo "$BANK_CHECKER_RESPONSE" | jq '.'
       print_error "Bank Checker login failed after provisioning"
     fi
+fi
+
+# Bank Approver (required for LC issuance and payment release)
+BANK_APPROVER_RESPONSE=$(curl -s -X POST "$API_BASE/auth/login" \
+  -c "$AUTH_COOKIE_DIR/bank-approver.cookies" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"bank_approver","password":"password123"}')
+BANK_APPROVER_TOKEN=$(access_token_from_login "$BANK_APPROVER_RESPONSE" "$AUTH_COOKIE_DIR/bank-approver.cookies")
+if [ -z "$BANK_APPROVER_TOKEN" ]; then
+    print_step "Bank Approver missing; provisioning test user..."
+    BANK_APPROVER_CREATE=$(curl -s -X POST "$API_BASE/users" \
+      -H "Authorization: Bearer $ADMIN_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{"username":"bank_approver","password":"password123","email":"bank.approver@cecbs.et","fullName":"E2E Bank Approver","role":"BANK_APPROVER","organization":"BANKS"}')
+    BANK_APPROVER_CREATE_CODE=$(echo "$BANK_APPROVER_CREATE" | jq -r '.error.code // empty')
+    if ! echo "$BANK_APPROVER_CREATE" | jq -e '.success == true' > /dev/null 2>&1 && [ "$BANK_APPROVER_CREATE_CODE" != "USER_EXISTS" ]; then
+      echo "$BANK_APPROVER_CREATE" | jq '.'
+      print_error "Could not provision bank approver test user"
+    fi
+
+    BANK_APPROVER_RESPONSE=$(curl -s -X POST "$API_BASE/auth/login" \
+      -c "$AUTH_COOKIE_DIR/bank-approver.cookies" \
+      -H "Content-Type: application/json" \
+      -d '{"username":"bank_approver","password":"password123"}')
+    BANK_APPROVER_TOKEN=$(access_token_from_login "$BANK_APPROVER_RESPONSE" "$AUTH_COOKIE_DIR/bank-approver.cookies")
+fi
+if [ -n "$BANK_APPROVER_TOKEN" ]; then
+    BANK_APPROVER_ROLE=$(echo "$BANK_APPROVER_RESPONSE" | jq -r '.user.role // .data.user.role // empty')
+    if [ "$BANK_APPROVER_ROLE" != "BANK_APPROVER" ]; then
+        print_error "Bank approver login returned role ${BANK_APPROVER_ROLE:-unknown}, expected BANK_APPROVER"
+    fi
+    print_success "Bank Approver"
+else
+    echo "$BANK_APPROVER_RESPONSE" | jq '.'
+    print_error "Bank Approver login failed"
 fi
 
 # NBE Admin
@@ -1138,13 +1177,13 @@ wait_for_lc_issuance_ready() {
 print_header "STAGE 4: LC LIFECYCLE (APPROVE AND ISSUE)"
 
 print_step "1. Verifying LC from contract approval (no manual /lc/request)..."
-LC_READ=$(curl -s -H "Authorization: Bearer $BANK_TOKEN" "$API_BASE/banking/lc/$LC_NUMBER")
+LC_READ=$(curl -s -H "Authorization: Bearer $BANK_CHECKER_TOKEN" "$API_BASE/banking/lc/$LC_NUMBER")
 if echo "$LC_READ" | jq -e '.success' > /dev/null 2>&1; then
     LC_STATUS=$(echo "$LC_READ" | jq -r '(.data.status // .data.Status // "unknown")' | tr '[:lower:]' '[:upper:]')
     print_success "LC on ledger: $LC_NUMBER (status ${LC_STATUS})"
 else
-    print_error "LC $LC_NUMBER not found — contract approval must create LC-${CONTRACT_ID}"
     echo "$LC_READ" | jq '.'
+    print_error "LC $LC_NUMBER could not be read — contract approval must create LC-${CONTRACT_ID}"
     exit 1
 fi
 
@@ -1164,7 +1203,7 @@ fi
 print_step "3. Issuing LC (auto-creates FOREX_${LC_NUMBER}_REQUEST)..."
 wait_for_lc_issuance_ready "$LC_NUMBER" "$BANK_TOKEN" || exit 1
 LC_ISSUANCE=$(curl -s -X POST "$API_BASE/banking/lc/$LC_NUMBER/issue" \
-  -H "Authorization: Bearer $BANK_TOKEN" \
+  -H "Authorization: Bearer $BANK_APPROVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"issuanceDate\": \"2026-11-04\",
@@ -1229,7 +1268,7 @@ for doc_type in CONTRACT_SIGNED PROFORMA_INVOICE CERTIFICATE_OF_ORIGIN PURCHASE_
       -F "entityId=$CONTRACT_ID_2")
     require_api_success "Uploaded $doc_type for secondary contract LC" "$UP2"
 done
-LC2_DOCS=$(curl -s -H "Authorization: Bearer $BANK_TOKEN" "$API_BASE/banking/lc/$LC_AMEND_TARGET")
+LC2_DOCS=$(curl -s -H "Authorization: Bearer $BANK_CHECKER_TOKEN" "$API_BASE/banking/lc/$LC_AMEND_TARGET")
 LC2_STATUS=$(echo "$LC2_DOCS" | jq -r '(.data.status // .data.Status // "REQUESTED")' | tr '[:lower:]' '[:upper:]')
 if [ "$LC2_STATUS" = "REQUESTED" ]; then
     ensure_exporter_fee_paid "BANK_LC_ISSUANCE" "$LC_AMEND_TARGET"
@@ -1238,7 +1277,7 @@ if [ "$LC2_STATUS" = "REQUESTED" ]; then
     require_api_success "Secondary LC approved" "$LC2_APPROVE"
     wait_for_lc_issuance_ready "$LC_AMEND_TARGET" "$BANK_TOKEN" || exit 1
     LC2_ISSUE=$(curl -s -X POST "$API_BASE/banking/lc/$LC_AMEND_TARGET/issue" \
-      -H "Authorization: Bearer $BANK_TOKEN" -H "Content-Type: application/json" \
+      -H "Authorization: Bearer $BANK_APPROVER_TOKEN" -H "Content-Type: application/json" \
       -d '{"issuanceDate":"2026-11-04","terms":"E2E secondary LC — no forex allocation on this LC"}')
     if json_api_ok "$LC2_ISSUE" || [ "$(echo "$LC2_ISSUE" | jq -r '.data.status // empty' | tr '[:lower:]' '[:upper:]')" = "ISSUED" ]; then
         print_success "Secondary LC issued"
@@ -1252,7 +1291,7 @@ print_step "4. Amending secondary LC expiry (payment LC stays ISSUED/FOREX_ALLOC
 LC_AMENDMENT_REASON="Beneficiary requested extension on secondary LC (E2E)"
 ensure_exporter_fee_paid "BANK_LC_AMENDMENT" "${LC_AMEND_TARGET}:${LC_AMENDMENT_REASON}"
 LC_AMENDMENT=$(curl -s -X POST "$API_BASE/banking/lc/$LC_AMEND_TARGET/amend" \
-  -H "Authorization: Bearer $BANK_TOKEN" \
+  -H "Authorization: Bearer $BANK_CHECKER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"amendmentReason\": \"$LC_AMENDMENT_REASON\",
@@ -2197,7 +2236,7 @@ fi
 
 print_step "4. Bank reconciles verified payment (LC → UTILIZED)..."
 LC_UTILIZE=$(curl -s -X POST "$API_BASE/banking/lc/$LC_NUMBER/reconcile-verified-payment" \
-  -H "Authorization: Bearer $BANK_TOKEN" \
+  -H "Authorization: Bearer $BANK_CHECKER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{\"paymentID\":\"$PAYMENT_ID\"}")
 if echo "$LC_UTILIZE" | jq -e '.success // .data.success' > /dev/null 2>&1; then
@@ -2210,7 +2249,7 @@ fi
 
 print_step "5. Bank releases verified exporter payment (LC → PAYMENT_RELEASED)..."
 LC_RELEASE=$(curl -s -X POST "$API_BASE/banking/lc/$LC_NUMBER/release-payment" \
-  -H "Authorization: Bearer $BANK_TOKEN" \
+  -H "Authorization: Bearer $BANK_APPROVER_TOKEN" \
   -H "Content-Type: application/json" \
   -d "{
     \"paymentID\": \"$PAYMENT_ID\",
