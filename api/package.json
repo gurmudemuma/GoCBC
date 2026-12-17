@@ -102,6 +102,7 @@
   },
   "allowScripts": {
     "protobufjs": true,
-    "pkcs11js": true
+    "pkcs11js": true,
+    "@scarf/scarf": true
   }
 }

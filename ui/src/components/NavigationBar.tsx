@@ -722,25 +722,26 @@ const NavigationBar: React.FC = () => {
                     </Typography>
                   </Box>
                 ) : (
-                  <NextLink key={crumb.path} href={crumb.path} passHref legacyBehavior>
-                    <Link
-                      sx={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 0.5,
-                        color: 'rgba(255, 255, 255, 0.7)',
-                        textDecoration: 'none',
-                        fontSize: '0.85rem',
-                        '&:hover': {
-                          color: 'white',
-                          textDecoration: 'underline',
-                        },
-                      }}
-                    >
-                      {crumb.icon}
-                      {crumb.label}
-                    </Link>
-                  </NextLink>
+                  <Link
+                    key={crumb.path}
+                    component={NextLink}
+                    href={crumb.path}
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 0.5,
+                      color: 'rgba(255, 255, 255, 0.7)',
+                      textDecoration: 'none',
+                      fontSize: '0.85rem',
+                      '&:hover': {
+                        color: 'white',
+                        textDecoration: 'underline',
+                      },
+                    }}
+                  >
+                    {crumb.icon}
+                    {crumb.label}
+                  </Link>
                 );
               })}
             </Breadcrumbs>

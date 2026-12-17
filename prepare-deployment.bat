@@ -15,7 +15,7 @@ where bash >nul 2>&1
 if %ERRORLEVEL% EQU 0 (
     echo Starting preparation script with Bash...
     echo.
-    bash prepare-deployment.sh
+    bash scripts/deployment/prepare-deployment.sh
     goto :end
 )
 
@@ -24,7 +24,7 @@ where wsl >nul 2>&1
 if %ERRORLEVEL% EQU 0 (
     echo Starting preparation script with WSL...
     echo.
-    wsl bash prepare-deployment.sh
+    wsl bash scripts/deployment/prepare-deployment.sh
     goto :end
 )
 

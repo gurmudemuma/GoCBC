@@ -633,7 +633,7 @@ done
 if [ "$SERVER_PROBE_OK" -eq 1 ] && [ "$SERVER_READY" -ne 1 ]; then
     echo -e "${RED}✗ ${PKG_CONN_ADDR} (packaged connection.json address) not reachable from peer0.ecta after ~60s${NC}"
     echo -e "${RED}  The container is Up but its listener is not answering at the address the peer will dial — the server may still be starting, or it crashed after start.${NC}"
-    echo -e "${RED}  Check: docker logs coffee-chaincode; ./diagnose-chaincode.sh${NC}"
+    echo -e "${RED}  Check: docker logs coffee-chaincode; bash start-system.sh script diagnose-blockchain.sh${NC}"
     docker logs --tail 30 coffee-chaincode 2>&1 || true
     exit 1
 fi

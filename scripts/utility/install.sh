@@ -286,7 +286,7 @@ if $NO_START; then
   echo "  docker-compose -f docker-compose-fabric.yml up -d"
   echo "  bash scripts/create-channel-docker.sh"
   echo "  bash scripts/join-peers-to-channel.sh"
-  echo "  bash scripts/deploy-chaincode.sh"
+  echo "  bash deploy-chaincode.sh"
   exit 0
 fi
 
@@ -338,10 +338,10 @@ if $UPGRADE; then
   NEXT_SEQ=$((CURRENT_SEQ + 1))
   NEW_VERSION="1.$((11 + NEXT_SEQ - 1))"
   info "Upgrading from sequence $CURRENT_SEQ to $NEXT_SEQ, version $NEW_VERSION"
-  bash "$SCRIPTS_DIR/deploy-chaincode.sh" "$NEW_VERSION"
+  bash "$SCRIPT_DIR/deploy-chaincode.sh" "$NEW_VERSION"
 else
   info "[10] Deploying chaincode..."
-  bash "$SCRIPTS_DIR/deploy-chaincode.sh"
+  bash "$SCRIPT_DIR/deploy-chaincode.sh"
 fi
 
 # ── Step 11: Enable Fabric in API env ─────────────────────────────────────────

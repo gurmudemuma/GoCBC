@@ -462,7 +462,9 @@ services:
     image: coffee-chaincode:1
     environment:
       - CHAINCODE_SERVER_ADDRESS=0.0.0.0:9999
-      - CORE_CHAINCODE_ID_NAME=coffee:d16349d187006b82a895d843e4517bb27cc7950be82b1a567b5156051a13d431
+      - CORE_CHAINCODE_ID_NAME=coffee:6c4dfd0e738bf480ab9125734b6d997b08f4756392f40ed1446d90dbc41a3451
+      - CORE_PEER_TLS_ENABLED=true
+      - CORE_PEER_TLS_ROOTCERT_FILE=/etc/hyperledger/fabric/peer-tls/ca.crt
       - NODE_ENV=development
       - CHAINCODE_TLS_CERT_FILE=/certs/tls/server.crt
       - CHAINCODE_TLS_KEY_FILE=/certs/tls/server.key
@@ -475,6 +477,7 @@ services:
       - "9999:9999"
     volumes:
       - ./blockchain/ha-local/crypto/chaincode-tls:/certs/tls:ro
+      - ./blockchain/organizations/peerOrganizations/ecta.cecbs.et/peers/peer0.ecta.cecbs.et/tls/ca.crt:/etc/hyperledger/fabric/peer-tls/ca.crt:ro
     networks:
       - cecbs
     restart: unless-stopped

@@ -107,7 +107,7 @@ else
     bad "Node launcher syntax check failed"
 fi
 
-for entrypoint in start-all.sh deploy-chaincode.sh chaincode.sh sync-chaincode-ccid.sh \
+for entrypoint in start-all.sh deploy-chaincode.sh scripts/operations/chaincode.sh start-system.sh \
     fresh-start.sh scripts/deploy-chaincode-complete.sh scripts/upgrade-seq2.sh \
     scripts/continue-workflow-from-existing.sh scripts/maintenance/fix-blockchain.sh \
     scripts/maintenance/fix-blockchain-connectivity.sh scripts/monitoring/status.sh \

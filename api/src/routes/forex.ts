@@ -577,7 +577,7 @@ router.get('/retention-policy/:commodityType', authMiddleware, async (req, res) 
 });
 
 // POST /api/v1/forex/retention-policy — NBE sets retention policy for commodity
-router.post('/retention-policy', authMiddleware, requireRole(['NBE', 'NBE_ADMIN', 'NBE OFFICER']), async (req, res) => {
+router.post('/retention-policy', authMiddleware, requireRole(['NBE', 'NBE_ADMIN', 'NBE_APPROVER', 'NBE OFFICER']), async (req, res) => {
   try {
     const user = (req as any).user;
     const { policyID, commodityType, retentionRate, setBy, justification } = req.body;
@@ -829,7 +829,7 @@ router.get('/:forexId', authMiddleware, async (req, res) => {
 });
 
 // POST /api/v1/forex/rates — create/update exchange rate (NBE only)
-router.post('/rates', authMiddleware, requireRole(['NBE', 'NBE_ADMIN', 'NBE OFFICER']), async (req, res) => {
+router.post('/rates', authMiddleware, requireRole(['NBE', 'NBE_ADMIN', 'NBE_APPROVER', 'NBE OFFICER']), async (req, res) => {
   try {
     const { currency, buyingRate, sellingRate } = req.body;
     if (!currency || !buyingRate || !sellingRate) {

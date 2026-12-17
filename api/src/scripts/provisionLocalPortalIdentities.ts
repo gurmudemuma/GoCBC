@@ -9,6 +9,7 @@ import { getFabricCertificateTrustStatus } from '../utils/fabricCertificateTrust
 
 const MSP_CONFIG = {
   ECTA: { mspId: 'ECTAMSP', domain: 'ecta.cecbs.et' },
+  EXPORTER: { mspId: 'ECTAMSP', domain: 'ecta.cecbs.et' },
   ECX: { mspId: 'ECXMSP', domain: 'ecx.cecbs.et' },
   BANKS: { mspId: 'BanksMSP', domain: 'banks.cecbs.et' },
   NBE: { mspId: 'NBEMSP', domain: 'nbe.cecbs.et' },

@@ -20,6 +20,28 @@ set -eo pipefail
 
 API_BASE="http://localhost:3001/api/v1"
 export CECBS_E2E_TEST=1
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+# Portable jq fallback for environments (e.g., Windows Git Bash) without jq installed.
+# Uses the already-standard Fabric tools image that includes jq.
+if ! command -v jq >/dev/null 2>&1; then
+  if command -v docker >/dev/null 2>&1; then
+    jq() {
+      if docker ps --format '{{.Names}}' | grep -q '^cecbs-cli$'; then
+        docker exec -i cecbs-cli jq "$@"
+      else
+        MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm -i \
+          -v "$PWD:/work" \
+          -w /work \
+          hyperledger/fabric-tools:2.5 \
+          jq "$@"
+      fi
+    }
+  else
+    echo "ERROR: jq is not installed and docker is not available for jq fallback." >&2
+    exit 1
+  fi
+fi
 
 # Colors
 RED='\033[0;31m'
@@ -116,6 +138,25 @@ print_error() {
 
 print_data() {
     echo -e "${MAGENTA}  → $1${NC}"
+}
+
+sync_local_fabric_identities() {
+    if [ "${FABRIC_DEV_LOCAL_MSP_IDENTITIES:-}" != "true" ]; then
+        return 0
+    fi
+    if ! command -v npx >/dev/null 2>&1; then
+        print_data "Skipping local Fabric identity sync (npx not found)"
+        return 0
+    fi
+    print_step "Syncing local Fabric identities for newly created users..."
+    (
+      cd "$REPO_ROOT/api" && \
+      npx ts-node -r dotenv/config src/scripts/provisionLocalPortalIdentities.ts dotenv_config_path=.env >/dev/null
+    ) || {
+      print_data "Local Fabric identity sync failed; continuing"
+      return 0
+    }
+    print_success "Local Fabric identities synchronized"
 }
 
 json_api_ok() {
@@ -257,17 +298,35 @@ else
     print_error "Platform Admin login failed"
 fi
 
-# ECTA Admin
+# ECTA Approver (required by exporter approval route)
 ECTA_RESPONSE=$(curl -s -X POST "$API_BASE/auth/login" \
   -c "$AUTH_COOKIE_DIR/ecta.cookies" \
   -H "Content-Type: application/json" \
-  -d '{"username":"ecta_admin","password":"password123"}')
+  -d '{"username":"ecta_approver","password":"password123"}')
 ECTA_TOKEN=$(access_token_from_login "$ECTA_RESPONSE" "$AUTH_COOKIE_DIR/ecta.cookies")
+if [ -z "$ECTA_TOKEN" ]; then
+    print_step "ECTA approver missing; provisioning test user..."
+    ECTA_APPROVER_CREATE=$(curl -s -X POST "$API_BASE/users" \
+      -H "Authorization: Bearer $ADMIN_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{"username":"ecta_approver","password":"password123","email":"ecta.approver@cecbs.et","fullName":"E2E ECTA Approver","role":"ECTA_APPROVER","organization":"ECTA"}')
+    ECTA_APPROVER_CREATE_CODE=$(echo "$ECTA_APPROVER_CREATE" | jq -r '.error.code // empty')
+    if ! echo "$ECTA_APPROVER_CREATE" | jq -e '.success == true' > /dev/null 2>&1 && [ "$ECTA_APPROVER_CREATE_CODE" != "USER_EXISTS" ]; then
+      echo "$ECTA_APPROVER_CREATE" | jq '.'
+      print_error "Could not provision ECTA approver test user"
+    fi
+
+    ECTA_RESPONSE=$(curl -s -X POST "$API_BASE/auth/login" \
+      -c "$AUTH_COOKIE_DIR/ecta.cookies" \
+      -H "Content-Type: application/json" \
+      -d '{"username":"ecta_approver","password":"password123"}')
+    ECTA_TOKEN=$(access_token_from_login "$ECTA_RESPONSE" "$AUTH_COOKIE_DIR/ecta.cookies")
+fi
 if [ -n "$ECTA_TOKEN" ]; then
-    print_success "ECTA Admin"
+    print_success "ECTA Approver"
 else
-    print_error "ECTA Admin login failed"
-    exit 1
+    echo "$ECTA_RESPONSE" | jq '.'
+    print_error "ECTA approver login failed"
 fi
 
 # Bank Admin
@@ -292,7 +351,28 @@ BANK_CHECKER_TOKEN=$(access_token_from_login "$BANK_CHECKER_RESPONSE" "$AUTH_COO
 if [ -n "$BANK_CHECKER_TOKEN" ]; then
     print_success "Bank Checker"
 else
-    print_error "Bank Checker login failed"
+    print_step "Bank Checker missing; provisioning test user..."
+    BANK_CHECKER_CREATE=$(curl -s -X POST "$API_BASE/users" \
+      -H "Authorization: Bearer $ADMIN_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d '{"username":"bank_checker","password":"password123","email":"bank.checker@cecbs.et","fullName":"E2E Bank Checker","role":"BANK_CHECKER","organization":"BANKS"}')
+    BANK_CHECKER_CREATE_CODE=$(echo "$BANK_CHECKER_CREATE" | jq -r '.error.code // empty')
+    if ! echo "$BANK_CHECKER_CREATE" | jq -e '.success == true' > /dev/null 2>&1 && [ "$BANK_CHECKER_CREATE_CODE" != "USER_EXISTS" ]; then
+      echo "$BANK_CHECKER_CREATE" | jq '.'
+      print_error "Could not provision bank checker test user"
+    fi
+
+    BANK_CHECKER_RESPONSE=$(curl -s -X POST "$API_BASE/auth/login" \
+      -c "$AUTH_COOKIE_DIR/bank-checker.cookies" \
+      -H "Content-Type: application/json" \
+      -d '{"username":"bank_checker","password":"password123"}')
+    BANK_CHECKER_TOKEN=$(access_token_from_login "$BANK_CHECKER_RESPONSE" "$AUTH_COOKIE_DIR/bank-checker.cookies")
+    if [ -n "$BANK_CHECKER_TOKEN" ]; then
+      print_success "Bank Checker"
+    else
+      echo "$BANK_CHECKER_RESPONSE" | jq '.'
+      print_error "Bank Checker login failed after provisioning"
+    fi
 fi
 
 # NBE Admin
@@ -493,7 +573,8 @@ else
 fi
 
 print_step "1b. Public status check by email (no auth)..."
-CHECK_RESPONSE=$(curl -s "$API_BASE/exporters/exporter-applications/check/$(python3 -c "import urllib.parse; print(urllib.parse.quote('$APPLICANT_EMAIL'))")")
+APPLICANT_EMAIL_ENC=$(jq -nr --arg v "$APPLICANT_EMAIL" '$v|@uri')
+CHECK_RESPONSE=$(curl -s "$API_BASE/exporters/exporter-applications/check/$APPLICANT_EMAIL_ENC")
 CHECK_STATUS=$(echo "$CHECK_RESPONSE" | jq -r '.data.status // empty')
 APPLICANT_DB_ID=$(echo "$CHECK_RESPONSE" | jq -r '.data.id // empty')
 if [ "$CHECK_STATUS" = "pending" ] && [ -n "$APPLICANT_DB_ID" ]; then
@@ -614,14 +695,15 @@ if echo "$APPROVAL_RESPONSE" | jq -e '.error.code == "REGISTRATION_FEE_NOT_VERIF
         \"bankBranch\": \"Bole Branch\"
       }")
 fi
-EXPORTER_ID=$(echo $APPROVAL_RESPONSE | jq -r '.data.exporterId // .exporterId // empty')
+EXPORTER_ID=$(echo "$APPROVAL_RESPONSE" | jq -r '.data.exporterId // .data.exporterID // .data.id // .exporterId // .exporterID // empty')
 if [ -n "$EXPORTER_ID" ]; then
     print_success "Exporter approved: $EXPORTER_ID"
 else
-    print_error "Exporter approval failed"
     echo "$APPROVAL_RESPONSE" | jq '.'
+    print_error "Exporter approval failed"
     exit 1
 fi
+sync_local_fabric_identities
 
 CRED_RESET=$(curl -s -X POST "$API_BASE/exporters/exporter-applications/$APP_ID/reset-credentials" \
   -H "Authorization: Bearer $ECTA_TOKEN")
@@ -737,7 +819,7 @@ if [ -n "$APP2_ID" ]; then
         exit 1
     fi
 
-    APP2_ENC_EMAIL=$(python3 -c "import urllib.parse; print(urllib.parse.quote('$APP2_EMAIL'))")
+    APP2_ENC_EMAIL=$(jq -nr --arg v "$APP2_EMAIL" '$v|@uri')
     APP2_CHECK=$(curl -s "$API_BASE/exporters/exporter-applications/check/$APP2_ENC_EMAIL")
     APP2_DB_ID=$(echo "$APP2_CHECK" | jq -r '.data.id // empty')
     if [ "$(echo "$APP2_CHECK" | jq -r '.data.status // empty')" != "rejected" ]; then
@@ -826,6 +908,7 @@ if [ -n "$APP2_ID" ]; then
       }")
     if [ -n "$(echo "$APP2_APPROVE" | jq -r '.data.exporterId // empty')" ]; then
         print_success "Resubmitted application approved: $EXPORTER_ID_2"
+        sync_local_fabric_identities
     else
         print_error "ECTA approve after resubmit failed"
         echo "$APP2_APPROVE" | jq '.'

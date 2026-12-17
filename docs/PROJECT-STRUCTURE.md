@@ -20,41 +20,29 @@ Ethiopian Coffee Export Consortium Blockchain System (CECBS) - Complete project 
 ### Main Scripts
 - `start-all.sh` - **Main startup script** - starts entire system (blockchain + API + UI)
 - `stop-all.sh` - **Stop script** - stops all services
-- `start-system.sh` - Alternative startup script
-- `start-api-only.sh` - Start only the API service
+- `start-system.sh` - **Unified operations entrypoint** for start/stop/restart/status, deploy, maintenance, verify, and test flows
 - `README.md` - Main project documentation
 
 ### Deployment & Management Scripts
 - `deploy-chaincode.sh` - Deploy chaincode to blockchain network
-- `redeploy-chaincode.sh` - Redeploy chaincode after updates
-- `reinstall-chaincode.sh` - Reinstall chaincode
-- `chaincode.sh` - Chaincode management utilities
-- `prepare-deployment.sh` / `.bat` - Deployment preparation scripts
+- `scripts/operations/chaincode.sh` - Chaincode management utilities
+- `scripts/deployment/prepare-deployment.sh` / `prepare-deployment.bat` - Deployment preparation scripts
 - `deploy-to-coffeex-cbe.sh` - Production deployment script
 
 ### Blockchain Management Scripts
-- `clean-and-redeploy.sh` - Clean volumes and redeploy
-- `complete-rebuild.sh` - Complete system rebuild
 - `fresh-start.sh` - Fresh start (clean slate)
 - `diagnose-blockchain.sh` - Blockchain diagnostics
-- `diagnose-chaincode.sh` - Chaincode diagnostics
-- `generate-chaincode-tls.sh` - Generate TLS certificates for chaincode
+- `scripts/generate-local-chaincode-tls.sh` - Generate local TLS certificates for chaincode
 
 ### API Management Scripts
-- `restart-api.sh` - Restart API service
-- `restart-api-only.sh` - Restart only API (no dependencies)
-- `restart-chaincode-fixed.sh` - Restart chaincode with fixes
+- API and UI lifecycle operations are centralized through `start-system.sh`.
 
 ### Verification Scripts
 - `verify-setup.sh` - Verify system setup
-- `verify-migrations.sh` - Verify database migrations
-- `verify-peer-config.sh` - Verify peer configuration
+- Verification commands are centralized through `start-system.sh verify ...`.
 
 ### Utility Scripts
-- `cleanup-unnecessary.sh` - Clean up unnecessary files
-- `sync-chaincode-ccid.sh` - Sync chaincode container IDs
-- `rejoin-channel.sh` - Rejoin blockchain channel
-- `reupload-documents.sh` - Re-upload documents to IPFS
+- `start-system.sh chaincode sync-ccid` - Sync chaincode container IDs
 
 ---
 

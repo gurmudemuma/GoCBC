@@ -426,7 +426,7 @@ Profiles:
         - *Shipping
 
   # Local-only acceptance profile. Use channel ID raft-ha-local and the
-  # dedicated docker-compose-fabric-ha-local.yml overlay. Never use this profile
+  # dedicated docker-compose-fabric-ha.yml local-ha profile. Never use this profile
   # to replace the live coffeechannel configuration.
   CoffeeLocalRaftHA: &CoffeeLocalRaftHA
     <<: *ChannelDefaults

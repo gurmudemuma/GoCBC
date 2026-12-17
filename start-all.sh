@@ -19,8 +19,8 @@
 # 6. Verifies the database is reachable (the API runs the tracked
 #    migrations itself on startup — this script does not re-apply them,
 #    and the final banner says SKIPPED when no migrations ran here)
-# 7. Starts IPFS and prepares the API/UI services, then asks for current
-#    approved USD buy/sell rates and applies the NBE exchange rate and policy.
+# 7. Starts IPFS and prepares the API/UI services. NBE exchange rates and
+#    retention policy are managed directly in the NBE portal.
 # 8. Uses an existing Let's Encrypt certificate to configure/start nginx;
 #    it never requests or renews certificates.
 #
@@ -51,8 +51,7 @@ BLOCKCHAIN_STARTED=false   # Phase 3: peers up AND count gate passed
 CHAINCODE_DEPLOYED=false   # Phase 5: deploy + committed check + smoke test all passed
 DATABASE_REACHABLE=false   # Phase 6: PostgreSQL readiness/connection check passed
 DATABASE_MIGRATED=false    # Phase 6: migrations actually ran in the API container
-NBE_STATUS="not attempted" # Phase 7: applied | api-not-running | api-not-healthy | rate-input-missing | failed | script-missing
-NBE_FAILURE_REASON=""
+NBE_STATUS="not attempted" # Phase 7: portal-only | api-not-running | fabric-not-ready
 API_ALREADY_RUNNING=false  # Phase 1.5: healthy API found during port cleanup
 API_RESPONDING=false       # API health endpoint responds, but readiness is false
 UI_ALREADY_RUNNING=false   # Phase 1.5: live UI found on 3000, left running
@@ -389,7 +388,7 @@ api_fabric_is_ready() {
 
 # Is the live API healthy? True only when /health reports a healthy status
 # and its database dependency is connected. Used by cleanup_ports, the
-# conditional IPFS reconfiguration, and Phase 7 (NBE initialization).
+# conditional IPFS reconfiguration, and Phase 7 (NBE portal data readiness).
 # /health body (api/src/server.ts): {"status":"healthy",
 # "services":{"database":bool,"blockchain":bool,...}}.
 is_api_healthy() {
@@ -610,7 +609,7 @@ check_prerequisites() {
         psql_version=$(psql --version 2>/dev/null | head -1)
         write_success "PostgreSQL client installed: $psql_version"
     else
-        write_warning "psql not installed (optional for database debugging)"
+        write_info "psql not installed (optional for database debugging)"
         write_info "Install: sudo apt-get install postgresql-client"
     fi
     
@@ -1140,58 +1139,66 @@ start_blockchain_network() {
     ensure_peer_configuration
     setup_external_builders
     
-    # ALWAYS restart peers to ensure builder scripts are loaded
-    # (Builder scripts are bind-mounted, but peers cache them on startup)
-    local need_restart=true
+    # Restart peers only when config/builders changed. This avoids a restart
+    # on every run while still forcing a reload when content changes.
+    local need_restart=false
     if [ "${PEER_CONFIG_CHANGED:-false}" = true ] || [ "${BUILDERS_CHANGED:-false}" = true ]; then
+        need_restart=true
         write_warning "Configuration or builder scripts were updated"
     fi
-    write_info "Peer containers will be restarted to ensure latest builder scripts are loaded"
+    if [ "$need_restart" = true ]; then
+        write_info "Peer containers will be restarted to ensure latest builder scripts are loaded"
+    else
+        write_info "Peer containers do not need restart (no config/builder changes detected)"
+    fi
     
     # Check if already running
     write_step "Checking if blockchain network is already running..."
     if docker ps 2>/dev/null | grep -q "peer0.ecta"; then
         write_info "Blockchain network is already running"
 
-        # ALWAYS restart peers to load builder scripts (they may have been updated)
-        write_warning "⚠️  RESTARTING all peer containers to ensure latest external builders are loaded..."
-        cd "$PROJECT_ROOT"
-        
-        # Restart all 6 peer containers in parallel for speed. A failed
-        # restart is fatal — it used to be masked by `|| true` and then
-        # reported as "✅ All 6 peer containers restarted and ready".
-        write_step "Restarting all 6 peer containers..."
-        if ! docker restart peer0.ecta.cecbs.et peer0.ecx.cecbs.et peer0.banks.cecbs.et \
-                      peer0.nbe.cecbs.et peer0.customs.cecbs.et peer0.shipping.cecbs.et \
-                      >/dev/null 2>&1; then
-            write_error "Failed to restart peer containers — check: docker ps -a | grep peer0"
-            return 1
-        fi
-
-        write_info "⏳ Waiting for peers to fully restart (20 seconds)..."
-        sleep 20
-        # Verify the restart actually brought the peers back before
-        # claiming they are ready (TCP probe on every peer port).
-        local restarted_ok=true
-        for peer_port in "${PEER_PORTS[@]}"; do
-            if ! test_port "$peer_port"; then
-                write_error "Peer port $peer_port is not listening after restart"
-                restarted_ok=false
+        if [ "$need_restart" = true ]; then
+            write_warning "⚠️  RESTARTING all peer containers to ensure latest external builders are loaded..."
+            cd "$PROJECT_ROOT"
+            
+            # Restart all 6 peer containers in parallel for speed. A failed
+            # restart is fatal — it used to be masked by `|| true` and then
+            # reported as "✅ All 6 peer containers restarted and ready".
+            write_step "Restarting all 6 peer containers..."
+            if ! docker restart peer0.ecta.cecbs.et peer0.ecx.cecbs.et peer0.banks.cecbs.et \
+                          peer0.nbe.cecbs.et peer0.customs.cecbs.et peer0.shipping.cecbs.et \
+                          >/dev/null 2>&1; then
+                write_error "Failed to restart peer containers — check: docker ps -a | grep peer0"
+                return 1
             fi
-        done
-        if [ "$restarted_ok" = false ]; then
-            write_info "Check: docker logs peer0.ecta.cecbs.et (and the other peers)"
-            return 1
-        fi
-        write_success "✅ All 6 peer containers restarted and responding"
-        
-        # Verify external builders are accessible after restart
-        write_step "Verifying external builders after restart..."
-        if verify_peer_external_builders; then
-            write_success "External builders are accessible in restarted containers"
+
+            write_info "⏳ Waiting for peers to fully restart (20 seconds)..."
+            sleep 20
+            # Verify the restart actually brought the peers back before
+            # claiming they are ready (TCP probe on every peer port).
+            local restarted_ok=true
+            for peer_port in "${PEER_PORTS[@]}"; do
+                if ! test_port "$peer_port"; then
+                    write_error "Peer port $peer_port is not listening after restart"
+                    restarted_ok=false
+                fi
+            done
+            if [ "$restarted_ok" = false ]; then
+                write_info "Check: docker logs peer0.ecta.cecbs.et (and the other peers)"
+                return 1
+            fi
+            write_success "✅ All 6 peer containers restarted and responding"
+            
+            # Verify external builders are accessible after restart
+            write_step "Verifying external builders after restart..."
+            if verify_peer_external_builders; then
+                write_success "External builders are accessible in restarted containers"
+            else
+                write_error "External builders not accessible after restart!"
+                return 1
+            fi
         else
-            write_error "External builders not accessible after restart!"
-            return 1
+            write_info "Skipping peer restart: builder/config state unchanged"
         fi
     else
         cd "$PROJECT_ROOT"
@@ -1271,7 +1278,7 @@ start_blockchain_network() {
             fi
         done
         write_step "Starting coffeechannel Raft HA orderers..."
-        if ! $COMPOSE -p cecbs-main-ha -f "$PROJECT_ROOT/docker-compose-fabric-main-ha.yml" up -d; then
+        if ! $COMPOSE -p cecbs-main-ha -f "$PROJECT_ROOT/docker-compose-fabric-ha.yml" --profile main-ha up -d; then
             write_error "Could not start the coffeechannel HA orderers"
             return 1
         fi
@@ -1368,7 +1375,7 @@ ensure_peer_configuration() {
     if [ -n "$mounted_core_yaml" ]; then
         peer_config_dir=$(dirname "$mounted_core_yaml")
         if [ "$peer_config_dir" != "$PROJECT_ROOT/blockchain/peer-config" ]; then
-            write_warning "Peer core.yaml mount points to $peer_config_dir (different from current workspace); syncing config there"
+            write_info "Peer core.yaml mount points to $peer_config_dir (different from current workspace); syncing config there"
         fi
     fi
     local core_yaml="$peer_config_dir/core.yaml"
@@ -1436,7 +1443,7 @@ setup_external_builders() {
     if [ -n "$mounted_builders_root" ]; then
         builders_root="$mounted_builders_root"
         if [ "$builders_root" != "$PROJECT_ROOT/builders" ]; then
-            write_warning "Peer /builders mount points to $builders_root (different from current workspace); syncing builders there"
+            write_info "Peer /builders mount points to $builders_root (different from current workspace); syncing builders there"
         fi
     fi
     local builders_dir="$builders_root/ccaas/bin"
@@ -1447,170 +1454,29 @@ setup_external_builders() {
         builders_changed=true
     fi
     
-    # Always recreate to ensure scripts are correct and executable
+    # Always (re)sync from canonical repository builder scripts.
     mkdir -p "$builders_dir"
-    
-    # Create detect script - Check parent directory for code.tar.gz
-    cat > "$builders_dir/detect" << 'BUILDER_EOF'
-#!/bin/bash
-set -euo pipefail
+    local canonical_dir="$PROJECT_ROOT/builders/ccaas/bin"
+    local script source_file target_file source_real target_real
 
-# For Fabric 2.5 CCAAS packages:
-# Fabric creates: /tmp/fabric-xxx/metadata/metadata.json
-#                 /tmp/fabric-xxx/code.tar.gz (or src/)
-# And passes /tmp/fabric-xxx/metadata as METADIR
-# $1 = BUILD_OUTPUT_DIR (not used in detect)  
-# $2 = METADATA_DIR - the /metadata subdirectory
+    for script in detect build release run; do
+        source_file="$canonical_dir/$script"
+        target_file="$builders_dir/$script"
 
-METADIR=$2
-PARENT_DIR=$(dirname "$METADIR")
+        if [ ! -f "$source_file" ]; then
+            write_error "Canonical builder script missing: $source_file"
+            return 1
+        fi
 
-# Debug: log what we're checking
-echo "DETECT: Checking METADIR=$METADIR" >&2
-echo "DETECT: PARENT_DIR=$PARENT_DIR" >&2
-ls -la "$METADIR" >&2 || true
-echo "DETECT: Parent directory contents:" >&2
-ls -la "$PARENT_DIR" >&2 || true
+        source_real="$(cd "$(dirname "$source_file")" && pwd)/$(basename "$source_file")"
+        target_real="$(cd "$(dirname "$target_file")" && pwd)/$(basename "$target_file")"
 
-# Check if connection.json is directly in METADIR
-if [ -f "$METADIR/connection.json" ]; then
-   echo "DETECT: connection.json found in METADIR - SUCCESS" >&2
-   exit 0
-fi
-
-# Check if code.tar.gz exists in parent and extract it
-if [ -f "$PARENT_DIR/code.tar.gz" ]; then
-   echo "DETECT: code.tar.gz found in parent, extracting to check contents" >&2
-   # Extract to temp and check for connection.json
-   TEMP_EXTRACT=$(mktemp -d)
-   tar -xzf "$PARENT_DIR/code.tar.gz" -C "$TEMP_EXTRACT" 2>/dev/null || true
-   if [ -f "$TEMP_EXTRACT/connection.json" ]; then
-      echo "DETECT: connection.json found in code.tar.gz - SUCCESS" >&2
-      rm -rf "$TEMP_EXTRACT"
-      exit 0
-   fi
-   rm -rf "$TEMP_EXTRACT"
-fi
-
-# Check src directory
-if [ -f "$PARENT_DIR/src/connection.json" ]; then
-   echo "DETECT: connection.json found in src/ - SUCCESS" >&2
-   exit 0
-fi
-
-echo "DETECT: connection.json NOT found anywhere" >&2
-exit 1
-BUILDER_EOF
-    
-    # Create build script - Extract code.tar.gz from parent directory
-    cat > "$builders_dir/build" << 'BUILDER_EOF'
-#!/bin/bash
-set -euo pipefail
-
-# For Fabric 2.5 CCAAS packages:
-# $1 = CHAINCODE_SOURCE_DIR (not used)
-# $2 = METADATA_DIR - the /metadata subdirectory
-# $3 = BUILD_OUTPUT_DIR - where to extract connection.json
-
-METADIR=$2
-PARENT_DIR=$(dirname "$METADIR")
-BUILD_OUTPUT_DIR=$3
-
-echo "BUILD: METADIR=$METADIR" >&2
-echo "BUILD: PARENT_DIR=$PARENT_DIR" >&2
-echo "BUILD: BUILD_OUTPUT_DIR=$BUILD_OUTPUT_DIR" >&2
-
-# Extract code.tar.gz from parent directory to BUILD_OUTPUT_DIR
-if [ -f "$PARENT_DIR/code.tar.gz" ]; then
-    echo "BUILD: Extracting code.tar.gz to $BUILD_OUTPUT_DIR" >&2
-    tar -xzf "$PARENT_DIR/code.tar.gz" -C "$BUILD_OUTPUT_DIR"
-    echo "BUILD: Extraction successful" >&2
-    exit 0
-fi
-
-# Check if already extracted in src/
-if [ -f "$PARENT_DIR/src/connection.json" ]; then
-    echo "BUILD: Copying from src/" >&2
-    cp "$PARENT_DIR/src/connection.json" "$BUILD_OUTPUT_DIR/"
-    exit 0
-fi
-
-echo "BUILD ERROR: code.tar.gz not found in $PARENT_DIR" >&2
-exit 1
-BUILDER_EOF
-    
-    # Create release script - prepares for execution
-    cat > "$builders_dir/release" << 'BUILDER_EOF'
-#!/bin/bash
-set -euo pipefail
-
-# For Fabric 2.5 CCAAS packages:
-# $1 = BUILD_OUTPUT_DIR - contains connection.json from build step
-# $2 = RELEASE_OUTPUT_DIR - final location for chaincode metadata
-
-BUILD_OUTPUT_DIR=$1
-RELEASE_OUTPUT_DIR=$2
-
-echo "RELEASE: BUILD_OUTPUT_DIR=$BUILD_OUTPUT_DIR" >&2
-echo "RELEASE: RELEASE_OUTPUT_DIR=$RELEASE_OUTPUT_DIR" >&2
-echo "RELEASE: Contents of BUILD_OUTPUT_DIR:" >&2
-ls -la "$BUILD_OUTPUT_DIR" >&2 || true
-
-# Fabric 2.5 reads CCAAS connection metadata from this exact release path.
-if [ ! -d "$BUILD_OUTPUT_DIR" ] || [ ! -f "$BUILD_OUTPUT_DIR/connection.json" ]; then
-    echo "RELEASE ERROR: connection.json is missing from BUILD_OUTPUT_DIR=$BUILD_OUTPUT_DIR" >&2
-    exit 1
-fi
-
-mkdir -p "$RELEASE_OUTPUT_DIR/chaincode/server"
-cp "$BUILD_OUTPUT_DIR/connection.json" \
-    "$RELEASE_OUTPUT_DIR/chaincode/server/connection.json"
-
-# Keep additional builder output (for example META-INF) at the release root,
-# while avoiding a duplicate connection.json at the wrong location.
-shopt -s nullglob dotglob
-for item in "$BUILD_OUTPUT_DIR"/*; do
-    [ -e "$item" ] || continue
-    [ "$(basename "$item")" = "connection.json" ] && continue
-    cp -a "$item" "$RELEASE_OUTPUT_DIR/"
-done
-
-echo "RELEASE: CCAAS connection metadata installed at chaincode/server/connection.json" >&2
-ls -la "$RELEASE_OUTPUT_DIR/chaincode/server" >&2
-BUILDER_EOF
-    
-    # Create run script - for CCAAS, this doesn't launch anything (chaincode runs externally)
-    cat > "$builders_dir/run" << 'BUILDER_EOF'
-#!/bin/bash
-set -euo pipefail
-
-# For CCAAS (Chaincode-as-a-Service), the chaincode runs as an external service.
-# This script is called by Fabric to "launch" the chaincode, but since the chaincode
-# is already running externally, this script just needs to stay alive as a stub.
-#
-# The peer monitors this process - if it exits, the peer thinks the chaincode stopped.
-# So we need to keep running (sleep) until killed by Fabric.
-#
-# Parameters:
-# $1 = BUILD_OUTPUT_DIR (contains connection.json from release step)
-# $2 = RUN_METADATA_DIR (where peer stores runtime info)
-
-BUILD_OUTPUT_DIR=$1
-RUN_METADATA_DIR=$2
-
-echo "RUN: CCAAS chaincode - keeping stub process alive" >&2
-echo "RUN: BUILD_OUTPUT_DIR=$BUILD_OUTPUT_DIR" >&2
-echo "RUN: RUN_METADATA_DIR=$RUN_METADATA_DIR" >&2
-echo "RUN: The actual chaincode server is running externally" >&2
-
-# Keep this process alive - the peer monitors it to know if chaincode is "running"
-# We sleep in a loop so the script can be terminated cleanly
-while true; do
-    sleep 3600  # Sleep for 1 hour at a time
-done
-BUILDER_EOF
-    
-    chmod +x "$builders_dir"/*
+        if [ "$source_real" != "$target_real" ]; then
+            cp "$source_file" "$target_file"
+            builders_changed=true
+        fi
+        chmod +x "$target_file"
+    done
     
     # Verify all scripts exist and are executable
     local missing=0
@@ -1856,7 +1722,7 @@ test_chaincode_basic() {
     write_info "Last 50 lines of docker logs coffee-chaincode:"
     docker logs --tail 50 coffee-chaincode 2>&1 | while IFS= read -r line; do log_verbose "  $line"; done
     write_info "Check: docker logs coffee-chaincode"
-    write_info "Diagnose further with: ./diagnose-chaincode.sh  (committed definition, installed package ID per peer, server package ID, DNS/TCP probes, log tails)"
+    write_info "Diagnose further with: bash start-system.sh script diagnose-blockchain.sh  (committed definition, installed package ID per peer, server package ID, DNS/TCP probes, log tails)"
     return 1
 }
 
@@ -1870,7 +1736,7 @@ initialize_database() {
     # Start and wait for PostgreSQL before any API process begins. A TCP port
     # check alone is not enough because Postgres may still be initializing.
     write_step "Starting PostgreSQL and waiting for it to accept queries..."
-    if ! $COMPOSE -f "$PROJECT_ROOT/docker-compose-fabric.yml" up -d postgres; then
+    if ! $COMPOSE -f "$PROJECT_ROOT/docker-compose-fabric.yml" up -d --remove-orphans postgres; then
         write_error "Could not start the PostgreSQL Compose service"
         return 1
     fi
@@ -2301,7 +2167,7 @@ EOF
     cd "$PROJECT_ROOT"
     
     # Always use IPFS only (no API container)
-    if ! $COMPOSE -f docker-compose-fabric.yml up -d ipfs; then
+    if ! $COMPOSE -f docker-compose-fabric.yml up -d --remove-orphans ipfs; then
         IPFS_STATUS="unreachable"
         write_error "Could not start the IPFS Compose service"
         return 1
@@ -2337,10 +2203,11 @@ EOF
 }
 
 initialize_nbe_data() {
-    write_header "Phase 7: Initializing NBE Exchange Rate & Retention Policy"
+    write_header "Phase 7: NBE Data Is Portal-Managed"
     local api_readiness
 
-    # NBE data initialization requires the API to be running
+    # NBE data is no longer initialized from startup scripts.
+    # Operators must set/adjust rates and retention policy from the NBE portal.
     echo ""
     
     write_step "Checking if API and Fabric are ready..."
@@ -2349,73 +2216,20 @@ initialize_nbe_data() {
         if [ -n "$api_readiness" ]; then
             NBE_STATUS="fabric-not-ready"
             write_warning "API is responding at http://${API_HOST}:${API_PORT}, but Fabric readiness is not ready: $api_readiness"
-            write_info "NBE data initialization is skipped until the ledger and orderer are ready"
+            write_info "NBE portal actions remain unavailable until the ledger and orderer are ready"
         else
             NBE_STATUS="api-not-running"
             write_warning "No readiness response at http://${API_HOST}:${API_PORT}/ready"
-            write_info "NBE data initialization is skipped because the API readiness endpoint is unreachable"
+            write_info "NBE portal actions are skipped because the API readiness endpoint is unreachable"
         fi
-        write_info "Once API/Fabric readiness passes, run: bash scripts/set-nbe-initial-data.sh"
+        write_info "Once API/Fabric readiness passes, set USD rate and COFFEE retention policy from the NBE portal"
         return 0
     fi
 
-    write_success "API is healthy - proceeding with NBE initialization"
-
-    if [ -z "${NBE_USD_BUYING_RATE:-}" ] || [ -z "${NBE_USD_SELLING_RATE:-}" ]; then
-        if [ -t 0 ]; then
-            write_info "Enter today's approved USD transaction rates. The script will not substitute an indicative or stale rate."
-            read -rp "Current approved USD buying rate (ETB): " NBE_USD_BUYING_RATE
-            read -rp "Current approved USD selling rate (ETB): " NBE_USD_SELLING_RATE
-            export NBE_USD_BUYING_RATE NBE_USD_SELLING_RATE
-        fi
-    fi
-    
-    if [ -z "${NBE_USD_BUYING_RATE:-}" ] || [ -z "${NBE_USD_SELLING_RATE:-}" ]; then
-        NBE_STATUS="rate-input-missing"
-        write_error "Current approved USD buying and selling rates are required; no forex rate was changed."
-        return 1
-    fi
-
-    if [ -t 0 ]; then
-        if [ -z "${NBE_USERNAME:-}" ]; then
-            read -r -p "NBE account username: " NBE_USERNAME
-        fi
-        if [ -z "${NBE_PASSWORD:-}" ]; then
-            read -r -s -p "NBE account password: " NBE_PASSWORD
-            printf '\n'
-        fi
-    fi
-    if [ -z "${NBE_USERNAME:-}" ] || [ -z "${NBE_PASSWORD:-}" ]; then
-        NBE_STATUS="credentials-missing"
-        write_error "NBE_USERNAME and NBE_PASSWORD are required to apply NBE data; no default credentials are used."
-        return 1
-    fi
-    export NBE_USERNAME NBE_PASSWORD
-
-    write_success "API is running and healthy - applying supplied current NBE data..."
-
-    # Run the NBE initialization script
-    if [ -f "$SCRIPTS_DIR/set-nbe-initial-data.sh" ]; then
-        local nbe_output nbe_rc
-        if nbe_output=$(bash "$SCRIPTS_DIR/set-nbe-initial-data.sh" 2>&1); then
-            printf '%s\n' "$nbe_output"
-            write_success "NBE data set successfully"
-            NBE_STATUS="applied"
-        else
-            nbe_rc=$?
-            printf '%s\n' "$nbe_output"
-            NBE_FAILURE_REASON=$(printf '%s\n' "$nbe_output" | grep -E '^❌' | tail -n 1 || true)
-            write_error "NBE initialization FAILED (exit $nbe_rc) — NBE data was NOT set"
-            write_info "Fix the cause and re-run: bash scripts/set-nbe-initial-data.sh"
-            write_info "(Do not assume the data is already set — verify the NBE rates in the portal/API.)"
-            NBE_STATUS="failed"
-            return 1
-        fi
-    else
-        write_error "NBE initialization script not found at $SCRIPTS_DIR/set-nbe-initial-data.sh — NBE data was NOT set"
-        NBE_STATUS="script-missing"
-        return 1
-    fi
+    NBE_STATUS="portal-only"
+    write_success "API is healthy - manage NBE USD rates and COFFEE retention policy directly in the NBE portal"
+    write_info "Portal-only workflow: startup scripts no longer post NBE data automatically"
+    return 0
 }
 
 ################################################################################
@@ -2452,7 +2266,7 @@ check_ipfs_and_nginx() {
         return 1
     fi
     if [ ! -f "$cert_file" ] || [ ! -f "$key_file" ]; then
-        write_warning "Existing certificate/key pair not found for $domain; HTTPS was not configured and no certificate was requested"
+        write_info "Existing certificate/key pair not found for $domain; HTTPS was not configured and no certificate was requested"
         write_info "Install or restore $cert_file and $key_file, then rerun start-all.sh"
         NGINX_CERT_STATUS="missing"
         return 0
@@ -2603,9 +2417,7 @@ main() {
     if ! start_api_server; then
         write_warning "API startup did not complete; see the API log and Phase 7 output."
     fi
-    if ! initialize_nbe_data; then
-        write_warning "NBE initialization did not complete; see Phase 7 and rerun after correcting its reported cause."
-    fi
+    initialize_nbe_data
     if ! start_ui_server; then
         write_warning "UI startup did not complete; see the UI logs for details."
     fi
@@ -2690,26 +2502,14 @@ show_manual_startup_instructions() {
         write_warning "⚠ API and UI are not confirmed running"
     fi
     case "$NBE_STATUS" in
-        applied)
-            write_success "✅ NBE data set by Phase 7"
+        portal-only)
+            write_success "✅ NBE data is portal-managed (no startup script changes were attempted)"
             ;;
         api-not-running)
-            write_error "✗ NBE data NOT set — no API response was available during startup"
-            ;;
-        api-not-healthy)
-            write_error "✗ NBE data NOT set — API is running but not healthy; resolve the health-check issue and retry"
+            write_error "✗ NBE portal data changes are blocked — no API response was available during startup"
             ;;
         fabric-not-ready)
-            write_error "✗ NBE data NOT set — Fabric readiness is not ready; inspect /ready and restart the API gateway if peers were restarted"
-            ;;
-        rate-input-missing)
-            write_error "✗ NBE data NOT set — rerun start-all.sh interactively and enter approved USD buy/sell rates"
-            ;;
-        failed|script-missing)
-            write_error "✗ NBE data NOT set (Phase 7 status: $NBE_STATUS) — re-run bash scripts/set-nbe-initial-data.sh after fixing the cause"
-            if [ -n "$NBE_FAILURE_REASON" ]; then
-                write_info "NBE failure detail: $NBE_FAILURE_REASON"
-            fi
+            write_error "✗ NBE portal data changes are blocked — Fabric readiness is not ready; inspect /ready and restart the API gateway if peers were restarted"
             ;;
         *)
             write_info "⏭ SKIPPED: NBE data status unknown ($NBE_STATUS)"
@@ -2789,10 +2589,10 @@ show_manual_startup_instructions() {
         echo -e "  ${COLOR_CYAN}${COLOR_BOLD}HTTPS:${COLOR_RESET} https://${NGINX_DOMAIN:-coffeex.cbe.com.et}"
     fi
     echo ""
-    if [ "$NBE_STATUS" = "applied" ]; then
-        echo -e "  ${COLOR_GREEN}NBE USD exchange rate and COFFEE retention policy were posted and verified by Phase 7.${COLOR_RESET}"
+    if [ "$NBE_STATUS" = "portal-only" ]; then
+        echo -e "  ${COLOR_GREEN}NBE USD exchange rate and COFFEE retention policy are managed in the NBE portal.${COLOR_RESET}"
     else
-        echo -e "  ${COLOR_YELLOW}NBE data was not applied. Resolve the Phase 7 error and rerun start-all.sh interactively.${COLOR_RESET}"
+        echo -e "  ${COLOR_YELLOW}NBE USD exchange rate and COFFEE retention policy must be set from the NBE portal after readiness is healthy.${COLOR_RESET}"
     fi
     echo ""
 

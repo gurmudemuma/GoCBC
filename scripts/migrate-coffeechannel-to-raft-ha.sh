@@ -7,16 +7,16 @@ export MSYS2_ARG_CONV_EXCL='*'
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if command -v cygpath >/dev/null 2>&1; then
   ROOT_NATIVE="$(cygpath -m "$ROOT")"
-  COMPOSE_FILE_NATIVE="$(cygpath -m "$ROOT/docker-compose-fabric-main-ha.yml")"
+  COMPOSE_FILE_NATIVE="$(cygpath -m "$ROOT/docker-compose-fabric-ha.yml")"
 else
   ROOT_NATIVE="$ROOT"
-  COMPOSE_FILE_NATIVE="$ROOT/docker-compose-fabric-main-ha.yml"
+  COMPOSE_FILE_NATIVE="$ROOT/docker-compose-fabric-ha.yml"
 fi
 BLOCKCHAIN_DIR="$ROOT/blockchain"
 ORG_DIR="$BLOCKCHAIN_DIR/organizations/ordererOrganizations/cecbs.et"
 MAIN_HA_DIR="$BLOCKCHAIN_DIR/ha-local/main"
 CRYPTO_DIR="$MAIN_HA_DIR/crypto"
-COMPOSE_FILE="$ROOT/docker-compose-fabric-main-ha.yml"
+COMPOSE_FILE="$ROOT/docker-compose-fabric-ha.yml"
 CHANNEL_ID="coffeechannel"
 PEER="peer0.ecta.cecbs.et"
 PEER_TLS_CA="/etc/hyperledger/fabric/tls/ca.crt"
@@ -241,7 +241,7 @@ info "Preparing two orderers under the existing OrdererMSP"
 generate_identities
 
 info "Starting the additional orderers without joining or changing the channel"
-docker compose -p cecbs-main-ha -f "$COMPOSE_FILE_NATIVE" up -d
+docker compose -p cecbs-main-ha -f "$COMPOSE_FILE_NATIVE" --profile main-ha up -d
 
 for node in 1 2; do
   endpoint="orderer-main-ha-$node.cecbs.et"

@@ -2,7 +2,7 @@
 # CECBS Chaincode Management Tool
 # Complete toolkit for managing chaincode lifecycle operations
 #
-# Usage: ./chaincode.sh [COMMAND] [OPTIONS]
+# Usage: ./scripts/operations/chaincode.sh [COMMAND] [OPTIONS]
 #
 # Commands:
 #   package <version>              - Create chaincode package
@@ -25,7 +25,7 @@ set -e
 # ============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$SCRIPT_DIR"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 . "$PROJECT_ROOT/scripts/lib/portable.sh"
 cd "$PROJECT_ROOT"
 
@@ -78,14 +78,14 @@ print_warning() {
 
 cmd_package() {
   local VERSION=$1
-  
+
   if [ -z "$VERSION" ]; then
-    print_error "Version required. Usage: ./chaincode.sh package <version>"
+    print_error "Version required. Usage: ./scripts/operations/chaincode.sh package <version>"
     exit 1
   fi
-  
+
   print_header "Packaging Chaincode v${VERSION}"
-  
+
   # Update metadata.json
   print_info "Updating metadata.json..."
   cat > "${CHAINCODE_DIR}/metadata.json" <<EOF
@@ -95,24 +95,24 @@ cmd_package() {
 }
 EOF
   print_success "Metadata updated"
-  
+
   # Create package
   print_info "Creating package..."
   cd "$CHAINCODE_DIR"
   rm -rf pkg
   mkdir -p pkg
-  
+
   # Create code.tar.gz with connection.json at root
   tar -czf pkg/code.tar.gz connection.json
-  
+
   # Create final package
   cd pkg
   tar -czf "../${CHAINCODE_NAME}_${VERSION}.tgz" code.tar.gz -C .. metadata.json
   cd ../../..
-  
+
   PACKAGE_FILE="${CHAINCODE_DIR}/${CHAINCODE_NAME}_${VERSION}.tgz"
   PACKAGE_SIZE=$(ls -lh "$PACKAGE_FILE" | awk '{print $5}')
-  
+
   print_success "Package created: $PACKAGE_FILE ($PACKAGE_SIZE)"
 }
 
@@ -122,36 +122,36 @@ EOF
 
 cmd_install() {
   local VERSION=$1
-  
+
   if [ -z "$VERSION" ]; then
-    print_error "Version required. Usage: ./chaincode.sh install <version>"
+    print_error "Version required. Usage: ./scripts/operations/chaincode.sh install <version>"
     exit 1
   fi
-  
+
   PACKAGE_FILE="${CHAINCODE_DIR}/${CHAINCODE_NAME}_${VERSION}.tgz"
-  
+
   if [ ! -f "$PACKAGE_FILE" ]; then
     print_error "Package not found: $PACKAGE_FILE"
-    print_info "Run: ./chaincode.sh package ${VERSION}"
+    print_info "Run: ./scripts/operations/chaincode.sh package ${VERSION}"
     exit 1
   fi
-  
+
   print_header "Installing Chaincode v${VERSION}"
-  
+
   PACKAGE_ID=""
-  
+
   for org in "${ORGS[@]}"; do
     print_info "Installing on ${org}..."
-    
+
     # Copy package to peer
     docker cp "$PACKAGE_FILE" peer0.${org}.cecbs.et:/tmp/chaincode.tgz 2>/dev/null
-    
+
     # Install
     OUTPUT=$(MSYS_NO_PATHCONV=1 docker exec \
       -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@${org}.cecbs.et/msp \
       peer0.${org}.cecbs.et \
       peer lifecycle chaincode install /tmp/chaincode.tgz 2>&1)
-    
+
     if echo "$OUTPUT" | grep -q "Installed remotely"; then
       if [ -z "$PACKAGE_ID" ]; then
         PACKAGE_ID=$(portable_labeled_package_id "$OUTPUT" "${CHAINCODE_NAME}_${VERSION}")
@@ -168,7 +168,7 @@ cmd_install() {
       exit 1
     fi
   done
-  
+
   echo ""
   print_success "Package ID: ${GREEN}${PACKAGE_ID}${NC}"
   echo ""
@@ -183,12 +183,12 @@ cmd_approve() {
   local VERSION=$1
   local SEQUENCE=$2
   local PACKAGE_ID=$3
-  
+
   if [ -z "$VERSION" ] || [ -z "$SEQUENCE" ]; then
-    print_error "Usage: ./chaincode.sh approve <version> <sequence> [package_id]"
+    print_error "Usage: ./scripts/operations/chaincode.sh approve <version> <sequence> [package_id]"
     exit 1
   fi
-  
+
   # If package ID not provided, try to get it from queryinstalled
   if [ -z "$PACKAGE_ID" ]; then
     print_info "Retrieving package ID..."
@@ -197,16 +197,16 @@ cmd_approve() {
       peer0.ecta.cecbs.et \
       peer lifecycle chaincode queryinstalled 2>&1)
     PACKAGE_ID=$(portable_labeled_package_id "$QUERY_INSTALLED" "${CHAINCODE_NAME}_${VERSION}")
-    
+
     if [ -z "$PACKAGE_ID" ]; then
       print_error "Could not find package ID. Please provide it as third argument."
       exit 1
     fi
     print_info "Found package ID: $PACKAGE_ID"
   fi
-  
+
   print_header "Approving Chaincode v${VERSION} (Sequence: ${SEQUENCE})"
-  
+
   # Copy orderer CA to all peers
   print_info "Preparing TLS certificates..."
   ORDERER_CA="blockchain/organizations/ordererOrganizations/cecbs.et/orderers/orderer.cecbs.et/tls/ca.crt"
@@ -214,11 +214,11 @@ cmd_approve() {
     docker cp "$ORDERER_CA" peer0.${org}.cecbs.et:/tmp/orderer-ca.crt 2>/dev/null
   done
   print_success "Certificates ready"
-  
+
   # Approve for each org
   for org in "${ORGS[@]}"; do
     print_info "Approving for ${org}..."
-    
+
     OUTPUT=$(MSYS_NO_PATHCONV=1 docker exec \
       -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@${org}.cecbs.et/msp \
       peer0.${org}.cecbs.et \
@@ -231,7 +231,7 @@ cmd_approve() {
         --tls \
         --cafile /tmp/orderer-ca.crt \
         --orderer orderer.cecbs.et:7050 2>&1)
-    
+
     if echo "$OUTPUT" | grep -q "committed with status (VALID)"; then
       print_success "Approved for ${org}"
     else
@@ -240,7 +240,7 @@ cmd_approve() {
       exit 1
     fi
   done
-  
+
   print_success "All organizations approved"
 }
 
@@ -251,14 +251,14 @@ cmd_approve() {
 cmd_commit() {
   local VERSION=$1
   local SEQUENCE=$2
-  
+
   if [ -z "$VERSION" ] || [ -z "$SEQUENCE" ]; then
-    print_error "Usage: ./chaincode.sh commit <version> <sequence>"
+    print_error "Usage: ./scripts/operations/chaincode.sh commit <version> <sequence>"
     exit 1
   fi
-  
+
   print_header "Committing Chaincode v${VERSION} (Sequence: ${SEQUENCE})"
-  
+
   # Copy peer TLS certs to banks peer
   print_info "Preparing peer TLS certificates..."
   for org in ecta banks nbe customs ecx shipping; do
@@ -266,10 +266,10 @@ cmd_commit() {
     docker cp "$TLS_CERT" peer0.banks.cecbs.et:/tmp/${org}-tls.crt 2>/dev/null
   done
   print_success "Certificates ready"
-  
+
   # Commit from banks peer
   print_info "Committing to channel..."
-  
+
   OUTPUT=$(MSYS_NO_PATHCONV=1 docker exec \
     -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@banks.cecbs.et/msp \
     peer0.banks.cecbs.et \
@@ -293,7 +293,7 @@ cmd_commit() {
       --tlsRootCertFiles /tmp/ecx-tls.crt \
       --peerAddresses peer0.shipping.cecbs.et:12051 \
       --tlsRootCertFiles /tmp/shipping-tls.crt 2>&1)
-  
+
   if echo "$OUTPUT" | grep -q "committed with status (VALID)"; then
     print_success "Chaincode committed successfully"
   else
@@ -310,48 +310,48 @@ cmd_commit() {
 cmd_upgrade() {
   local VERSION=$1
   local SEQUENCE=$2
-  
+
   if [ -z "$VERSION" ] || [ -z "$SEQUENCE" ]; then
-    print_error "Usage: ./chaincode.sh upgrade <version> <sequence>"
+    print_error "Usage: ./scripts/operations/chaincode.sh upgrade <version> <sequence>"
     exit 1
   fi
-  
+
   print_header "Complete Chaincode Upgrade v${VERSION}"
-  
+
   # Step 1: Package
   echo ""
   echo -e "${CYAN}[1/6] Packaging...${NC}"
   cmd_package "$VERSION"
-  
+
   # Step 2: Install
   echo ""
   echo -e "${CYAN}[2/6] Installing...${NC}"
   cmd_install "$VERSION"
-  
+
   # Get package ID
   QUERY_INSTALLED=$(MSYS_NO_PATHCONV=1 docker exec \
     -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
     peer0.ecta.cecbs.et \
     peer lifecycle chaincode queryinstalled 2>&1)
   PACKAGE_ID=$(portable_labeled_package_id "$QUERY_INSTALLED" "${CHAINCODE_NAME}_${VERSION}")
-  
+
   # Step 3: Approve
   echo ""
   echo -e "${CYAN}[3/6] Approving...${NC}"
   cmd_approve "$VERSION" "$SEQUENCE" "$PACKAGE_ID"
-  
+
   # Step 4: Commit
   echo ""
   echo -e "${CYAN}[4/6] Committing...${NC}"
   cmd_commit "$VERSION" "$SEQUENCE"
-  
+
   # Step 5: Update docker-compose
   echo ""
   echo -e "${CYAN}[5/6] Updating docker-compose...${NC}"
   cp "$DOCKER_COMPOSE_FILE" "${DOCKER_COMPOSE_FILE}.bak"
   portable_sed_in_place "s/CORE_CHAINCODE_ID_NAME=${CHAINCODE_NAME}_.*:.*/CORE_CHAINCODE_ID_NAME=${PACKAGE_ID}/" "$DOCKER_COMPOSE_FILE"
   print_success "docker-compose.yml updated"
-  
+
   # Step 6: Restart container
   echo ""
   echo -e "${CYAN}[6/6] Restarting container...${NC}"
@@ -359,21 +359,21 @@ cmd_upgrade() {
   docker rm coffee-chaincode 2>/dev/null || true
   docker compose -f "$DOCKER_COMPOSE_FILE" up -d coffee-chaincode >/dev/null 2>&1
   sleep 3
-  
+
   if docker ps | grep -q coffee-chaincode; then
     print_success "Container running"
   else
     print_error "Container failed to start"
     exit 1
   fi
-  
+
   # Summary
   print_header "Upgrade Complete!"
   echo -e "  Version: ${GREEN}${VERSION}${NC}"
   echo -e "  Sequence: ${GREEN}${SEQUENCE}${NC}"
   echo -e "  Package ID: ${GREEN}${PACKAGE_ID}${NC}"
   echo ""
-  print_info "Verify with: ./chaincode.sh query"
+  print_info "Verify with: ./scripts/operations/chaincode.sh query"
 }
 
 # ============================================================================
@@ -382,16 +382,16 @@ cmd_upgrade() {
 
 cmd_query() {
   print_header "Querying Committed Chaincode"
-  
+
   OUTPUT=$(MSYS_NO_PATHCONV=1 docker exec \
     -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
     peer0.ecta.cecbs.et \
     peer lifecycle chaincode querycommitted \
       --channelID ${CHANNEL_NAME} \
       --name ${CHAINCODE_NAME} 2>&1)
-  
+
   echo "$OUTPUT"
-  
+
   # Extract and highlight key info
   if echo "$OUTPUT" | grep -q "Version:"; then
     VERSION=$(portable_chaincode_field "$OUTPUT" Version)
@@ -407,9 +407,9 @@ cmd_query() {
 
 cmd_list_installed() {
   local ORG=${1:-"ecta"}
-  
+
   print_header "Installed Chaincodes on ${ORG}"
-  
+
   MSYS_NO_PATHCONV=1 docker exec \
     -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@${ORG}.cecbs.et/msp \
     peer0.${ORG}.cecbs.et \
@@ -423,14 +423,14 @@ cmd_list_installed() {
 cmd_check_ready() {
   local VERSION=$1
   local SEQUENCE=$2
-  
+
   if [ -z "$VERSION" ] || [ -z "$SEQUENCE" ]; then
-    print_error "Usage: ./chaincode.sh check-ready <version> <sequence>"
+    print_error "Usage: ./scripts/operations/chaincode.sh check-ready <version> <sequence>"
     exit 1
   fi
-  
+
   print_header "Checking Commit Readiness"
-  
+
   READINESS=$(MSYS_NO_PATHCONV=1 docker exec \
     -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
     peer0.ecta.cecbs.et \
@@ -440,9 +440,9 @@ cmd_check_ready() {
       --version ${VERSION} \
       --sequence ${SEQUENCE} \
       --output json)
-  
+
   echo "$READINESS" | jq '.'
-  
+
   echo ""
   echo "$READINESS" | jq -r '.approvals | to_entries[] | "\(.key): \(.value)"' | while read line; do
     ORG=$(echo "$line" | cut -d':' -f1)
@@ -461,9 +461,9 @@ cmd_check_ready() {
 
 cmd_test() {
   print_header "Testing Chaincode Invocation"
-  
+
   print_info "Testing QueryAllExporters..."
-  
+
   OUTPUT=$(MSYS_NO_PATHCONV=1 docker exec \
     -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
     peer0.ecta.cecbs.et \
@@ -471,7 +471,7 @@ cmd_test() {
       -C ${CHANNEL_NAME} \
       -n ${CHAINCODE_NAME} \
       -c '{"Args":["QueryAllExporters"]}' 2>&1)
-  
+
   if echo "$OUTPUT" | grep -q "Error:"; then
     print_error "Query failed"
     echo "$OUTPUT"
@@ -487,33 +487,33 @@ cmd_test() {
 
 cmd_container_restart() {
   print_header "Restarting Chaincode Container"
-  
+
   # Get latest package ID
   QUERY_INSTALLED=$(MSYS_NO_PATHCONV=1 docker exec \
     -e CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/users/Admin@ecta.cecbs.et/msp \
     peer0.ecta.cecbs.et \
     peer lifecycle chaincode queryinstalled 2>&1)
   PACKAGE_ID=$(portable_labeled_package_id "$QUERY_INSTALLED" "${CHAINCODE_NAME}_[0-9.]+")
-  
+
   if [ -z "$PACKAGE_ID" ]; then
     print_error "No installed chaincode found"
     exit 1
   fi
-  
+
   print_info "Package ID: $PACKAGE_ID"
-  
+
   # Update docker-compose
   cp "$DOCKER_COMPOSE_FILE" "${DOCKER_COMPOSE_FILE}.bak"
   portable_sed_in_place "s/CORE_CHAINCODE_ID_NAME=${CHAINCODE_NAME}_.*:.*/CORE_CHAINCODE_ID_NAME=${PACKAGE_ID}/" "$DOCKER_COMPOSE_FILE"
   print_success "docker-compose.yml updated"
-  
+
   # Restart
   docker stop coffee-chaincode 2>/dev/null || true
   docker rm coffee-chaincode 2>/dev/null || true
   docker compose -f "$DOCKER_COMPOSE_FILE" up -d coffee-chaincode
-  
+
   sleep 3
-  
+
   if docker ps | grep -q coffee-chaincode; then
     print_success "Container restarted successfully"
     docker logs coffee-chaincode --tail 10
@@ -528,9 +528,9 @@ cmd_container_restart() {
 
 cmd_container_logs() {
   local LINES=${1:-50}
-  
+
   print_header "Chaincode Container Logs (last ${LINES} lines)"
-  
+
   docker logs coffee-chaincode --tail "$LINES"
 }
 
@@ -544,7 +544,7 @@ cmd_help() {
 ${GREEN}CECBS Chaincode Management Tool${NC}
 
 ${CYAN}Usage:${NC}
-  ./chaincode.sh [COMMAND] [OPTIONS]
+  ./scripts/operations/chaincode.sh [COMMAND] [OPTIONS]
 
 ${CYAN}Commands:${NC}
 
@@ -573,23 +573,23 @@ ${CYAN}Commands:${NC}
 ${CYAN}Examples:${NC}
 
   ${GREEN}# Complete upgrade in one command${NC}
-  ./chaincode.sh upgrade 1.16 6
+  ./scripts/operations/chaincode.sh upgrade 1.16 6
 
   ${GREEN}# Step-by-step deployment${NC}
-  ./chaincode.sh package 1.16
-  ./chaincode.sh install 1.16
-  ./chaincode.sh approve 1.16 6
-  ./chaincode.sh commit 1.16 6
-  ./chaincode.sh container-restart
+  ./scripts/operations/chaincode.sh package 1.16
+  ./scripts/operations/chaincode.sh install 1.16
+  ./scripts/operations/chaincode.sh approve 1.16 6
+  ./scripts/operations/chaincode.sh commit 1.16 6
+  ./scripts/operations/chaincode.sh container-restart
 
   ${GREEN}# Query and check status${NC}
-  ./chaincode.sh query
-  ./chaincode.sh list-installed ecta
-  ./chaincode.sh check-ready 1.16 6
+  ./scripts/operations/chaincode.sh query
+  ./scripts/operations/chaincode.sh list-installed ecta
+  ./scripts/operations/chaincode.sh check-ready 1.16 6
 
   ${GREEN}# Test chaincode${NC}
-  ./chaincode.sh test
-  ./chaincode.sh container-logs 100
+  ./scripts/operations/chaincode.sh test
+  ./scripts/operations/chaincode.sh container-logs 100
 
 ${CYAN}Notes:${NC}
   - Version format: Major.Minor (e.g., 1.15, 1.16)

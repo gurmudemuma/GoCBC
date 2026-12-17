@@ -101,7 +101,7 @@ of through `start-all.sh`, set the same password in `api/.env` or export
 | Artifact | Role |
 |----------|------|
 | `docker-compose-fabric.yml` | Original orderer, org peers, CouchDB, CCAAS chaincode service, optional app containers |
-| `docker-compose-fabric-main-ha.yml` | Two added `coffeechannel` consenters, started after their identities are provisioned |
+| `docker-compose-fabric-ha.yml` (`main-ha` profile) | Two added `coffeechannel` consenters, started after their identities are provisioned |
 | `blockchain/` | Crypto, `configtx`, connection profiles for gateway |
 | `scripts/generate-crypto.sh`, `generate-artifacts.sh`, `create-channel.sh`, `join-peers-to-channel.sh` | Network bootstrap |
 
@@ -117,7 +117,7 @@ Chaincode build and deploy targets `chaincodes/coffee/` on channel `coffeechanne
 - Production API startup requires `FABRIC_REQUIRED=true`, `FABRIC_REQUIRE_USER_IDENTITIES=true`, `FABRIC_DEV_LOCAL_MSP_IDENTITIES=false`, `FABRIC_MIN_ORDERER_CONSENTERS >= 3`, an explicit non-local PostgreSQL `DATABASE_URL` with credentials and `sslmode=verify-full`, explicit HTTPS `ALLOWED_ORIGINS`, a fresh `KEY_PASSPHRASE`, and a fresh 64-hex-character `DOCUMENT_ENCRYPTION_KEY`. JWT, wallet encryption, CA, TLS, and database secrets must come from the deployment secret manager; example values are rejected.
 
 The local HA acceptance script `scripts/run-local-raft-ha.sh` uses the isolated
-`docker-compose-fabric-ha-local.yml` overlay to exercise a three-consenter
+`docker-compose-fabric-ha.yml` with the `local-ha` profile to exercise a three-consenter
 Raft channel and commit a channel update with one orderer offline. It does not
 change `coffeechannel`, production identities, or simulate independent physical
 failure domains. Treat it as a development acceptance test, not production

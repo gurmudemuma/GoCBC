@@ -10,16 +10,25 @@ BLOCKCHAIN_DIR="$ROOT/blockchain"
 CRYPTO_DIR="$BLOCKCHAIN_DIR/ha-local/crypto"
 CHANNEL_ID="raft-ha-local-v2"
 BLOCK_FILE="$BLOCKCHAIN_DIR/ha-local/$CHANNEL_ID.block"
-COMPOSE_FILE="$ROOT/docker-compose-fabric-ha-local.yml"
+COMPOSE_FILE="$ROOT/docker-compose-fabric-ha.yml"
 LOCAL_TLS_CA="$CRYPTO_DIR/tls-ca/ca.pem"
 LOCAL_SIGN_CA="$CRYPTO_DIR/sign-ca/ca.pem"
+WINDOWS_SHELL=false
+
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) WINDOWS_SHELL=true ;;
+esac
+
+if [[ "$WINDOWS_SHELL" == true ]]; then
+  export MSYS_NO_PATHCONV=1
+  export MSYS2_ARG_CONV_EXCL='*'
+fi
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 info() { printf '\n== %s ==\n' "$*"; }
 
 command -v openssl >/dev/null 2>&1 || fail 'Required tool is missing: openssl'
 command -v docker >/dev/null 2>&1 || fail 'Required tool is missing: docker'
-command -v jq >/dev/null 2>&1 || fail 'Required tool is missing: jq'
 
 fabric_tools() {
   docker run --rm --user "$(id -u):$(id -g)" --network cecbs-network \
@@ -30,28 +39,27 @@ docker network inspect cecbs-network >/dev/null 2>&1 || fail 'The existing cecbs
 docker inspect peer0.ecta.cecbs.et >/dev/null 2>&1 || fail 'peer0.ecta.cecbs.et is not available.'
 docker inspect peer0.ecx.cecbs.et >/dev/null 2>&1 || fail 'peer0.ecx.cecbs.et is not available.'
 
-if [[ -e "$CRYPTO_DIR" ]]; then
+if [[ -e "$CRYPTO_DIR" ]] && [[ -n "$(find "$CRYPTO_DIR" -type f -print -quit 2>/dev/null || true)" ]]; then
   [[ -s "$LOCAL_TLS_CA" && -s "$LOCAL_SIGN_CA" ]] || fail "Partial local crypto exists at $CRYPTO_DIR; preserve it and repair it manually instead of replacing identities."
   for node in 1 2 3; do
-    [[ -s "$CRYPTO_DIR/orderer-ha-$node/msp/signcerts/orderer.pem" && -s "$CRYPTO_DIR/orderer-ha-$node/msp/keystore/priv_sk" && -s "$CRYPTO_DIR/orderer-ha-$node/tls/server.crt" && -s "$CRYPTO_DIR/orderer-ha-$node/tls/server.key" ]] || fail "Local orderer $node crypto is incomplete; refusing to replace persistent identities."
+    [[ -d "$CRYPTO_DIR/orderer-ha-$node/msp/signcerts" && -n "$(find "$CRYPTO_DIR/orderer-ha-$node/msp/signcerts" -maxdepth 1 -type f -name '*.pem' -print -quit 2>/dev/null || true)" && -s "$CRYPTO_DIR/orderer-ha-$node/msp/keystore/priv_sk" && -s "$CRYPTO_DIR/orderer-ha-$node/tls/server.crt" && -s "$CRYPTO_DIR/orderer-ha-$node/tls/server.key" ]] || fail "Local orderer $node crypto is incomplete; refusing to replace persistent identities."
   done
 else
   info 'Generating isolated local test identities'
-  install -d -m 700 "$CRYPTO_DIR/sign-ca" "$CRYPTO_DIR/tls-ca" "$CRYPTO_DIR/admincerts" \
-    "$BLOCKCHAIN_DIR/ha-local/msp/admincerts" "$BLOCKCHAIN_DIR/ha-local/msp/cacerts" "$BLOCKCHAIN_DIR/ha-local/msp/tlscacerts"
+  if [[ "$WINDOWS_SHELL" == true ]]; then
+    mkdir -p "$CRYPTO_DIR/sign-ca" "$CRYPTO_DIR/tls-ca" "$CRYPTO_DIR/admincerts" \
+      "$BLOCKCHAIN_DIR/ha-local/msp/admincerts" "$BLOCKCHAIN_DIR/ha-local/msp/cacerts" "$BLOCKCHAIN_DIR/ha-local/msp/tlscacerts"
+  else
+    install -d -m 700 "$CRYPTO_DIR/sign-ca" "$CRYPTO_DIR/tls-ca" "$CRYPTO_DIR/admincerts" \
+      "$BLOCKCHAIN_DIR/ha-local/msp/admincerts" "$BLOCKCHAIN_DIR/ha-local/msp/cacerts" "$BLOCKCHAIN_DIR/ha-local/msp/tlscacerts"
+  fi
 
   openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
     -keyout "$CRYPTO_DIR/sign-ca/ca.key" -out "$LOCAL_SIGN_CA" -days 3650 -sha256 \
-    -subj '/C=ET/O=CECBS Local HA/CN=CECBS Local HA Sign CA' \
-    -addext 'basicConstraints=critical,CA:TRUE' \
-    -addext 'keyUsage=critical,keyCertSign,cRLSign' \
-    -addext 'subjectKeyIdentifier=hash' >/dev/null 2>&1
+    -subj '/C=ET/O=CECBS Local HA/CN=CECBS Local HA Sign CA' >/dev/null 2>&1
   openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
     -keyout "$CRYPTO_DIR/tls-ca/ca.key" -out "$LOCAL_TLS_CA" -days 3650 -sha256 \
-    -subj '/C=ET/O=CECBS Local HA/CN=CECBS Local HA TLS CA' \
-    -addext 'basicConstraints=critical,CA:TRUE' \
-    -addext 'keyUsage=critical,keyCertSign,cRLSign' \
-    -addext 'subjectKeyIdentifier=hash' >/dev/null 2>&1
+    -subj '/C=ET/O=CECBS Local HA/CN=CECBS Local HA TLS CA' >/dev/null 2>&1
 
   cp "$LOCAL_SIGN_CA" "$BLOCKCHAIN_DIR/ha-local/msp/cacerts/local-orderer-ca.pem"
   cp "$LOCAL_TLS_CA" "$BLOCKCHAIN_DIR/ha-local/msp/tlscacerts/local-orderer-tls-ca.pem"
@@ -90,7 +98,11 @@ EOF
   for node in 1 2 3; do
     name="orderer-ha-$node.cecbs.et"
     node_dir="$CRYPTO_DIR/orderer-ha-$node"
-    install -d -m 700 "$node_dir/msp/cacerts" "$node_dir/msp/tlscacerts" "$node_dir/msp/signcerts" "$node_dir/msp/keystore" "$node_dir/tls"
+    if [[ "$WINDOWS_SHELL" == true ]]; then
+      mkdir -p "$node_dir/msp/cacerts" "$node_dir/msp/tlscacerts" "$node_dir/msp/signcerts" "$node_dir/msp/keystore" "$node_dir/tls"
+    else
+      install -d -m 700 "$node_dir/msp/cacerts" "$node_dir/msp/tlscacerts" "$node_dir/msp/signcerts" "$node_dir/msp/keystore" "$node_dir/tls"
+    fi
     cp "$LOCAL_SIGN_CA" "$node_dir/msp/cacerts/local-orderer-ca.pem"
     cp "$LOCAL_TLS_CA" "$node_dir/msp/tlscacerts/local-orderer-tls-ca.pem"
     cp "$BLOCKCHAIN_DIR/ha-local/msp/config.yaml" "$node_dir/msp/config.yaml"
@@ -123,13 +135,19 @@ EOF
       -set_serial "0x$(openssl rand -hex 16)" -out "$node_dir/tls/server.crt" -days 3650 -sha256 \
       -extfile "$node_dir/tls/server.ext" >/dev/null 2>&1
     cp "$LOCAL_TLS_CA" "$node_dir/tls/ca.crt"
-    chmod 600 "$node_dir/msp/keystore/priv_sk" "$node_dir/tls/server.key"
+    if [[ "$WINDOWS_SHELL" == false ]]; then
+      chmod 600 "$node_dir/msp/keystore/priv_sk" "$node_dir/tls/server.key"
+    fi
   done
-  chmod 600 "$CRYPTO_DIR/sign-ca/ca.key" "$CRYPTO_DIR/tls-ca/ca.key" "$CRYPTO_DIR/admin/admin.key"
+  if [[ "$WINDOWS_SHELL" == false ]]; then
+    chmod 600 "$CRYPTO_DIR/sign-ca/ca.key" "$CRYPTO_DIR/tls-ca/ca.key" "$CRYPTO_DIR/admin/admin.key"
+  fi
 fi
 
 for node in 1 2 3; do
-  openssl verify -CAfile "$LOCAL_SIGN_CA" "$CRYPTO_DIR/orderer-ha-$node/msp/signcerts/orderer.pem" >/dev/null || fail "Orderer $node signing certificate is invalid."
+  signer_cert="$(find "$CRYPTO_DIR/orderer-ha-$node/msp/signcerts" -maxdepth 1 -type f -name '*.pem' | head -n 1)"
+  [[ -n "$signer_cert" ]] || fail "Orderer $node signing certificate is missing."
+  openssl verify -CAfile "$LOCAL_SIGN_CA" "$signer_cert" >/dev/null || fail "Orderer $node signing certificate is invalid."
   openssl verify -CAfile "$LOCAL_TLS_CA" "$CRYPTO_DIR/orderer-ha-$node/tls/server.crt" >/dev/null || fail "Orderer $node TLS certificate is invalid."
 done
 
@@ -139,7 +157,7 @@ fabric_tools configtxgen -configPath /work/blockchain -profile CoffeeLocalRaftHA
 chmod 644 "$BLOCK_FILE"
 
 info 'Starting the three local orderer nodes'
-docker compose -f "$COMPOSE_FILE" up -d
+docker compose -f "$COMPOSE_FILE" --profile local-ha up -d
 
 admin_cert=/work/blockchain/ha-local/crypto/orderer-ha-1/tls/server.crt
 admin_key=/work/blockchain/ha-local/crypto/orderer-ha-1/tls/server.key
@@ -212,8 +230,8 @@ make_config_update() {
     --input "$current_container_path" --output "$container_dir/$suffix-current-block.json"
   fabric_tools configtxlator proto_decode --type common.Block \
     --input "$container_dir/$suffix-desired.block" --output "$container_dir/$suffix-desired-block.json"
-  jq '.data.data[0].payload.data.config' "$temp_dir/$suffix-current-block.json" > "$temp_dir/$suffix-current-config.json"
-  jq '.data.data[0].payload.data.config' "$temp_dir/$suffix-desired-block.json" > "$temp_dir/$suffix-desired-config.json"
+  jq_tool '.data.data[0].payload.data.config' "$temp_dir/$suffix-current-block.json" > "$temp_dir/$suffix-current-config.json"
+  jq_tool '.data.data[0].payload.data.config' "$temp_dir/$suffix-desired-block.json" > "$temp_dir/$suffix-desired-config.json"
   fabric_tools configtxlator proto_encode --type common.Config \
     --input "$container_dir/$suffix-current-config.json" --output "$container_dir/$suffix-current-config.pb"
   fabric_tools configtxlator proto_encode --type common.Config \
@@ -226,7 +244,7 @@ make_config_update() {
     --input "$container_dir/$suffix-update.pb" --output "$container_dir/$suffix-update.json"
   fabric_tools configtxlator proto_decode --type common.Envelope \
     --input "$container_dir/$suffix-skeleton.tx" --output "$container_dir/$suffix-skeleton.json"
-  jq --argjson config_update "$(cat "$temp_dir/$suffix-update.json")" \
+  jq_tool --argjson config_update "$(cat "$temp_dir/$suffix-update.json")" \
     '.payload.data.config_update = $config_update' "$temp_dir/$suffix-skeleton.json" \
     > "$temp_dir/$suffix-envelope.json"
   fabric_tools configtxlator proto_encode --type common.Envelope \
@@ -234,7 +252,9 @@ make_config_update() {
     --output "/work/blockchain/ha-local/$CHANNEL_ID-$suffix-config-update.pb"
   # The peer CLI signs this file in place; world-write survives docker cp's
   # rootless UID remapping on development hosts.
-  chmod 666 "$BLOCKCHAIN_DIR/ha-local/$CHANNEL_ID-$suffix-config-update.pb"
+  if [[ "$WINDOWS_SHELL" == false ]]; then
+    chmod 666 "$BLOCKCHAIN_DIR/ha-local/$CHANNEL_ID-$suffix-config-update.pb"
+  fi
   printf '%s\n' "$BLOCKCHAIN_DIR/ha-local/$CHANNEL_ID-$suffix-config-update.pb"
 }
 
